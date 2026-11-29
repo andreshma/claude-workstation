@@ -71,7 +71,8 @@ if (( has_tp )) || [[ -n "$wing" && -n "$tp" && -f "$tp" ]]; then
   find "$CACHE" -mindepth 1 -maxdepth 1 -type d -mmin +2880 -exec rm -rf {} + 2>/dev/null
   if [[ -n "$wing" ]]; then   # one copy per session, replaced on every hook (a Stop runs after every reply)
     d="$CACHE/w-$(basename "$tp" .jsonl | tr -c 'A-Za-z0-9_-' _)"; mkdir -p "$d" && chmod 700 "$d" || skip "cannot create a copy folder"
-  else d="$(mktemp -d "$CACHE/r.XXXXXX")" || skip "cannot create a copy folder"; fi
+  else   # also one stable copy per session: a new path on every hook made MemPalace refile the whole transcript
+    d="$CACHE/s-$(basename "$tp" .jsonl | tr -c 'A-Za-z0-9_-' _)"; mkdir -p "$d" && chmod 700 "$d" || skip "cannot create a copy folder"; fi
   copy="$d/$(basename "$tp")"
   ( umask 077; python3 -c "$REDACT" "$tp" "$copy.tmp" ${wing:+"$wing"} && mv -f "$copy.tmp" "$copy" ) 2>/dev/null \
     || skip "redaction of the transcript failed"

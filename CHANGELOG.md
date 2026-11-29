@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- The memory filter handed MemPalace a new copy path on every hook for sessions without a profile wing, and
+  MemPalace keys drawers on the source file, so every Stop refiled the whole redacted transcript (about 174k
+  duplicate drawers in a week). It now keeps one stable copy per session (`s-<session>`), like the profile branch.
 - The tab list no longer shifts when values change: tab names are cut and padded, each tab has fixed slots for its
   state mark and context, the current tab's state text is 18 columns, the traffic light, the subscription and the
   branch have fixed widths, and the monitor line's numbers and sparklines keep theirs. The other tabs no longer show
