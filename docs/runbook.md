@@ -232,6 +232,28 @@ machine: on a shared machine, do not.
 - Before continuing company work on the personal account, remember that the code and the conversation go to that
   organization (without the terms of the Team plan).
 
+### AWS in a client profile
+
+A custom profile has its own `~/.config/ws-agent/NAME/aws/{config,credentials}`; `work` and `personal` use `~/.aws`
+([ADR 0030](adr/0030-aws-credentials-per-profile.md)).
+
+- **Log in:** `ws-profile login NAME aws` in a terminal (not from Claude). The first time it runs `aws configure sso`:
+  name the session `ws-NAME`. Later it runs `aws sso login`. Check with `ws-profile show NAME` (no network) or, in the
+  profile's tab, `aws sts get-caller-identity`.
+- **What stays shared:** `~/.aws/sso/cache` (SSO tokens) and `~/.aws/cli/cache` (role credentials): the AWS CLI v2
+  has no variable to move them. A token file is named after the `sso-session` name, so two profiles whose sessions
+  have the same name share a token, even across organisations; different names, or legacy profiles with different
+  start URLs, do not collide.
+- **`ws-audit` warns "… name an sso-session «X»: they share one SSO token":** rename the session in one profile's
+  `~/.config/ws-agent/NAME/aws/config` (the `[sso-session X]` header and every `sso_session = X` line) to `ws-NAME`,
+  then `ws-profile login NAME aws`.
+- **`ws-audit` fails "its AWS files are your own ~/.aws":** a link or hard link points the profile at your own files.
+  Remove it (`rm ~/.config/ws-agent/NAME/aws/<file>`, or the `aws` link itself), then `ws-profile setup NAME` and
+  `ws-profile login NAME aws`.
+- **"has no AWS files yet"** (a profile made before AWS support): `ws-profile setup NAME`.
+- **A signed-out profile still reaches AWS:** look for keys of your own in the environment of a process that did not
+  get the profile (a shell started before the switch); new shells of the tab unset them.
+
 ## 6. Terminal: completion, ble.sh and copilot
 
 - **The copilot (`Alt+a`, `Alt+e`, `Alt+x`) does not respond:** `timeout 15 claude auth status --text`; if there is no

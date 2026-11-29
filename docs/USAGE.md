@@ -757,16 +757,17 @@ Rules:
 
 A profile gives a tab one client's identities end to end
 ([ADR 0021](adr/0021-per-tab-profiles.md)): its own Claude login and organisation (`~/.claude-profiles/NAME`), its
-Azure tenant and default subscription, `gh` and `kubectl` logins (`~/.config/ws-agent/NAME/`, the agent identity of
-the same name) and, by default, its own conversations and no MemPalace. The Claude in that tab, the Azure MCP server it
-starts and every `az`, `gh` or `kubectl` you type in that tab use them. `work` and `personal` are built in.
+Azure tenant and default subscription, `gh`, `kubectl` and AWS CLI logins (`~/.config/ws-agent/NAME/`, the agent
+identity of the same name) and, by default, its own conversations and no MemPalace. The Claude in that tab, the Azure
+MCP server it starts and every `az`, `gh`, `kubectl` or `aws` you type in that tab use them. `work` and `personal` are
+built in.
 
 Worked example, for two clients (the ids are placeholders):
 
 ```bash
 # In a terminal (not from Claude): creates the profile and asks for each login (Claude, az, gh, a kubeconfig)
 ws-profile new contoso --tenant 00000000-0000-0000-0000-00000000c001 --subscription 00000000-0000-0000-0000-00000000c0a1
-ws-profile new fabrikam --tenant fabrikam.example.com --memory wing:fabrikam
+ws-profile new fabrikam --tenant fabrikam.example.com --memory wing:fabrikam --aws-profile fabrikam-dev
 ws-profile project contoso ~/code/contoso-app     # every new tab in that repo (and its worktrees) opens as contoso
 ws-profile tab fabrikam                           # this tab, now: new conversation, fabrikam's logins
 ws-profile list                                   # profiles, memory mode, conversations (own / shared), tenant
@@ -775,8 +776,8 @@ ws-profile status                                 # each profile's Claude organi
 
 | Task | Command | Menu |
 |---|---|---|
-| Create a profile and log in | `ws-profile new NAME [--tenant ID] [--subscription ID] [--share-with PROFILE] [--memory off\|on\|wing:W] [--label TEXT] [--colour C] [--claude-dir work\|personal]` | Profile › New profile… (`N`) |
-| Log in again to one tool | `ws-profile login NAME [claude\|azure\|gh\|kube]` | Profile › Log in to Claude (`L`) |
+| Create a profile and log in | `ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE] [--memory off\|on\|wing:W] [--label TEXT] [--colour C] [--claude-dir work\|personal]` | Profile › New profile… (`N`) |
+| Log in again to one tool | `ws-profile login NAME [claude\|azure\|gh\|kube\|aws]` | Profile › Log in to Claude (`L`) |
 | Switch this tab | `ws-profile tab NAME [PANE]` | Profile › the profile's line |
 | Profile for new tabs | `ws-profile use NAME` | Profile › New tabs use (`u`) |
 | Pin a project (repo and worktrees) | `ws-profile project NAME [folder]`, `ws-profile project remove [folder]` | Profile › `f`, `r` |
@@ -804,9 +805,29 @@ Rules:
   `claude-account` commands that change profiles.
 - `ws-audit` (section Profiles) warns when two profiles declare the same tenant and subscription, an isolated profile
   links conversations, a profile's credentials could be read by sandboxed commands, or a tab runs with a profile that
-  no longer exists.
+  no longer exists; it fails when a profile's AWS files are (or link to) your `~/.aws`, and warns on their modes
+  (0700, 0600), a profile without them (`ws-profile setup NAME`) and a repeated `sso-session` name.
 - `tmux-level … --agent NAME` is the credentials-only case: the tab keeps its Claude account and takes NAME's `az`,
-  `gh` and `kubectl` logins.
+  `gh` and `kubectl` logins (not its AWS files: an agent identity keeps your AWS setup).
+- AWS ([ADR 0030](adr/0030-aws-credentials-per-profile.md)): a custom profile's tabs get `AWS_CONFIG_FILE` and
+  `AWS_SHARED_CREDENTIALS_FILE` (`~/.config/ws-agent/NAME/aws/{config,credentials}`), `AWS_LOGIN_CACHE_DIRECTORY`
+  and, with `--aws-profile`, `AWS_PROFILE`; your own `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  `AWS_SESSION_TOKEN`, `AWS_DEFAULT_PROFILE` and `AWS_PROFILE` are unset there, since keys in the environment win over
+  the files. `work` and `personal` keep `~/.aws`. `ws-profile login NAME aws` runs `aws configure sso` (or
+  `aws sso login` once there is an `sso-session`) with that environment; without the AWS CLI it says so and the other
+  logins go on. `show`, `status` and `list` read the files only (section names and the token's expiry), never the
+  network.
+- What stays shared, because the AWS CLI v2 has no variable for it: the SSO token cache `~/.aws/sso/cache` and the
+  role credentials cache `~/.aws/cli/cache`. The token file is named after the `sso-session` name (a legacy profile
+  without a session: its start URL), so sessions with different names do not collide, and two profiles whose sessions
+  have the **same name** share one token, even for different organisations: the second login replaces the first.
+  Name each profile's session `ws-NAME` (the login suggests it); `ws-audit` warns on a repeated name, also against
+  your `~/.aws/config`. Sources: the AWS CLI guide,
+  [IAM Identity Center](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html) ("cached to disk
+  under the `sso/cache` directory with a filename based on the session name") and
+  [environment variables](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-envvars.html) (no cache
+  variable); `AWS_LOGIN_CACHE_DIRECTORY` for `aws login` is in
+  [console credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html).
 - After `ws-profile new`, check that each login landed where it should: `ws-profile status` shows the Claude
   organisation and the default subscription; in the tab, `/mcp` and an Azure MCP read show the tenant.
 
@@ -1480,6 +1501,7 @@ The other `WS_*` variables follow the same pattern: the Spanish word became its 
 | `WS_ANOMALY_MINUTES`, `WS_ANOMALY_THRESHOLD` | `10`, `5` | Defaults of `ws-anomaly` |
 | `WS_PROFILE`, `WS_MEMORY` | Set by the tab's profile | The tab's profile and its MemPalace mode (`off`, `on`, `wing:W`), honoured by the memory hooks; never set them from Claude |
 | `AZURE_TOKEN_CREDENTIALS` | `AzureCliCredential` in a custom profile | Makes the Azure MCP server use only the profile's `az` login |
+| `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_LOGIN_CACHE_DIRECTORY`, `AWS_PROFILE` | Set by a custom profile (`AWS_PROFILE` only with `--aws-profile`) | The profile's own AWS CLI files; never set them from Claude in such a tab |
 | `CLAUDE_NOTIFY_MIN_SECS` | `20` | Minimum turn length for a "finished" notification |
 | `AI_SHELL_GHOST` | `1` | `0` turns off the grey AI suggestion in the shell |
 

@@ -475,7 +475,7 @@ conversations, the audit log and captured pane contents.
 | A local process posts fake telemetry | Not mitigated (same privilege as the user) | It affects reports only |
 | A kit update that does not come from the maintainer | Only `vX.Y.Z` tags signed by a key in the installed `allowed_signers` are applied | `--allow-unsigned` (logged); a stolen signing key |
 | Usage is charged to the wrong account | `claude-account` records the account each tab started with, pins accounts per project, and refuses to switch when both logins belong to the same organization | None stated |
-| An agent's actions look like the owner's in cloud and git logs | `tmux-level … --agent NAME` runs the tab with its own az, gh and kubectl logins; a profile (`ws-profile`) does the same for every launcher of the tab | Optional; commits carry no agent trailer yet; AWS and SSH are not covered |
+| An agent's actions look like the owner's in cloud and git logs | `tmux-level … --agent NAME` runs the tab with its own az, gh and kubectl logins; a profile (`ws-profile`) does the same for every launcher of the tab, AWS CLI files included | Optional; commits carry no agent trailer yet; an agent identity does not cover AWS; SSH only with its own key |
 | A client's tab acts in another client's tenant or Claude organisation (cross-tenant, cross-organisation) | Per-tab profiles ([ADR 0021](adr/0021-per-tab-profiles.md)): the tab's Claude, its Azure MCP server (`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`) and the shell's `az`, `gh` and `kubectl` use the profile's folders; project pins; the guard blocks switching them or logging in from Claude; `ws-audit` warns on two profiles with the same tenant and subscription | A `claude` started by hand outside a pinned project takes the default profile; a restored tab returns to its folder's profile; the logins themselves are the owner's |
 
 #### Tampering
@@ -622,7 +622,8 @@ These risks are known and accepted as the code stands today. Each is described w
 | A local process can post fake telemetry | Same privilege as the user; it affects reports only |
 | Without `hard=1`, spend alerts and budgets do not stop a session | They inform; holding work is the owner's opt-in |
 | Injection screening and secret detection are pattern-based | They are a safety net, not a replacement for the sandbox, the rules and not printing secrets |
-| SSH keys, the Docker config, AWS and database clients are shared by every profile | Profiles isolate Claude, Azure, GitHub CLI and kubectl; the rest has no per-process folder the kit can switch safely ([ADR 0021](adr/0021-per-tab-profiles.md)) |
+| SSH keys, the Docker config and database clients are shared by every profile | Profiles isolate Claude, Azure, GitHub CLI, kubectl and the AWS CLI's files; the rest has no per-process folder the kit can switch safely ([ADR 0021](adr/0021-per-tab-profiles.md)) |
+| The AWS CLI's SSO token cache (`~/.aws/sso/cache`) and role credentials cache (`~/.aws/cli/cache`) are shared by every profile | They have no override; tokens are keyed by the `sso-session` name, so two profiles whose sessions share a name share a token. `ws-audit` warns on a repeated name ([ADR 0030](adr/0030-aws-credentials-per-profile.md)) |
 
 ### Pending work
 
