@@ -327,6 +327,21 @@ EOF
   check "999 → 5000 % (and ctx 100 → 62 %, another state): every column stays"         same_cols "$s2" "$s3"
   ta set -g status on; sleep 2.5; s4="$(snap)"
   check "monitor line hidden: the compact tab segment shows on the right" grep -q 'tab CPU' <<<"$s4"
+  # Each tab starts with its protection level; the other tabs cut their name with «…», the current one shows it whole.
+  ta set -w -t dev:2 @clevel full; ta set -w -t dev:3 @csolo 1; ta set -wu -t dev:1 @clevel; ta set -wu -t dev:1 @csolo
+  check "level icons: normal 🔐, full 🔒, solo ⚡" bash -c "
+    [[ \"\$(env -u TMUX TMUX_TMPDIR='$A' tmux -L res display -p -t dev:1 '#{E:@ws_lvl_ico}')\" == 🔐 ]] &&
+    [[ \"\$(env -u TMUX TMUX_TMPDIR='$A' tmux -L res display -p -t dev:2 '#{E:@ws_lvl_ico}')\" == 🔒 ]] &&
+    [[ \"\$(env -u TMUX TMUX_TMPDIR='$A' tmux -L res display -p -t dev:3 '#{E:@ws_lvl_ico}')\" == ⚡ ]]"
+  ta set -w -t dev:2 @clevel bare
+  check "level icon: bare 🔓" test "$(ta display -p -t dev:2 '#{E:@ws_lvl_ico}')" = 🔓
+  ta rename-window -t dev:2 mobiik-sdlc-agents-long-name
+  check "another tab's long name is cut at 13 with «…» (14 columns)" \
+    bash -c "env -u TMUX TMUX_TMPDIR='$A' tmux -L res display -p -t dev:2 '#{E:window-status-format}' | grep -qF '🔓 2 mobiik-sdlc-a… '"
+  check "the current tab shows its whole name" \
+    bash -c "env -u TMUX TMUX_TMPDIR='$A' tmux -L res display -p -t dev:2 '#{E:window-status-current-format}' | grep -qF 'mobiik-sdlc-agents-long-name'"
+  check "the level icon is at the start of the tab, not appended by tmux-background" \
+    bash -c "! env -u TMUX TMUX_TMPDIR='$A' tmux -L res show -gv window-status-format | grep -qF '@clevel_ico'"
   tv kill-server 2>/dev/null; ta kill-server 2>/dev/null
   sed -n 1,2p <<<"$s2" | sed 's/^/       /'; [[ -s "$T/moved" ]] && cat "$T/moved"
 else

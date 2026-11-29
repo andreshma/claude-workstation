@@ -43,8 +43,11 @@ bar() {
   for o in window-status-format window-status-current-format; do
     [[ "$(tmux show -gv "$o" 2>/dev/null)" == *"@cbranch"* ]] || tmux set -ag "$o" '#{?@crec, #{@crec},}#{?@cbranch, #[dim]#{@cbranch}#[nodim],}'
   done
-  for o in window-status-format window-status-current-format; do   # 🔒/🔓 of the protection level (patch 59)
-    [[ "$(tmux show -gv "$o" 2>/dev/null)" == *"@clevel_ico"* ]] || tmux set -ag "$o" '#{?@clevel_ico, #{@clevel_ico},}'
+  # The protection level's icon is at the start of each tab (@ws_lvl_ico in .tmux.conf); a user format that has no
+  # level at all still gets the old suffix.
+  for o in window-status-format window-status-current-format; do
+    [[ "$(tmux show -gv "$o" 2>/dev/null)" == *"@clevel"* || "$(tmux show -gv "$o" 2>/dev/null)" == *"@ws_lvl_ico"* ]] \
+      || tmux set -ag "$o" '#{?@clevel_ico, #{@clevel_ico},}'
   done
   for o in window-status-format window-status-current-format; do   # the tab's custom profile (ws-profile, ADR-021)
     [[ "$(tmux show -gv "$o" 2>/dev/null)" == *"@cprofile_label"* ]] \

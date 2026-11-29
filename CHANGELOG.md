@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- Each tab starts with its protection level, in a fixed 2-column slot: 🔒 full, 🔐 normal, 🔓 bare, ⚡ solo (normal and
+  solo had no icon, and full/bare showed it at the end, often off screen). The current tab shows its whole name (up to
+  32); the other tabs cut theirs at 13 with «…», keeping their fixed 14 columns.
 - The status bar reads the default Azure subscription from the CLI's profile file (`tmux-az-name`) instead of
   running `az account show` on every refresh, which started a Python process every 15 s.
 
