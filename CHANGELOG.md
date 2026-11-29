@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- AWS CLI credentials per profile (ADR 0030): each custom profile has `~/.config/ws-agent/NAME/aws/{config,credentials}`
+  (0700/0600) and its tabs get `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `AWS_LOGIN_CACHE_DIRECTORY` and,
+  with `ws-profile new … --aws-profile NAME`, `AWS_PROFILE`; your own AWS keys and profile are unset there. `work` and
+  `personal` keep `~/.aws`, and going back to them clears what a profile set. `ws-profile login NAME aws` (also in the
+  full login sequence) runs `aws configure sso` or `aws sso login` with the profile's files, and skips cleanly without
+  the AWS CLI. `show`, `status` and `list` show the AWS state from the files (no network); `ws-audit` fails a profile
+  whose AWS files are your `~/.aws` and warns on modes and on a repeated `sso-session` name. The guard blocks
+  switching the AWS variables and AWS logins from Claude in a custom profile's tab. Still shared, because the AWS CLI
+  has no override: `~/.aws/sso/cache` (tokens keyed by the `sso-session` name) and `~/.aws/cli/cache`.
+  `ws-profile setup` (run by `install.sh`) gives existing profiles their AWS files.
+
 - The tab resources sampling period is a saved setting: Menu → Settings → `j`, `ws-settings res-interval 2|3|4|5`
   or `tmux-res interval N`; it survives a tmux restart.
 - `ws.gate.skip=yaml`: skips only yamllint in a repository whose YAML is a dialect validated by its own CI (a

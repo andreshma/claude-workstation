@@ -23,7 +23,8 @@ chk() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else fail "$
 RH="$HOME"                           # real home (only READ, to copy what is installed)
 unset TMUX TMUX_PANE                 # no tmux of these tests may be able to talk to your real session
 # Nor run with the profile of the tab you start them from (ws-profile, ADR-021).
-unset WS_PROFILE WS_PROFILE_PANE WS_MEMORY AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG AZURE_TOKEN_CREDENTIALS WS_AGENT
+unset WS_PROFILE WS_PROFILE_PANE WS_MEMORY AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG AZURE_TOKEN_CREDENTIALS WS_AGENT \
+      AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE
 # The fixtures marked «Spanish on purpose» need the Spanish patterns: «es» means English AND Spanish (see ws-lang),
 # whatever language you have chosen. The tests of the selector itself set their own.
 export WS_LANG=es

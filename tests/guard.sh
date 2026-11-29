@@ -339,6 +339,23 @@ EOF
 for c in 'az login' 'gh auth switch' 'claude auth login' 'env -u CLAUDE_CONFIG_DIR claude auth status'; do expect_profile 0 work "$c"; expect_profile 0 personal "$c"; done
 expect_profile 0 acme 'az group list -o table'
 expect_profile 0 acme 'kubectl get pods -n app'
+# The AWS CLI in a custom profile's tab (ADR-030): its own files, no switching, no logins; aws itself still runs.
+while IFS= read -r c; do [[ -n "$c" ]] && expect_profile 2 acme "$c"; done <<'EOF'
+AWS_CONFIG_FILE=~/.aws/config aws s3 ls
+export AWS_SHARED_CREDENTIALS_FILE=/tmp/creds
+unset AWS_PROFILE
+AWS_PROFILE=other aws sts get-caller-identity
+env -u AWS_LOGIN_CACHE_DIRECTORY aws s3 ls
+AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=y aws s3 ls
+aws sso login
+aws sso logout
+aws configure sso
+aws configure sso-session
+aws login
+EOF
+for c in 'aws s3 ls' 'aws sts get-caller-identity --profile dev' 'aws configure list'; do expect_profile 0 acme "$c"; done
+# Your own sessions (work, personal) and an agent identity keep your AWS setup as before.
+for c in 'AWS_PROFILE=other aws s3 ls' 'aws sso login'; do expect_profile 0 work "$c"; expect_profile 0 personal "$c"; done
 # In ANY tab: the memory mode and the profile variables, and the commands that switch or create profiles.
 while IFS= read -r c; do [[ -n "$c" ]] && expect_profile 2 work "$c" && expect 2 "$c"; done <<'EOF'
 WS_MEMORY=on claude -p x
