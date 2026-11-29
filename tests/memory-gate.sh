@@ -72,6 +72,16 @@ check "the copy has [private] and not the text" bash -c "grep -q '\[private\]' '
 check "the original transcript is untouched" grep -q 'salary 90k' "$tp"
 check "the copy is private" test "$(stat -c %a "$(dirname "$copy")")" = 700
 check "the redaction is recorded" audit_has memory-redact 'transcript=1'
+# A second hook on the same session must hand MemPalace the SAME path: it keys drawers on source_file, so a new
+# folder per hook refiled the whole transcript on every Stop.
+jq -nc --arg t "$tp" '{transcript_path: $t}' | filt >/dev/null
+copy2="$(jq -r .transcript_path "$T/got.json")"
+check "a second hook on the same session reuses the same copy path" test "$copy2" = "$copy"
+# The trailing «_» is the newline of basename turned by tr; kept on purpose: the installed hooks already write these
+# folders, and renaming them would make MemPalace refile every session once more.
+check "the stable copy is one folder per session (s-<session>_)" test "$(basename "$(dirname "$copy")")" = s-abc-123_
+check "the reused copy is still private and redacted" \
+  bash -c "[[ \$(stat -c %a '$(dirname "$copy")') == 700 ]] && grep -q '\[private\]' '$copy2' && ! grep -q 'salary' '$copy2'"
 printf '%s\n' '{"type":"user","message":{"content":"nothing private"}}' > "$T/proj/clean.jsonl"
 jq -nc --arg t "$T/proj/clean.jsonl" '{transcript_path: $t}' | filt >/dev/null
 check "without a private tag the input goes through unchanged" test "$(jq -r .transcript_path "$T/got.json")" = "$T/proj/clean.jsonl"
@@ -81,7 +91,7 @@ rm -f "$T/got.json"
 jq -nc --arg t "$tp" '{transcript_path: $t}' | WS_MEMORY_PRIVATE=skip "$HK/memory-filter.sh" "$T/bin/sink" >/dev/null
 check "WS_MEMORY_PRIVATE=skip does not send that session at all" not test -e "$T/got.json"
 check "and records why" audit_has memory-skip 'WS_MEMORY_PRIVATE=skip'
-mkdir -p "$T/nopy"; for c in jq cat grep basename mktemp chmod mkdir find dirname; do ln -sf "$(command -v "$c")" "$T/nopy/$c"; done
+mkdir -p "$T/nopy"; for c in jq cat grep basename mktemp chmod mkdir find dirname tr; do ln -sf "$(command -v "$c")" "$T/nopy/$c"; done
 jq -nc --arg t "$tp" '{transcript_path: $t}' | PATH="$T/nopy" /bin/bash "$HK/memory-filter.sh" "$T/bin/sink" >/dev/null
 check "if the redaction fails, nothing is sent (fails closed for privacy) and the hook still exits 0" \
   bash -c "[[ ! -e '$T/got.json' ]] && jq -nc --arg t '$tp' '{transcript_path:\$t}' | PATH='$T/nopy' /bin/bash '$HK/memory-filter.sh' '$T/bin/sink'"
