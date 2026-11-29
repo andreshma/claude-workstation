@@ -279,6 +279,8 @@ if ta -f /dev/null new-session -d -s probe "sleep 1" 2>/dev/null; then
   ok_sampler=0
   for _ in $(seq 1 40); do [[ -n "$(ta show -wqv -t dev:1 @res_p)" ]] && { ok_sampler=1; break; }; sleep 0.25; done
   check "the sampler (started by tmux-background) writes @res_p for the tab" test "$ok_sampler" = 1
+  check "synchronized output is on, so a menu over a busy pane does not flicker" \
+    bash -c "env -u TMUX TMUX_TMPDIR='$A' tmux -L res show -s terminal-features | grep -qF 'xterm*:sync'"
   (( ok_sampler )) || { ls -la "$XDG_RUNTIME_DIR"/tmux-res-*/* 2>&1; cat "$XDG_RUNTIME_DIR"/tmux-res-*/*/log 2>&1; } | sed 's/^/       /'
   w_live="$(ta display -p -t dev:1 '#{E:@res_p}' | bash "$B/tmux-fit" --width)"
   check "the live panel has the constant width (61 columns)" test "$w_live" = 61
