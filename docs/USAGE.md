@@ -278,6 +278,7 @@ when a tab or pane is created, closed or renamed, and each restored tab resumes 
 | Open a worktree | `twt <repo> <branch>`, or Menu → "New worktree of this repo" |
 | Add a folder as a pane of the current tab | `tp <folder>` |
 | Open with a pane layout (Claude + tests + git) | Menu → "Open a folder with a template (Claude + tests + git)". Templates: `node-api`, `dotnet`, `python`, `terraform`, `qa` |
+| Get back to a project you work on | `Ctrl+b f` or `Alt+s` (the finder on its work view): one row per project with its state, branch, CI and age. Enter goes to its tab or opens it and continues its conversation; `Alt+Enter` lists its actions (tests, lazygit, PR checks, another profile…) |
 | Open a favorite folder | `Ctrl+b F` (the finder on its favorites view). Enter goes to the tab or opens the folder with Claude in its group; `Ctrl+X` removes it from the list |
 | Resume a recent conversation of any project | `Ctrl+b j` (the finder on its recent view). Enter goes to its tab, or opens one in its group and resumes that conversation |
 | Bring many recent conversations that have no tab, in one go | Menu → "Tabs and session" → "Bring many conversations at once…" (`tmux-bring`) |
@@ -307,7 +308,7 @@ Favorites belong to the folder, not to the tab: `Ctrl+b *` adds or removes the c
 | `Alt+1` … `Alt+9` | Go to tab 1–9 |
 | `Alt+←` / `Alt+→` | Previous / next tab |
 | `Alt+0` | Last used tab |
-| `Alt+s` | Finder: tabs, active, favorites, recent |
+| `Alt+s` | Finder: work (projects), tabs, active, favorites, recent |
 | `Alt+Shift+←` / `Alt+Shift+→` | Move the tab left / right |
 | `Alt+↑` / `Alt+↓` | Previous / next group |
 | Click on `≡ menu` in the bar | Open the menu |
@@ -383,7 +384,7 @@ it. The title shows the group, the tab, Claude's state and the context percentag
 | Section | Key | Label | Action |
 |---|---|---|---|
 | Go to | `g` | Go to the next one waiting for you or stalled for a while | Jump to the next tab that waits for you or is stalled |
-| | `f` | Find: tabs, active, favorites, recent | The finder (`tmux-find`); its views are also on `Ctrl+b a`, `F` and `j` |
+| | `f` | Find: work, tabs, active, favorites, recent | The finder (`tmux-find`); its views are also on `Ctrl+b a`, `F` and `j` |
 | | `D` | Tab dashboard | Dashboard |
 | | `o`, `O` | Open a folder or repo; Open a folder with Opus | Open a folder |
 | | `T` | Open a folder with a template (Claude + tests + git) | Open with a pane template |
@@ -654,22 +655,23 @@ machine: the machine numbers are always after `host`.
 |---|---|
 | `⚠` in the bar | The tab numbers that wait for you |
 | `Ctrl+b m`, then `g` | Jumps to the **next** tab that waits or is stalled, changing group if needed. Repeating it cycles through them |
-| `Alt+s` or `Ctrl+b f` | The finder on its view **all**: every open tab of every group, ordered with the waiting tabs first |
+| `Alt+s` or `Ctrl+b f` | The finder on its view **work**: one row per project (worktrees grouped under their repository), waiting first, then running, then by last activity. `Alt+2` is the view **all**: every open tab of every group, the waiting ones first |
 | `Ctrl+b a` | The finder on its view **active**: first what waits for you (✋ ❓ 👉 ✖), then what is working, then what finished in the last 15 minutes; it refreshes itself every 3 seconds |
 | `Ctrl+b F` | The finder on its view **favorites**: favorite folders, open or not |
 | `Ctrl+b j` | The finder on its view **recent**: Claude conversations of the last 7 days from all projects, open or not |
 | `Ctrl+b D` | Dashboard of every tab: state with its time, what it is doing, turn duration, model, context, cost, branch, uncommitted changes, label |
 | Windows notification | Sent when a tab you are not looking at needs you or finishes a turn of at least 20 seconds. A tab with an open dialog is reminded every `@cwatch_remind` minutes; a "waiting for you" tab gets a single reminder |
 
-The finder (`tmux-find`) is one list with four views and one pane on the right. For an open tab the pane shows its
+The finder (`tmux-find`) is one list with five views and one pane on the right. For an open tab the pane shows its
 live screen; for a folder or a conversation without a tab it shows the conversation: your latest requests and Claude's
 last answer, redacted. You can answer a tab from the list without going to it.
 
 | Key in the finder | Action |
 |---|---|
 | `Tab` / `Shift+Tab` | Next / previous view |
-| `Alt+1` … `Alt+4` | View all, active, favorites, recent |
-| `Enter` | Open tab: go to it. Favorite folder without a tab: open it. Conversation without a tab: open a tab in its group and resume that conversation |
+| `Alt+1` … `Alt+5` | View work, all, active, favorites, recent |
+| `Enter` | Open tab: go to it. Favorite folder without a tab: open it. Conversation without a tab: open a tab in its group and resume that conversation. Project without a tab (work view): open it with `tmux-open` (its pinned profile) in the folder of its latest conversation, which `claude-resume` continues |
+| `Alt+Enter` | Work view: the project's actions (below) |
 | `Ctrl+S` | Quick reply: type one line and it is sent to that tab's Claude; an empty line cancels. What was typed in Claude's input box is cleared first, unless Claude is working (then the line stays queued) |
 | `Alt+Y` / `Alt+N` | Approve (option 1) / reject (Escape) the permission dialog of that tab. Only when the tab is in the "approve" state |
 | `Ctrl+O` | Open here: use the tab inside the finder window, without moving your own view. `Ctrl+b d` comes back to the list |
@@ -679,6 +681,47 @@ last answer, redacted. You can answer a tab from the list without going to it.
 
 "Open here" shows the tab through a temporary tmux session linked to the tab's group, removed when you leave. While
 it is open, the tab takes the size of the finder window.
+
+### The work view
+
+One row per project: a git repository (its worktrees, such as `<repo>.wt/<branch>`, are grouped under it) or a folder
+that is no repository. It gathers the open tabs, the Claude conversations of the last 14 days (`tmux-find
+--work-days N`), your favorites and the projects with a pinned profile (`ws-profile project`). The ones waiting for
+you come first (✋ ❓ 👉 ✖), then the ones running (🧠 🔧 📦 ⏳), then the most recently touched. The columns keep
+their width between refreshes:
+
+```
+🔒 Acme     kit                  feat/x           ✋ approve   CI● #13📝    1m
+🔓 personal api                  main             🔧 Read                  now
+            old                  main             ○ no tab                  1d
+   Acme Co… pinned               release/2.0                   CI✔ #48✓    10d
+```
+
+| Column | Width | Shows |
+|---|---|---|
+| Level | 2 | The tab's protection: 🔒 full · 🔐 normal · 🔓 bare · ⚡ solo. Blank when the project has no tab |
+| Profile | 8 | The tab's profile label, or the profile pinned to the project |
+| Project | 20 | The repository's folder name, cut with … |
+| Branch | 16 | The branch checked out where the row's tab is (or its latest conversation) |
+| Claude | 12 | ✋ approve · ❓ question · 👉 your turn · ✖ API error · 🧠 thinking · 🔧 tool · 📦 compact · ⏳ stalled · ✔ done · ⛔ stopped · · idle · ○ no tab |
+| PR/CI | 10 | The tab's `@cbranch` (`tmux-branch`), or its cache when younger than an hour. Listing never calls `gh`, `az` or `git` |
+| Age | 4 | Since the last activity: `now`, `3m`, `2h`, `4d` |
+
+`Alt+Enter` on a project lists what can be done there. Each action runs in the finder's popup (and waits for a key)
+or in a new tab; none is typed into a Claude pane, none deletes anything and none logs in.
+
+| Action | Runs |
+|---|---|
+| Go / open | Its tab, or `tmux-open --dir` (as Enter) |
+| Resume the latest conversation | `tmux-recent --open <conversation>`: a new tab in its group |
+| New Claude here | `tmux-open --dir <folder> --new`: a new tab with a new conversation, at the level for new tabs |
+| New Claude with another profile | `tmux-open --dir <folder> --profile NAME`: a new tab where `ws-profile tab` starts Claude with that profile. A switch: the profile must be signed in already |
+| lazygit | `lazygit` in the folder (when installed) |
+| Run its tests | The first one found in the folder or the project root: `./ws-test`, `npm test` (a `test` script), `pytest` (`pytest.ini`, `conftest.py` or a pytest section), `make test`, `bash tests/run.sh` |
+| Commit gate | `ws-gate pre-commit` on what is staged: checks only. Not run when the repository has `ws.gate.allowNoGitleaks` and gitleaks is missing, because it would log an opt-out |
+| PR checks | `gh pr checks` (the one action that uses the network) |
+| Open in the editor | `code <project>` (when installed) |
+| Pin a profile | `ws-profile project NAME <project>` (or remove the pin) |
 
 ## 9. Working with Claude in a tab
 
@@ -1453,7 +1496,7 @@ The other `WS_*` variables follow the same pattern: the Spanish word became its 
 | Task | Commands | Section |
 |---|---|---|
 | Open folders and tabs | `tw`, `two`, `twt`, `tp`, `tmux-open`, `tmux-bring`, `tmux-favorites` | [4](#4-opening-repositories) |
-| Find a tab, a favorite or a conversation | `tmux-find` (views: `tmux-active`, `tmux-favorites`, `tmux-recent`), `tmux-dash` | [8](#8-finding-the-tab-that-needs-you) |
+| Find a project, a tab, a favorite or a conversation | `tmux-find` (views: `tmux-active`, `tmux-favorites`, `tmux-recent`), `tmux-dash` | [8](#8-finding-the-tab-that-needs-you) |
 | Model per task | `cr` | [9](#9-working-with-claude-in-a-tab) |
 | Restart Claude | `tmux-claude-restart` | [9](#9-working-with-claude-in-a-tab) |
 | Swarm and handoff | `tmux-swarm`, `ws-handoff` | [9](#9-working-with-claude-in-a-tab) |

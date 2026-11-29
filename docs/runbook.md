@@ -185,6 +185,20 @@ machine: on a shared machine, do not.
 - Reload the configuration: `tmux source-file ~/.tmux.conf`.
 - Check the syntax without touching your session: `ws-verify --quick` (tmux section).
 
+### The finder's work view: a project is missing, misplaced or has no CI mark
+
+The work view (`Ctrl+b f`, ADR 0031) reads only what is already there; `tmux-find --list work` prints its rows
+(`<ref> <text> <root> <folder> <conversation>`, tab-separated) without opening anything.
+
+| Symptom | Check |
+|---|---|
+| A project is missing | It needs an open tab, a conversation in the last 14 days (`tmux-find --work-days 30`), a favorite (`Ctrl+b *`) or a pin (`ws-profile projects`). `tmux-recent --projects --days 14` lists the conversations it sees (only `~/.claude`'s store, as the recent view) |
+| A worktree has its own row | Its `.git` file must point into `<repo>/.git/worktrees/<name>`: `cat <worktree>/.git`. A bare repository's worktrees are grouped by their own folder |
+| No PR/CI mark | With a tab, it is the tab's `@cbranch` (`tmux-branch --update` fills it every minute). Without a tab, only tmux-branch's cache younger than an hour is shown; nothing is queried while listing |
+| Slow list | `time tmux-find --list work`; `bash tests/find-work.sh` measures 30 tabs and 200 conversations (about 85 ms) |
+| An action is not offered | lazygit, `gh`, `code` must be on `PATH`; tests need `./ws-test`, a `test` script in `package.json`, a pytest config, a `test:` make target or `tests/run.sh`; the gate is withheld when it would log an opt-out (`ws.gate.allowNoGitleaks` without gitleaks) |
+| "New Claude with another profile" keeps a shell | That profile is not signed in: `ws-profile login NAME claude` in a terminal (the finder never logs in) |
+
 ## 4. Claude and conversations
 
 ### A tab opened without Claude or did not resume the conversation

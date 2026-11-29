@@ -37,6 +37,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0028](0028-network-per-level-mcp-egress-and-settings-menu.md) | Network egress per protection level, an egress proxy for jailed MCP servers, and a Settings menu | Accepted |
 | [0029](0029-per-tab-resources-and-fixed-width-status-bar.md) | Per-tab resources from one /proc sampler, and a status bar of fixed-width segments | Accepted |
 | [0030](0030-aws-credentials-per-profile.md) | AWS CLI credentials per profile, and the SSO caches that stay shared | Accepted |
+| [0031](0031-finder-work-view-per-project.md) | A «work» view in the finder: one row per project, built from cached data only | Accepted |
 
 Records 0001 to 0007 are not in this repository. Its history mentions 0001 to 0006 only as part of a design
 document that was never part of it, and nothing mentions 0007; the code, the changelog and the other documents do not

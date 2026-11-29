@@ -1,22 +1,36 @@
 #!/usr/bin/env bash
 #
-# tmux-find — one finder for everything you can go to: open tabs, the ones active now, favorite folders and recent
-# Claude conversations. One list with four views and, on the right, always the same pane: the live screen of an
-# open tab, or the conversation (your latest requests and Claude's last answer) of what has no tab yet.
-# Ctrl+b f and Alt+s (all) · Ctrl+b a (active) · Ctrl+b F (favorites) · Ctrl+b j (recent) · Menu → f.
+# tmux-find — one finder for everything you can go to: your projects, open tabs, the ones active now, favorite
+# folders and recent Claude conversations. One list with five views and, on the right, always the same pane: the
+# live screen of an open tab, or the conversation (your latest requests and Claude's last answer) of what has no tab.
+# Ctrl+b f and Alt+s (work) · Ctrl+b a (active) · Ctrl+b F (favorites) · Ctrl+b j (recent) · Menu → f.
+#
+# View «work» (ADR-031): one row per project (a git repo root, its worktrees grouped under it; a folder that is no
+# repo is its own project) from the open tabs, the Claude conversations of the last --work-days (14), the favorites
+# and the projects with a pinned profile. Waiting for you first (✋ ❓ 👉 ✖), then running, then by last activity.
+# Fixed-width columns: level (🔒 full · 🔐 normal · 🔓 bare · ⚡ solo, blank without a tab) · profile · project ·
+# branch · Claude state · PR/CI (the tab's @cbranch or tmux-branch's cache: listing never touches the network) · age.
 #
 # Keys in the list:
-#   Tab / Shift+Tab  next / previous view          Alt+1 … Alt+4  all, active, favorites, recent
+#   Tab / Shift+Tab  next / previous view          Alt+1 … Alt+5  work, all, active, favorites, recent
 #   Enter            open tab: go to it · favorite folder: open it (tmux-open --dir) · conversation: open a tab in
-#                    its group and resume THAT conversation
+#                    its group and resume THAT conversation · project (work view) without a tab: tmux-open --dir on
+#                    the folder of its latest activity (pins honoured; claude-resume continues its conversation)
+#   Alt+Enter        work view: the project's actions (go · resume the latest conversation · new Claude · new Claude
+#                    with another profile · lazygit · tests · commit gate on what is staged · PR checks · editor · pin
+#                    a profile). Each one runs in this popup or in a new tab, never typed into a Claude pane
 #   Ctrl+S           quick reply: one line typed here is sent to that tab's Claude (empty cancels)
 #   Alt+Y / Alt+N    approve / reject the permission dialog that tab is showing (only in the «approve» state)
 #   Ctrl+O           open here: the tab, fully usable, inside this window; Ctrl+b d comes back to the list
 #   Ctrl+R refresh · Ctrl+X remove from favorites (favorites view) · Ctrl+Y copy the resume command (recent view)
 # The active view refreshes itself every 3 s when fzf supports --listen. Without fzf: prints the list and waits.
 #
-# Usage: tmux-find [--view all|active|favorites|recent] [--minutes N] [--days N]
-#        tmux-find --list [view]       the rows of a view: <ref><TAB>visible text<TAB>hidden extra
+# Usage: tmux-find [--view work|all|active|favorites|recent] [--minutes N] [--days N] [--work-days N]
+#        tmux-find --list [view]       the rows of a view: <ref><TAB>visible text<TAB>hidden extra; the work view
+#                                      has three hidden fields: <project root><TAB><folder to open><TAB><conversation>
+#        tmux-find --work-action <action> <ref> <root> <folder> [conversation] [profile]
+#                                      runs one project action: go resume new profile lazygit tests gate checks
+#                                      editor pin (WS_FIND_DRY=1 prints the command instead of running it)
 #        tmux-find --preview <ref>     what the right pane shows for a row
 #        tmux-find --reply <ref> [text]   sends one line to the tab's Claude (asks for it when no text is given)
 #        tmux-find --approve <ref>     answers the open permission dialog with «1» (yes)
@@ -27,13 +41,14 @@
 #        carries its folder or its conversation file in the hidden extra field.
 # The views reuse the lists of tmux-active, tmux-favorites and tmux-recent; nothing is computed twice here.
 # Internal: --peek-start <ref> (creates the linked session and prints its name) · --peek-end <name> (removes it) ·
-#           WS_FIND_SRC_ALL|ACTIVE|FAVORITES|RECENT|TABS=<file> replaces what a provider prints (tests).
+#           WS_FIND_SRC_ALL|ACTIVE|FAVORITES|RECENT|TABS|WTABS|CONVS=<file> replaces what a provider prints (tests;
+#           WTABS: the tab list of the work view, CONVS: tmux-recent --projects) · WS_FIND_NOW=<epoch> fixes the clock.
 set -uo pipefail
 TAB=$'\t'
 BIN="$(dirname "$0")"
-VIEWS=(all active favorites recent)
+VIEWS=(work all active favorites recent)
 PEEK_PREFIX="find-peek-"
-MIN=15 DAYS=7
+MIN=15 DAYS=7 WDAYS=14
 PEEK_HINT="Open here · Ctrl+b d comes back to the finder"
 PEEK_INNER=()   # tmux command of the inner popup server while «open here» has its prefix turned off
 
@@ -44,6 +59,18 @@ PEEK_INNER=()   # tmux command of the inner popup server while «open here» has
 src() {
   local v="WS_FIND_SRC_$1"; shift
   if [[ -n "${!v:-}" ]]; then cat -- "${!v}"; else "$@" 2>/dev/null; fi
+}
+
+# The profile library (ADR-021), pure bash: labels of pinned profiles and the profile names. Next to this script
+# first (the repo's own copy in tests), then the installed one.
+load_profiles() {
+  declare -F wsp_get >/dev/null && return 0
+  local f
+  for f in "$BIN/../lib/ws-profile.sh" "$HOME/.local/lib/ws-profile.sh"; do
+    # shellcheck source=../lib/ws-profile.sh
+    [[ -r "$f" ]] && { . "$f"; return 0; }
+  done
+  return 1
 }
 
 # Open tabs: group<TAB>session<TAB>window id<TAB>folder. Linked sessions (monitor 2, open here) repeat the tabs of
@@ -99,10 +126,256 @@ rows_recent() {
       $1 == "open" { print "conv:" $4, $5, $4 }'
 }
 
+#######################################
+# View «work». Pure bash over the data that is already there (no git, no network, no process per row): one tmux
+# list-windows, one tmux-recent --projects, the favorites and pins files, .git files read with the read builtin. A
+# handful of processes in total (mktemp, md5sum and find for the CI cache, stat, sort, awk), whatever the row count.
+#######################################
+declare -A W_ROOT=() W_GITD=()
+
+# norm_path <path> — REPLY = the path without «.» and «..» segments (a relative gitdir: worktree.useRelativePaths).
+norm_path() {
+  local IFS=/ parts out=() seg
+  read -ra parts <<<"$1"
+  for seg in "${parts[@]}"; do
+    case "$seg" in ""|.) ;; ..) (( ${#out[@]} )) && unset 'out[-1]' ;; *) out+=("$seg") ;; esac
+  done
+  REPLY="/${out[*]}"
+}
+
+# proj_root <folder> — REPLY = its project: the repo root, the MAIN repo for a worktree (its .git file points into
+# <main>/.git/worktrees/), the folder itself outside any repo. W_GITD[folder] keeps that location's git dir.
+proj_root() {
+  local p="${1%/}" d g="" l=""
+  [[ -n "$p" ]] || p=/
+  if [[ -n "${W_ROOT[$p]+x}" ]]; then REPLY="${W_ROOT[$p]}"; return 0; fi
+  d="$p"; REPLY="$p"
+  while [[ -n "$d" ]]; do
+    if [[ -d "$d/.git" ]]; then REPLY="$d"; g="$d/.git"; break; fi
+    if [[ -f "$d/.git" ]]; then
+      IFS= read -r l < "$d/.git" || [[ -n "$l" ]] || l=""
+      l="${l#gitdir: }"; [[ "$l" == /* ]] || l="$d/$l"
+      norm_path "$l"; g="$REPLY"; REPLY="$d"
+      [[ "$g" =~ ^(/.+)/\.git/worktrees/[^/]+$ ]] && REPLY="${BASH_REMATCH[1]}"
+      break
+    fi
+    d="${d%/*}"
+  done
+  W_ROOT[$p]="$REPLY"; W_GITD[$p]="$g"
+}
+
+# git_branch <git dir> — REPLY = the checked-out branch (HEAD read as a file), the short commit when detached.
+git_branch() {
+  local h=""
+  REPLY=""
+  [[ -n "$1" && -r "$1/HEAD" ]] || return 0
+  IFS= read -r h < "$1/HEAD" || [[ -n "$h" ]] || return 0
+  if [[ "$h" == "ref: refs/heads/"* ]]; then REPLY="${h#ref: refs/heads/}"; else REPLY="${h:0:7}"; fi
+}
+
+# origin_url <git dir> — REPLY = remote.origin.url from the repo's config (the common dir for a worktree).
+origin_url() {
+  local c="$1" l in=0
+  REPLY=""
+  [[ "$c" =~ ^(/.+)/worktrees/[^/]+$ ]] && c="${BASH_REMATCH[1]}"
+  [[ -r "$c/config" ]] || return 0
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    l="${l#"${l%%[![:space:]]*}"}"
+    if [[ "$l" == \[* ]]; then if [[ "$l" == '[remote "origin"]' ]]; then in=1; else in=0; fi; continue; fi
+    if (( in )) && [[ "$l" =~ ^url[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+      REPLY="${BASH_REMATCH[1]}"; REPLY="${REPLY%"${REPLY##*[![:space:]]}"}"; return 0
+    fi
+  done < "$c/config"
+}
+
+# The visible row. Runs with LC_ALL=C and decodes UTF-8 itself, so every column is cut and padded by the columns the
+# terminal draws (emoji and CJK take two, as in tmux-fit) with mawk or gawk alike. Control characters become «?».
+# Input: pri, act, ref, icon, label, name, branch, state, ci, root, dir, conv — sorted already.
+WORK_AWK='
+BEGIN { FS = OFS = "\t"; for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i }
+function cw(c) {
+  if (c == 0x200B || c == 0x200C || c == 0x200D || (c >= 0x300 && c <= 0x36F) || (c >= 0xFE00 && c <= 0xFE0F) \
+      || (c >= 0x20D0 && c <= 0x20FF)) return 0
+  if ((c >= 0x1100 && c <= 0x115F) || c == 0x231A || c == 0x231B || c == 0x2329 || c == 0x232A \
+      || (c >= 0x23E9 && c <= 0x23EC) || c == 0x23F0 || c == 0x23F3 || c == 0x25FD || c == 0x25FE \
+      || c == 0x2614 || c == 0x2615 || (c >= 0x2648 && c <= 0x2653) || c == 0x267F || c == 0x2693 || c == 0x26A1 \
+      || c == 0x26AA || c == 0x26AB || c == 0x26BD || c == 0x26BE || c == 0x26C4 || c == 0x26C5 || c == 0x26CE \
+      || c == 0x26D4 || c == 0x26EA || c == 0x26F2 || c == 0x26F3 || c == 0x26F5 || c == 0x26FA || c == 0x26FD \
+      || c == 0x2705 || c == 0x270A || c == 0x270B || c == 0x2728 || c == 0x274C || c == 0x274E \
+      || (c >= 0x2753 && c <= 0x2755) || c == 0x2757 || (c >= 0x2795 && c <= 0x2797) || c == 0x27B0 || c == 0x27BF \
+      || c == 0x2B1B || c == 0x2B1C || c == 0x2B50 || c == 0x2B55 || (c >= 0x2E80 && c <= 0x303E) \
+      || (c >= 0x3041 && c <= 0x33FF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) \
+      || (c >= 0xA000 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) \
+      || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) \
+      || c == 0x1F004 || c == 0x1F0CF || c == 0x1F18E || (c >= 0x1F191 && c <= 0x1F19A) \
+      || (c >= 0x1F200 && c <= 0x1F251) || (c >= 0x1F300 && c <= 0x1F64F) || (c >= 0x1F680 && c <= 0x1F6FF) \
+      || (c >= 0x1F7E0 && c <= 0x1F7EB) || (c >= 0x1F900 && c <= 0x1F9FF) || (c >= 0x1FA70 && c <= 0x1FAFF) \
+      || (c >= 0x20000 && c <= 0x3FFFD)) return 2
+  return 1
+}
+# fit(s, w): s cut to w columns (the last one «…» when cut) and padded with spaces to exactly w.
+function fit(s, w,    n, i, b, len, c, k, ch, out, used, x, wd, cnt, cut) {
+  n = length(s); i = 1; out = ""; used = 0; cnt = 0; cut = 0
+  while (i <= n) {
+    b = ord[substr(s, i, 1)] + 0
+    if (b < 128) { len = 1; c = b } else if (b >= 240) { len = 4; c = b - 240 } else if (b >= 224) { len = 3; c = b - 224 } \
+    else if (b >= 192) { len = 2; c = b - 192 } else { len = 1; c = 65533 }
+    for (k = 1; k < len; k++) c = c * 64 + (ord[substr(s, i + k, 1)] - 128)
+    ch = substr(s, i, len); i += len
+    if (c < 32 || c == 127 || (c >= 128 && c < 160) || c == 65533) { ch = "?"; c = 63 }
+    wd = cw(c)
+    if (used + wd > w) { cut = 1; break }
+    cnt++; piece[cnt] = ch; pw[cnt] = wd; used += wd
+  }
+  if (cut) while (cnt > 0 && used + 1 > w) { used -= pw[cnt]; cnt-- }
+  for (x = 1; x <= cnt; x++) out = out piece[x]
+  if (cut && w > 0) { out = out "…"; used++ }
+  while (used < w) { out = out " "; used++ }
+  return out
+}
+function age(t,    s) {
+  if (t <= 0) return "   -"
+  s = now - t; if (s < 0) s = 0
+  if (s < 60) return " now"
+  if (s < 3600) return sprintf("%3dm", int(s / 60))
+  if (s < 86400) return sprintf("%3dh", int(s / 3600))
+  if (s < 86400 * 999) return sprintf("%3dd", int(s / 86400))
+  return "999d"
+}
+{
+  sc = ($1 == 0 ? "\033[31m" : ($1 == 1 ? "\033[34m" : "\033[2m"))
+  text = fit($4, 2) " \033[33m" fit($5, 8) "\033[0m \033[36m" fit($6, 20) "\033[0m " fit($7, 16) " " \
+         sc fit($8, 12) "\033[0m \033[2m" fit($9, 10) " " age($2) "\033[0m"
+  print $3, text, $10, $11, $12
+}'
+
+rows_work() {
+  local now="${WS_FIND_NOW:-$EPOCHSECONDS}" fav="${XDG_CONFIG_HOME:-$HOME/.config}/tmux-claude/favorites"
+  # One integer id per project. Paths are untrusted text: they are only ever keys of PID (read with ${…}, never
+  # inside (( ))), so a folder named «$(…)» or «a[0]» cannot reach arithmetic evaluation.
+  local -A PID=()
+  local -a R=() PRI=() ACT=() TAB_=() TACT=() TDIR=() ICO=() LBL=() ST=() CI=() CONV=() CACT=() CDIR=() CBR=() PIN=()
+  local grp ses wid path phase stall lvl solo plbl prof cbr wact cts cdet act pri id st ico l mt cwd file br n o
+  # pid_of <folder> — id = the id of the folder's project, created on first sight.
+  pid_of() {
+    proj_root "$1"
+    if [[ -n "${PID[$REPLY]+x}" ]]; then id="${PID[$REPLY]}"; return 0; fi
+    id=${#R[@]}; PID[$REPLY]=$id; R[id]="$REPLY"; ACT[id]=0; PRI[id]=2; TACT[id]=0; CACT[id]=0
+  }
+
+  # 1. Open tabs: the best one per project (waiting < running < the rest, then the latest activity).
+  local fmt="#{?session_grouped,#{session_group},#{session_name}}${TAB}#{session_name}${TAB}#{window_id}"
+  for o in pane_current_path @cphase @cstall @clevel @csolo @cprofile_label @cprofile @cbranch \
+    window_activity @cts @cdet; do fmt+="${TAB}#{?#{$o},#{$o},-}"; done
+  while IFS="$TAB" read -r grp ses wid path phase stall lvl solo plbl prof cbr wact cts cdet; do
+    [[ "$grp" == "$ses" && "$wid" =~ ^@[0-9]+$ && "$path" == /* ]] || continue
+    for o in phase stall lvl solo plbl prof cbr cdet; do [[ "${!o}" == - ]] && printf -v "$o" ''; done
+    [[ "$wact" =~ ^[0-9]+$ ]] || wact=0; [[ "$cts" =~ ^[0-9]+$ ]] || cts=0
+    act=$(( wact > cts ? wact : cts ))
+    case "$phase" in permission|question|yourturn|error) pri=0 ;; thinking|tool|compacting) pri=1 ;; *) pri=2 ;; esac
+    pid_of "$path"
+    (( act > ACT[id] )) && ACT[id]=$act
+    if [[ -n "${TAB_[id]:-}" ]] && (( pri > PRI[id] || (pri == PRI[id] && act <= TACT[id]) )); then continue; fi
+    case "$phase" in
+      permission) st="✋ approve" ;; question) st="❓ question" ;; yourturn) st="👉 your turn" ;; error) st="✖ API error" ;;
+      thinking) st="🧠 thinking" ;; tool) st="🔧 ${cdet%%:*}" ;; compacting) st="📦 compact" ;;
+      "done") st="✔ done" ;; interrupted) st="⛔ stopped" ;; *) st="· idle" ;;
+    esac
+    [[ "$stall" == 1 && "$pri" == 1 ]] && st="⏳ stalled"
+    # The same mapping as the tab's level icon in the bar: solo wins, then full, bare, and normal by default.
+    if [[ -n "$solo" ]]; then ico="⚡"; else case "$lvl" in full) ico="🔒" ;; bare) ico="🔓" ;; *) ico="🔐" ;; esac; fi
+    l="$plbl"; [[ -z "$l" && "$prof" == personal ]] && l=personal
+    TAB_[id]="tab:$ses:$wid"; TACT[id]=$act; TDIR[id]="$path"; PRI[id]=$pri; ST[id]="$st"; ICO[id]="$ico"
+    LBL[id]="$l"; CI[id]="$cbr"
+  done < <(src WTABS tmux list-windows -a -F "$fmt")
+
+  # 2. Conversations: the latest per folder (tmux-recent --projects), grouped by project.
+  while IFS="$TAB" read -r mt cwd file br; do
+    [[ "$mt" =~ ^[0-9]+$ && "$cwd" == /* && "$file" == /*.jsonl ]] || continue
+    # A folder that is gone cannot be opened or resumed (tmux-recent refuses it): a removed <repo>.wt/<name>
+    # worktree still counts as activity of its repo, anything else is left out.
+    if [[ ! -d "$cwd" ]]; then
+      [[ "$cwd" =~ ^(/.+)\.wt/[^/]+ && -d "${BASH_REMATCH[1]}" ]] || continue
+      pid_of "${BASH_REMATCH[1]}"; (( mt > ACT[id] )) && ACT[id]=$mt
+      continue
+    fi
+    pid_of "$cwd"
+    if [[ -z "${CONV[id]:-}" ]] || (( mt > CACT[id] )); then CONV[id]="$file"; CACT[id]=$mt; CDIR[id]="$cwd"; CBR[id]="$br"; fi
+    (( mt > ACT[id] )) && ACT[id]=$mt
+  done < <(src CONVS "$BIN/tmux-recent" --projects --days "$WDAYS")
+
+  # 3. Favorites and 4. projects with a pinned profile (~/.config/ws-profiles/projects.conf: «name folder»).
+  if [[ -r "$fav" ]]; then
+    while IFS= read -r l || [[ -n "$l" ]]; do [[ "$l" == /* && -d "$l" ]] && pid_of "$l"; done < "$fav"
+  fi
+  local pins="$HOME/.config/ws-profiles/projects.conf"
+  [[ -r "$pins" ]] || pins="$HOME/.config/claude-accounts/projects.conf"
+  if [[ -r "$pins" ]]; then
+    load_profiles
+    while read -r n l || [[ -n "$n" ]]; do
+      [[ "$n" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ && "$l" == /* && -d "${l%/}" ]] || continue
+      pid_of "${l%/}"; REPLY=""
+      [[ "$n" == work ]] || { declare -F wsp_get >/dev/null && wsp_get "$n" label; PIN[id]="${REPLY:-$n}"; }
+    done < "$pins"
+  fi
+  (( ${#R[@]} )) || return 0
+
+  # Never touched by a tab or a conversation (a favorite, a pin): its last commit or checkout (.git/index).
+  local -a files=(); local -A SID=()
+  for (( id = 0; id < ${#R[@]}; id++ )); do
+    (( ACT[id] > 0 )) && continue
+    l="${R[id]}"; [[ -e "$l/.git/index" ]] && l="$l/.git/index"
+    SID[$l]=$id; files+=("$l")
+  done
+  if (( ${#files[@]} )); then
+    while read -r mt l; do
+      [[ -n "${SID[$l]+x}" && "$mt" =~ ^[0-9]+$ ]] && ACT[${SID[$l]}]=$mt
+    done < <(stat -c '%Y %n' -- "${files[@]}" 2>/dev/null)
+  fi
+
+  # Where the actions run: the folder of the row's tab (Enter goes to that tab); without a tab, the folder of the
+  # latest conversation, else the project root (what Enter opens). Its branch comes from that folder's HEAD; the
+  # PR/CI mark of a project without a tab, from tmux-branch's cache (< 1 h).
+  local -a DIR=() BR=() KEY=()
+  local tmpd="" cache="${XDG_RUNTIME_DIR:-/tmp}/tmux-branch-$UID" k g v
+  for (( id = 0; id < ${#R[@]}; id++ )); do
+    if [[ -n "${TAB_[id]:-}" ]]; then DIR[id]="${TDIR[id]}"
+    elif [[ -n "${CDIR[id]:-}" && -d "${CDIR[id]}" ]]; then DIR[id]="${CDIR[id]}"
+    else DIR[id]="${R[id]}"; fi
+    proj_root "${DIR[id]}"; g="${W_GITD[${DIR[id]%/}]:-}"
+    git_branch "$g"; BR[id]="${REPLY:-${CBR[id]:-}}"
+    if [[ -z "${TAB_[id]:-}" && -n "$g" && -n "${BR[id]}" && -d "$cache" ]]; then
+      [[ -n "$tmpd" ]] || tmpd="$(mktemp -d)" || break
+      origin_url "$g"; printf '%s|%s' "$REPLY" "${BR[id]}" > "$tmpd/$id"; KEY[id]=1
+    fi
+  done
+  if [[ -n "$tmpd" ]]; then
+    local -A FRESH=()
+    while IFS= read -r k; do FRESH[$k]=1; done < <(find "$cache" -maxdepth 1 -type f -mmin -60 -printf '%f\n' 2>/dev/null)
+    while read -r k l; do
+      k="${k:0:16}"; id="${l##*/}"
+      [[ "$id" =~ ^[0-9]+$ && -n "${FRESH[$k]+x}" && -n "${KEY[id]:-}" ]] || continue
+      v=""; IFS= read -r v < "$cache/$k" || [[ -n "$v" ]] || v=""; CI[id]="$v"
+    done < <(md5sum -- "$tmpd"/* 2>/dev/null)
+    rm -rf -- "$tmpd"
+  fi
+
+  # Projects without a tab: blank icon, the pinned profile's label, «○ no tab» when they have a conversation.
+  for (( id = 0; id < ${#R[@]}; id++ )); do
+    if [[ -z "${TAB_[id]:-}" ]]; then
+      ICO[id]=""; LBL[id]="${PIN[id]:-}"; ST[id]=""
+      if [[ -n "${CONV[id]:-}" ]]; then TAB_[id]="conv:${CONV[id]}"; ST[id]="○ no tab"; else TAB_[id]="dir:${R[id]}"; fi
+    fi
+    n="${R[id]##*/}"; [[ -n "$n" ]] || n=/
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${PRI[id]}" "${ACT[id]}" "${TAB_[id]}" "${ICO[id]:-}" \
+      "${LBL[id]:-}" "$n" "${BR[id]:-}" "${ST[id]:-}" "${CI[id]:-}" "${R[id]}" "${DIR[id]}" "${CONV[id]:-}"
+  done | sort -t "$TAB" -k1,1n -k2,2nr -k6,6 | LC_ALL=C awk -v now="$now" "$WORK_AWK"
+}
+
 list_rows() {
   case "$1" in
-    all) rows_all ;; active) rows_active ;; favorites) rows_favorites ;; recent) rows_recent ;;
-    *) echo "tmux-find: unknown view «$1» (all, active, favorites, recent)" >&2; return 2 ;;
+    work) rows_work ;; all) rows_all ;; active) rows_active ;; favorites) rows_favorites ;; recent) rows_recent ;;
+    *) echo "tmux-find: unknown view «$1» (work, all, active, favorites, recent)" >&2; return 2 ;;
   esac
 }
 
@@ -274,16 +547,163 @@ peek() {
   restore; peek_end "$n"; trap - EXIT HUP INT TERM
 }
 
+#######################################
+# Work view: Enter and the project actions. Paths and names reach tmux and the shell only as arguments (argv, never
+# a command string, a typed line or a format; the -c and -n that tmux expands go through tmux-open, which doubles
+# every #), so a project named «a";kill-server;"b», «$(touch x)» or «#{pane_id}» is only ever a path (WS-SEC-028).
+# Nothing here is destructive or logs in. WS_FIND_DRY=1 prints each command, shell-quoted, instead of running it.
+#######################################
+run() {
+  if [[ -n "${WS_FIND_DRY:-}" ]]; then local s; printf -v s '%q ' "$@"; printf '%s\n' "${s% }"; return 0; fi
+  "$@"
+}
+
+# run_here <folder> <command…> — in this popup, in that folder; then waits for a key. Ctrl+C stops the command
+# and comes back to the finder (the trap is a handler, not an «ignore»: the command gets the default again).
+run_here() {
+  local d="$1" s rc; shift
+  printf -v s '%q ' "$@"
+  if [[ -n "${WS_FIND_DRY:-}" ]]; then printf 'cd %q && %s\n' "$d" "${s% }"; return 0; fi
+  clear 2>/dev/null
+  printf '\e[1m%s\e[0m  \e[2min %s\e[0m\n\n' "${s% }" "${d/#"$HOME"/\~}"
+  trap ':' INT
+  ( cd -- "$d" && exec "$@" ); rc=$?
+  trap - INT
+  printf '\n\e[2m(exit %s) Any key goes back to the finder\e[0m' "$rc"; read -rsn1 || true
+  return 0
+}
+
+# go_tab — after parse_ref of a tab: ref, switches your client to it.
+go_tab() {
+  local idx; idx="$(tab_index)"
+  run tmux switch-client -t "=$SESSION" 2>/dev/null
+  if [[ -n "$idx" ]]; then run tmux select-window -t "=$SESSION:$idx" 2>/dev/null
+  else run tmux select-window -t "$WID" 2>/dev/null; fi
+}
+
+# test_cmd <folder> — TEST_CMD = the project's test command: its own ./ws-test, npm test (package.json with a test
+# script), pytest (pytest.ini, conftest.py or a pytest section), make test (a test: target) or tests/run.sh.
+test_cmd() {
+  local d="$1"
+  TEST_CMD=()
+  if [[ -f "$d/ws-test" && -x "$d/ws-test" ]]; then TEST_CMD=(./ws-test)
+  elif [[ -f "$d/package.json" ]] && grep -qs '"test"[[:space:]]*:' "$d/package.json"; then TEST_CMD=(npm test)
+  elif [[ -f "$d/pytest.ini" || -f "$d/conftest.py" ]] || grep -qs '^\[tool\.pytest' "$d/pyproject.toml" \
+       || grep -qs '^\[tool:pytest\]' "$d/setup.cfg" || grep -qs '^\[pytest\]' "$d/tox.ini"; then
+    if command -v pytest >/dev/null; then TEST_CMD=(pytest); else TEST_CMD=(python3 -m pytest); fi
+  elif grep -qsE '^test[[:space:]]*:' "$d/Makefile" "$d/makefile" "$d/GNUmakefile"; then TEST_CMD=(make test)
+  elif [[ -f "$d/tests/run.sh" ]]; then TEST_CMD=(bash tests/run.sh)
+  fi
+  (( ${#TEST_CMD[@]} ))
+}
+
+# is_repo <folder> — the folder is inside a git work tree (read from .git, no git process).
+is_repo() { proj_root "$1"; [[ -n "${W_GITD[${1%/}]:-}" ]]; }
+
+# work_actions <ref> <root> <folder> [conversation] — the action list of a project: id<TAB>label, only the ones that
+# apply (a conversation to resume, a tool installed, tests found).
+work_actions() {
+  local ref="$1" root="$2" dir="$3" conv="${4:-}" d
+  parse_ref "$ref" || return 1
+  if [[ "$KIND" == tab ]]; then printf 'go\tGo to its tab\n'
+  else printf 'go\tOpen it (tmux-open: its pinned profile, continues its conversation)\n'; fi
+  [[ -n "$conv" ]] && printf 'resume\tResume its latest conversation in a new tab\n'
+  printf 'new\tNew Claude here: a new tab with a new conversation\n'
+  printf 'profile\tNew Claude with another profile (ws-profile tab: a switch, no login)\n'
+  command -v lazygit >/dev/null && printf 'lazygit\tlazygit\n'
+  for d in "$dir" "$root"; do test_cmd "$d" && { printf 'tests\tRun its tests: %s\n' "${TEST_CMD[*]}"; break; }; done
+  is_repo "$dir" && printf 'gate\tCommit gate on what is staged (ws-gate pre-commit: checks only, writes nothing)\n'
+  command -v gh >/dev/null && is_repo "$dir" && printf 'checks\tPR checks (gh pr checks: uses the network)\n'
+  command -v code >/dev/null && printf 'editor\tOpen in the editor (code)\n'
+  printf 'pin\tPin a profile to the project (ws-profile project)\n'
+}
+
+# pick_profile <prompt> [remove] — the chosen profile name on stdout (fzf over ws-profile's names and labels).
+pick_profile() {
+  local n rows="" sel
+  load_profiles || { echo "tmux-find: ~/.local/lib/ws-profile.sh is missing" >&2; return 1; }
+  command -v fzf >/dev/null || return 1
+  wsp_names
+  for n in "${WSP_NAMES[@]}"; do wsp_get "$n" label; rows+="$n"$'\t'"$n${REPLY:+ · $REPLY}"$'\n'; done
+  [[ -n "${2:-}" ]] && rows+=$'remove\tremove the pin (new tabs use the default profile)\n'
+  sel="$(printf '%s' "$rows" | fzf --delimiter="$TAB" --with-nth=2 --reverse --height=100% --prompt "$1> ")" || return 1
+  printf '%s\n' "${sel%%"$TAB"*}"
+}
+
+# work_go <ref> <root> <folder> — Enter in the work view: its tab, or tmux-open on the folder of its latest
+# activity (tmux-open honours the profile pins; the tab's claude-resume continues that folder's conversation).
+work_go() {
+  local dir="$3"
+  parse_ref "$1" || { echo "Not a row of the work view: $1"; return 1; }
+  if [[ "$KIND" == tab ]]; then go_tab; return 0; fi
+  [[ "$dir" == /* && -d "$dir" ]] || dir="$2"
+  [[ "$dir" == /* && -d "$dir" ]] || { echo "That folder no longer exists: $dir"; return 1; }
+  run "$BIN/tmux-open" --dir "$dir"
+}
+
+#######################################
+# One project action. Tabs: go, resume, new, profile (each a new tab or yours; nothing typed into a Claude pane).
+# This popup: lazygit, tests, gate, checks. Detached: editor. Settings: pin. Output: a line for the header.
+# Arguments: $1 action, $2 ref, $3 project root, $4 folder, $5 conversation, $6 profile (asked when missing)
+#######################################
+work_action() {
+  local a="$1" ref="$2" root="$3" dir="${4:-}" conv="${5:-}" prof="${6:-}" d
+  [[ "$root" == /* && -d "$root" ]] || { echo "That project folder no longer exists: $root"; return 1; }
+  [[ "$dir" == /* && -d "$dir" ]] || dir="$root"
+  case "$a" in
+    go) work_go "$ref" "$root" "$dir" ;;
+    resume)
+      [[ "$conv" == /*.jsonl && -f "$conv" ]] || { echo "No conversation of ${root##*/} in the last $WDAYS days"; return 1; }
+      run "$BIN/tmux-recent" --open "$conv" ;;
+    new) run "$BIN/tmux-open" --dir "$dir" --new ;;
+    profile|pin)
+      if [[ -z "$prof" ]]; then
+        if [[ "$a" == pin ]]; then prof="$(pick_profile "Pin to ${root##*/}" remove)" || { echo "Cancelled: no pin changed"; return 0; }
+        else prof="$(pick_profile "New Claude in ${root##*/} with")" || { echo "Cancelled"; return 1; }; fi
+      fi
+      [[ "$prof" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || { echo "Invalid profile name: $prof"; return 2; }
+      if [[ "$a" == profile ]]; then
+        [[ "$prof" != remove ]] || return 2
+        run "$BIN/tmux-open" --dir "$dir" --profile "$prof"
+      else
+        # Without TMUX, ws-profile prints its message here instead of showing it on your status line.
+        run env -u TMUX "$BIN/ws-profile" project "$prof" "$root"
+      fi ;;
+    lazygit)
+      command -v lazygit >/dev/null || { echo "lazygit is not installed"; return 1; }
+      run_here "$dir" lazygit ;;
+    tests)
+      for d in "$dir" "$root"; do test_cmd "$d" && { run_here "$d" "${TEST_CMD[@]}"; return 0; }; done
+      echo "No tests found in ${root##*/} (./ws-test, npm test, pytest, make test, tests/run.sh)"; return 1 ;;
+    gate)
+      is_repo "$dir" || { echo "${root##*/} is not a git repository"; return 1; }
+      # ws-gate pre-commit only reads the index. The one write it can make is the opt-out log, when the repo has
+      # ws.gate.allowNoGitleaks and gitleaks is missing: a check that is not a commit must not record one.
+      if ! command -v gitleaks >/dev/null &&
+         [[ "$(git -C "$dir" config --type=bool --get ws.gate.allowNoGitleaks 2>/dev/null)" == true ]]; then
+        echo "Gate not run: without gitleaks this repo's opt-out would be logged as a commit (ws-tools install base)"
+        return 1
+      fi
+      if [[ -z "${WS_FIND_DRY:-}" ]] && git -C "$dir" diff --cached --quiet 2>/dev/null; then
+        echo "Nothing staged in ${dir##*/}: the commit gate checks what you stage (git add)"; return 0
+      fi
+      run_here "$dir" "$BIN/ws-gate" pre-commit ;;
+    checks)
+      command -v gh >/dev/null || { echo "gh is not installed"; return 1; }
+      run_here "$dir" gh pr checks ;;
+    editor)
+      command -v code >/dev/null || { echo "The editor (code) is not installed"; return 1; }
+      if [[ -n "${WS_FIND_DRY:-}" ]]; then run code "$dir"; else ( code "$dir" >/dev/null 2>&1 & ); fi
+      echo "Opened in the editor: ${root##*/}" ;;
+    *) echo "tmux-find: unknown action «$a» (go resume new profile lazygit tests gate checks editor pin)" >&2; return 2 ;;
+  esac
+}
+
 # Enter on a row.
 go() {
-  local idx
   parse_ref "$1" || return 1
   case "$KIND" in
-    tab)
-      idx="$(tab_index)"
-      tmux switch-client -t "=$SESSION" 2>/dev/null
-      if [[ -n "$idx" ]]; then tmux select-window -t "=$SESSION:$idx" 2>/dev/null
-      else tmux select-window -t "$WID" 2>/dev/null; fi ;;
+    tab) go_tab ;;
     dir)
       if [[ ! -d "$REST" ]]; then
         echo "That folder no longer exists: $REST (Ctrl+X removes it from favorites)"; read -rsn1; return 1
@@ -304,10 +724,11 @@ header() {
     if [[ "$v" == "$1" ]]; then line+=$' \e[7m '"$i $v"$' \e[0m'; else line+="  $i $v "; fi
   done
   case "$1" in
+    work) keys=" (resumes its conversation) · Alt+Enter actions: tests, lazygit, PR checks, profile…" ;;
     favorites) keys=" · Ctrl+X remove from favorites" ;;
     recent) keys=" · Ctrl+Y copy the resume command" ;;
   esac
-  printf '%s\n' "$line" "Tab / Shift+Tab view · Alt+1…4 jump · Ctrl+R refresh · Esc close" "Enter go or open$keys" \
+  printf '%s\n' "$line" "Tab / Shift+Tab view · Alt+1…5 jump · Ctrl+R refresh · Esc close" "Enter go or open$keys" \
     "On an open tab: Ctrl+S reply · Alt+Y approve · Alt+N reject"
   printf '%s' "                Ctrl+O open it here (Ctrl+b d comes back to this list)"
   if [[ -n "${2:-}" ]]; then printf '\n\e[33m%s\e[0m' "$2"
@@ -326,7 +747,7 @@ header() {
 # Arguments: $1 initial view
 #######################################
 interactive() {
-  local view="$1" query="" msg="" rows out rc key sel ref extra n i self port extra_opts
+  local view="$1" query="" msg="" rows out rc key sel ref extra n i self port extra_opts root wdir conv act
   self="$(printf '%q' "$0")"
   while :; do
     rows="$(list_rows "$view")"
@@ -343,23 +764,38 @@ interactive() {
     # --height=100%: FZF_DEFAULT_OPTS of the interactive shell (shell.sh) asks for 40 %; the finder uses it all.
     out="$(printf '%s' "$rows" | fzf --ansi --delimiter="$TAB" --with-nth=2 --no-sort --reverse --cycle --height=100% \
       "${extra_opts[@]}" --print-query --query "$query" --prompt "$view> " --header "$(header "$view" "$msg" "$n")" \
-      --expect=tab,btab,alt-1,alt-2,alt-3,alt-4,ctrl-s,ctrl-o,alt-y,alt-n,ctrl-x,ctrl-y \
-      --bind "ctrl-r:reload($self --list $view --minutes $MIN --days $DAYS)" \
+      --expect=tab,btab,alt-1,alt-2,alt-3,alt-4,alt-5,alt-enter,ctrl-s,ctrl-o,alt-y,alt-n,ctrl-x,ctrl-y \
+      --bind "ctrl-r:reload($self --list $view --minutes $MIN --days $DAYS --work-days $WDAYS)" \
       --preview "$self --preview {1}" --preview-window 'right,50%,wrap')"; rc=$?
     (( rc == 0 || rc == 1 )) || return 0          # Esc, Ctrl+C or an fzf error: close
     query="$(sed -n 1p <<<"$out")"; key="$(sed -n 2p <<<"$out")"; sel="$(sed -n 3p <<<"$out")"
-    ref="${sel%%"$TAB"*}"; extra="${sel##*"$TAB"}"; msg=""
+    ref="${sel%%"$TAB"*}"; extra="${sel##*"$TAB"}"; msg=""; root="" wdir="" conv=""
+    # Work rows: <ref> <text> <root> <folder> <conversation>; only the last one can be empty.
+    [[ "$view" == work ]] && IFS="$TAB" read -r ref _ root wdir conv <<<"$sel"
     case "$key" in
       tab|btab)
         for i in "${!VIEWS[@]}"; do [[ "${VIEWS[$i]}" == "$view" ]] && break; done
         if [[ "$key" == tab ]]; then i=$(( (i + 1) % ${#VIEWS[@]} ))
         else i=$(( (i + ${#VIEWS[@]} - 1) % ${#VIEWS[@]} )); fi
         view="${VIEWS[$i]}"; continue ;;
-      alt-[1-4]) view="${VIEWS[$(( ${key#alt-} - 1 ))]}"; continue ;;
+      alt-[1-5]) view="${VIEWS[$(( ${key#alt-} - 1 ))]}"; continue ;;
     esac
     [[ -n "$sel" ]] || continue
     case "$key" in
-      "") go "$ref" && return 0 ;;
+      "")
+        if [[ "$view" == work ]]; then msg="$(work_go "$ref" "$root" "$wdir")" && return 0
+        else go "$ref" && return 0; fi ;;
+      alt-enter)
+        if [[ "$view" != work ]]; then msg="Alt+Enter: the actions of a project, in the work view (Alt+1)"; continue; fi
+        act="$(work_actions "$ref" "$root" "$wdir" "$conv" | fzf --delimiter="$TAB" --with-nth=2 --reverse --no-sort \
+          --height=100% --prompt "${root##*/}> " --header "Actions on ${root/#"$HOME"/\~} · Enter runs · Esc back")" ||
+          continue
+        act="${act%%"$TAB"*}"
+        case "$act" in
+          go|resume|new|profile) msg="$(work_action "$act" "$ref" "$root" "$wdir" "$conv")" && [[ -z "$msg" ]] && return 0 ;;
+          editor|pin) msg="$(work_action "$act" "$ref" "$root" "$wdir" "$conv")" ;;
+          *) work_action "$act" "$ref" "$root" "$wdir" "$conv" ;;
+        esac ;;
       ctrl-s) clear; msg="$("$0" --reply "$ref")" ;;
       alt-y) msg="$("$0" --approve "$ref")" ;;
       alt-n) msg="$("$0" --reject "$ref")" ;;
@@ -377,20 +813,22 @@ interactive() {
   done
 }
 
-view=all; mode=""; args=()
+view=work; mode=""; args=()
 while (( $# )); do
-  # After «--reply <ref>» the next argument is the text, whatever it looks like.
-  if [[ "$mode" == --reply && ${#args[@]} -ge 1 ]]; then args+=("$1"); shift; continue; fi
+  # After «--reply <ref>» the next argument is the text, whatever it looks like; after --work-action, every one.
+  if [[ "$mode" == --reply && ${#args[@]} -ge 1 ]] || [[ "$mode" == --work-action ]]; then args+=("$1"); shift; continue; fi
   case "$1" in
     --view) view="${2:?view}"; shift ;;
     --minutes) MIN="${2:?minutes}"; shift ;;
     --days) DAYS="${2:?days}"; shift ;;
-    --list|--preview|--reply|--approve|--reject|--peek|--peek-start|--peek-end) mode="$1" ;;
+    --work-days) WDAYS="${2:?days}"; shift ;;
+    --list|--preview|--reply|--approve|--reject|--peek|--peek-start|--peek-end|--work-action) mode="$1" ;;
     *) args+=("$1") ;;
   esac
   shift
 done
-[[ "$MIN" =~ ^[0-9]+$ && "$DAYS" =~ ^[0-9]+$ ]] || { echo "tmux-find: --minutes and --days take a number" >&2; exit 2; }
+[[ "$MIN" =~ ^[0-9]+$ && "$DAYS" =~ ^[0-9]+$ && "$WDAYS" =~ ^[0-9]+$ ]] ||
+  { echo "tmux-find: --minutes, --days and --work-days take a number" >&2; exit 2; }
 
 case "$mode" in
   --list) list_rows "${args[0]:-$view}"; exit ;;
@@ -401,6 +839,7 @@ case "$mode" in
   --peek) peek "${args[0]:?ref}"; exit ;;
   --peek-start) peek_start "${args[0]:?ref}"; exit ;;
   --peek-end) peek_end "${args[0]:?session}"; exit ;;
+  --work-action) work_action "${args[0]:?action}" "${args[1]:?ref}" "${args[2]:?root}" "${args[@]:3:3}"; exit ;;
 esac
 
 [[ " ${VIEWS[*]} " == *" $view "* ]] || { list_rows "$view"; exit 2; }

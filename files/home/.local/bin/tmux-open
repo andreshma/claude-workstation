@@ -10,6 +10,11 @@
 # (label from roots.txt). To go back to everything in the current session: groups=off in ~/.config/tmux-claude/settings
 # Usage: tmux-open [--opus]   (--opus opens the new tab with Claude on Opus, function two)
 #      tmux-open --dir <folder>    opens that folder without asking (used by tmux-find)
+#      tmux-open --dir <folder> --new             always a NEW tab in its group, with a new conversation
+#      tmux-open --dir <folder> --profile NAME    a new tab whose Claude starts with profile NAME (ws-profile tab:
+#                                                 a switch, never a login; NAME must be signed in already)
+# Folder and tab names reach tmux as literal formats (every # doubled, WS-SEC-028): a folder named «#(cmd)» opens
+# as that name and runs nothing.
 # Internal (used by fzf while navigating): --list · --children <path> · --up <path> <label>
 set -euo pipefail
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/tmux-claude/roots.txt"
@@ -92,8 +97,17 @@ esac
 
 fn=tw; prompt='open> '
 [[ "${1:-}" == --opus ]] && { fn=two; prompt='open with Opus> '; }
-dir=""
-if [[ "${1:-}" == --dir ]]; then dir="$(realpath -e -- "${2:?folder}")" || exit 1; fi
+dir="" fresh=0 profile=""
+if [[ "${1:-}" == --dir ]]; then
+  dir="$(realpath -e -- "${2:?folder}")" || exit 1
+  case "${3:-}" in
+    --new) fresh=1 ;;
+    --profile)
+      profile="${4:-}"; fresh=1
+      [[ "$profile" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || { echo "tmux-open: invalid profile name «$profile»" >&2; exit 2; } ;;
+  esac
+fi
+lit() { printf '%s' "${1//#/##}"; }   # a literal value for tmux's -c and -n, which are expanded as formats
 if [[ -z "$dir" ]]; then
 [[ -f "$conf" ]] || { echo "Missing $conf"; read -rsn1; exit 1; }
 self="$(printf '%q' "$0")"
@@ -105,8 +119,9 @@ sel="$(list_dirs | sort | fzf --reverse --delimiter="$TAB" --with-nth=1 --prompt
 dir="${sel#*"$TAB"}"
 fi
 
-# Existing tab in ANY group (session): jump to it.
-target="$(tmux list-windows -a -F "#{session_name}${TAB}#{window_id}${TAB}#{pane_current_path}" |
+# Existing tab in ANY group (session): jump to it (unless a new tab was asked for).
+target=""
+(( fresh )) || target="$(tmux list-windows -a -F "#{session_name}${TAB}#{window_id}${TAB}#{pane_current_path}" |
   awk -F "$TAB" -v d="$dir" '$3 == d { print $1 "\t" $2; exit }')"
 if [[ -n "$target" ]]; then
   tmux switch-client -t "=${target%%"$TAB"*}" 2>/dev/null; tmux select-window -t "${target#*"$TAB"}"
@@ -118,16 +133,32 @@ fi
 group="$(label_of "$dir")"
 if [[ "$group" == "~"* || "$group" == /* ]]; then group=other; else group="${group%%/*}"; fi
 [[ -n "$group" ]] || group=other
-if [[ "$fn" == tw ]] && [[ "$(sed -nE 's/^(groups|grupos)=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/tmux-claude/settings" 2>/dev/null)" != off ]]; then
+groups_on=1
+[[ "$(sed -nE 's/^(groups|grupos)=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/tmux-claude/settings" 2>/dev/null)" == off ]] && groups_on=0
+# --new and --profile always open the tab here; with groups=off, in the current session.
+(( fresh && !groups_on )) && group="$(tmux display -p '#{session_name}' 2>/dev/null || echo other)"
+if [[ "$fn" == tw ]] && (( groups_on || fresh )); then
   name="$(basename "$dir")"; [[ "$dir" == *.wt/* ]] && name="$(basename "${dir%%.wt/*}")@$(basename "$dir")"
   cmd="$(bash -c 'source ~/.config/tmux-claude/functions.sh && _claude_cmd "$1"' _ "$dir")"
-  if tmux has-session -t "=$group" 2>/dev/null; then
-    w="$(tmux new-window -P -F '#{window_id}' -t "=$group:" -n "$name" -c "$dir")"
-  else
-    tmux new-session -d -s "$group" -n "$name" -c "$dir"; w="$(tmux list-windows -t "=$group" -F '#{window_id}' | sed -n 1p)"
+  # A new conversation: claude-resume --new (after any WS_LEVEL=… prefix); a plain claude starts one anyway.
+  if (( fresh )); then
+    if [[ "$cmd" == *claude-resume* ]]; then cmd="${cmd/claude-resume/claude-resume --new}"; else cmd="claude"; fi
   fi
-  tmux send-keys -t "$w" "$cmd" Enter
+  if tmux has-session -t "=$group" 2>/dev/null; then
+    w="$(tmux new-window -P -F '#{window_id}' -t "=$group:" -n "$(lit "$name")" -c "$(lit "$dir")")"
+  else
+    tmux new-session -d -s "$group" -n "$(lit "$name")" -c "$(lit "$dir")"
+    w="$(tmux list-windows -t "=$group" -F '#{window_id}' | sed -n 1p)"
+  fi
+  # Marked first: ws-profile tab reads the tab's level (@clevel) to choose the Claude command.
   bash -c 'source ~/.config/tmux-claude/functions.sh && _claude_mark "$1"' _ "$w"
+  if [[ -n "$profile" ]]; then
+    # The pane is a fresh shell: ws-profile types the profile's environment and the level's Claude into it.
+    "$(dirname "$0")/ws-profile" tab --quiet "$profile" "$(tmux display -p -t "$w" '#{pane_id}')" ||
+      tmux display "✖ ws-profile tab $profile failed: the new tab keeps its shell"
+  else
+    tmux send-keys -t "$w" "$cmd" Enter
+  fi
   tmux switch-client -t "=$group"; tmux select-window -t "$w"
 else
   bash -c 'source ~/.config/tmux-claude/functions.sh && "$1" "$2"' _ "$fn" "$dir"

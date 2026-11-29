@@ -2088,9 +2088,14 @@ controls:
     as the q modifier for a shell argument, so tmux expands them itself instead of parsing them)
   - files/home/.config/tmux-claude/menu-claude-level.tmux
   - files/home/.local/bin/ws-settings:168 (menu-keepalive puts only names that match the server-name pattern in a menu)
+  - files/home/.local/bin/tmux-open:110 (the folder and tab name given to tmux's -c and -n, which tmux expands as formats,
+    have every hash doubled; a folder named «#(cmd)» used to start cmd)
+  - files/home/.local/bin/tmux-recent:166 (the same for the tab it opens to resume a conversation)
+  - files/home/.local/bin/tmux-find:551-559 (the finder's work view passes paths to its actions only as arguments)
   - docs/THREAT_MODEL.md#tampering
   check:
   - bash tests/menu-escaping.sh
+  - bash tests/find-work.sh
   gap: 'None known: titles and labels are rendered, never parsed; every command that carries a name is checked by tests/menu-escaping.sh,
     which also runs a hostile tab and folder name on a private tmux server.'
   risk: 'low: requires a crafted folder name opened by the user.'
