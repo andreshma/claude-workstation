@@ -313,6 +313,12 @@ All notable changes to this project are documented here. The format is based on
   gone (the copilot, `cr`, `tmux-summary` and `ws-telegram` use `ws-redact`). Without the list the text is withheld
   (`ws-redact` exits 2; `audit.sh` records `[not recorded …]`), never passed through. `tests/secret-patterns.sh` runs
   about 40 fake shapes and the false-positive cases through every redactor.
+- `<private>` spans (D-10): the rule lived in `memory-filter.sh` and a copy in `ws-otel`, and the handoff (written to
+  Windows and the clipboard; `--conversation` copied the raw transcript), the tab summary and the shell copilot did
+  not honour it. There is now one `strip_private()` in `ws_secrets.py`, used by the MemPalace filter, the OTel
+  collector, `ws-handoff` (the whole package, and a redacted, still-resumable copy of the conversation, 0600),
+  `tmux-summary` and, through `ws-redact --private`, the copilot and `cr`. `tests/secret-patterns.sh` checks that a
+  private span is absent from all four outputs.
 
 ## [4.1.0] - 2026-11-30
 

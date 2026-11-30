@@ -4,10 +4,12 @@ another account). Menu → Claude → E.
 
 Builds a handoff package in Markdown:
   · summary written by Claude (Sonnet, no tools): goal, status, decisions, pending items, key files, how to
-    continue and risks — from the conversation messages, REDACTED (ws-redact)
+    continue and risks — from the conversation messages; the whole package goes out without <private> spans and
+    with secrets masked (ws_secrets, D-10)
   · hard data: folder, branch, uncommitted changes, latest commits, diff against the base branch, Claude's task
     list and the files it touched
-  · with --conversation, also the transcript (.jsonl) to resume it with `claude --resume` on another PC
+  · with --conversation, also a REDACTED copy of the transcript (.jsonl: no private spans, no secrets) to resume it
+    with `claude --resume` on another PC
 It is saved in %UserProfile%\\ws-telemetry\\handoffs\\ (and ~/.local/share/ws-telemetry/handoffs/) and copied
 to the clipboard to paste it into claude.ai or another Claude.
 Usage: ws-handoff [folder|%pane] [--conversation] [--no-ai]
@@ -23,6 +25,10 @@ import subprocess  # nosec B404 — git, claude, tmux, ws-redact, ws-copy with f
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(1, str(Path.home() / ".local/lib"))
+import ws_secrets  # the kit's secret shapes and <private> rule (D-02, D-10)
+
 HOME = Path.home()
 BIN = HOME / ".local/bin"
 CLAUDE = Path(os.environ.get("WS_TELEMETRY_CLAUDE", HOME / ".claude"))
@@ -37,7 +43,8 @@ def sh(*a: str, stdin: str | None = None, t: int = 30) -> str:
 
 
 def redact(t: str) -> str:
-    return sh(str(BIN / "ws-redact"), stdin=t) or t
+    """Private spans out, then secrets masked (D-10): what the package carries to Windows, the clipboard and claude -p."""
+    return ws_secrets.redact(ws_secrets.strip_private(t))[0]
 
 
 def folder_of(arg: str | None) -> Path:
@@ -147,9 +154,17 @@ def main() -> int:
         md += ["## Your latest requests", ""] + [f"> {redact(t[:600]).strip()}" for t in last] + [""]
     out = DATA / "handoffs"; out.mkdir(parents=True, exist_ok=True)
     name = f"{folder.name}-{now}"
-    text = "\n".join(md) + "\n"
+    text = redact("\n".join(md) + "\n")   # every part of the package, Claude's summary and git's output included
     if "--conversation" in a and f:
-        shutil.copyfile(f, out / f"{name}.jsonl")
+        # A redacted copy, never the raw transcript (D-10): every text of every line without private spans or
+        # secrets; a line that is not JSON is redacted as text.
+        with open(f, encoding="utf-8", errors="replace") as fi, open(out / f"{name}.jsonl", "w", encoding="utf-8") as fo:
+            for line in fi:
+                try:
+                    fo.write(json.dumps(ws_secrets.scrub(json.loads(line)), ensure_ascii=False) + "\n")
+                except ValueError:
+                    fo.write(redact(line))
+        os.chmod(out / f"{name}.jsonl", 0o600)
         key = re.sub(r"[^A-Za-z0-9]", "-", str(folder))
         text += ("\n## Resume the conversation on another PC with Claude Code\n\n"
                   f"1. Copy `{name}.jsonl` to `~/.claude/projects/<encoded-folder>/` (here it was `{key}`: every "

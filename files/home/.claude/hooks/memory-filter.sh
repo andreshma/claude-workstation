@@ -44,8 +44,9 @@ jq -e '(.prompt // "") | test("</?private>"; "i")' >/dev/null 2>&1 <<<"$input" &
 
 # shellcheck disable=SC2016  # Python source, not shell
 REDACT='
-import json, re, sys
-PAT = re.compile(r"<private>.*?(?:</private>|\Z)|</private>", re.I | re.S)
+import json, os, sys
+sys.path.insert(0, os.environ["WS_KIT_LIB"])
+from ws_secrets import PRIVATE as PAT   # the one <private> rule of the kit (D-10); no import, no copy
 def red(x):
     if isinstance(x, str): return PAT.sub("[private]", x)
     if isinstance(x, list): return [red(v) for v in x]
@@ -74,7 +75,9 @@ if (( has_tp )) || [[ -n "$wing" && -n "$tp" && -f "$tp" ]]; then
   else   # also one stable copy per session: a new path on every hook made MemPalace refile the whole transcript
     d="$CACHE/s-$(basename "$tp" .jsonl | tr -c 'A-Za-z0-9_-' _)"; mkdir -p "$d" && chmod 700 "$d" || skip "cannot create a copy folder"; fi
   copy="$d/$(basename "$tp")"
-  ( umask 077; python3 -c "$REDACT" "$tp" "$copy.tmp" ${wing:+"$wing"} && mv -f "$copy.tmp" "$copy" ) 2>/dev/null \
+  # ws_secrets sits beside the hooks in the kit's layout: ~/.claude/hooks/../../.local/lib (files/home/… in the repo).
+  ( umask 077; WS_KIT_LIB="$(dirname -- "$0")/../../.local/lib" python3 -I -c "$REDACT" "$tp" "$copy.tmp" ${wing:+"$wing"} \
+      && mv -f "$copy.tmp" "$copy" ) 2>/dev/null \
     || skip "redaction of the transcript failed"
   grep -qiE '<private>' "$copy" && skip "redaction left a private tag"
   input="$(jq -c --arg c "$copy" '.transcript_path = $c' <<<"$input")" || skip "cannot rewrite transcript_path"

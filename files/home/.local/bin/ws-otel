@@ -66,9 +66,8 @@ KEEP_ALL = env("WS_OTEL_CONTENT", "WS_OTEL_CONTENIDO", "1") != "0"
 # Secrets by their shape: always redacted, in both modes, with the kit's one list (ws_secrets reads
 # ~/.local/lib/ws-secret-patterns.txt, D-02), so the collector masks what every other exit of the kit masks (H4);
 # tests/secret-patterns.sh runs one corpus through every redactor.
-# <private>…</private> spans, the same rule as hooks/memory-filter.sh: case-insensitive, across lines, and an unclosed
-# span runs to the end of the text (H5).
-PRIVATE = re.compile(r"<private>.*?(?:</private>|\Z)|</private>", re.IGNORECASE | re.DOTALL)
+# <private>…</private> spans: the one rule of the kit, ws_secrets.strip_private (D-10, H5).
+PRIVATE = ws_secrets.PRIVATE
 # A decoded JSON field whose name says it holds a secret: its text value is masked whole.
 SECRET_KEY = re.compile(r"(?i)pass(?:word|wd)?$|pwd|secret|token$|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
                         r"|connection[_-]?string|authorization")
@@ -84,7 +83,7 @@ def redact(v):
                 return json.dumps(redact(json.loads(v)), ensure_ascii=False)
             except ValueError:
                 pass
-        return ws_secrets.redact(PRIVATE.sub("[private]", v), mask="[SECRET]")[0]
+        return ws_secrets.redact(ws_secrets.strip_private(v), mask="[SECRET]")[0]
     if isinstance(v, list):
         return [redact(x) for x in v]
     if isinstance(v, dict):

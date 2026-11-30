@@ -10,7 +10,7 @@ URLs and the values of known keys (key=value, --flag value, JSON). A key keeps a
 reference ($VAR, ${{ … }}), *** or a permission or boolean word (GitHub Actions' «id-token: write»).
 Without the pattern list it prints nothing and exits 2: the text is withheld, never passed through unchecked.
 It is not infallible: it is a safety net, not a replacement for not printing secrets.
-Usage: command | ws-redact
+Usage: command | ws-redact [--private]   (--private: <private>…</private> spans go too, D-10)
 """
 
 import os

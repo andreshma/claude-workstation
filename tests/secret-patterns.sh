@@ -142,7 +142,7 @@ echo "3) one source"
 check "no redactor keeps a list of its own" bash -c "! grep -l -E 'SECRET_PATTERNS|^SECRETS = re.compile|_ai_redact' '$B/ws-otel' '$B/ws-mcp-keepalive' '$L/ws_mcp_policy.py' '$ROOT/files/home/.config/tmux-claude/ai-shell.sh' '$B/ws-telegram' '$B/tmux-summary' '$B/cr'"
 check "ws-redact is a front for ws_secrets" grep -q 'import ws_secrets' "$B/ws-redact"
 check "audit.sh reads the pattern file" grep -q 'ws-secret-patterns.txt' "$ROOT/files/home/.claude/hooks/audit.sh"
-check "the copilot sends through ws-redact" grep -q '"$HOME/.local/bin/ws-redact" | _ai_api' "$ROOT/files/home/.config/tmux-claude/ai-shell.sh"
+check "the copilot sends through ws-redact" grep -q '"$HOME/.local/bin/ws-redact" --private | _ai_api' "$ROOT/files/home/.config/tmux-claude/ai-shell.sh"
 check "the pattern file and the module are installed" bash -c "grep -qx '.local/lib/ws_secrets.py' '$ROOT/manifest.txt' && grep -qx '.local/lib/ws-secret-patterns.txt' '$ROOT/manifest.txt'"
 echo "4) without the pattern file the text is withheld"
 mkdir -p "$T/kit/bin" "$T/kit/lib"; cp "$B/ws-redact" "$T/kit/bin/"; cp "$L/ws_secrets.py" "$T/kit/lib/"
@@ -154,6 +154,43 @@ printf '{"tool_name":"Bash","tool_input":{"command":"x pass%sword=%s"}}' "$E" "$
   | CLAUDE_AUDIT_DIR="$T/a2" bash "$T/kit/.claude/hooks/audit.sh" tool
 check "audit.sh records no command it cannot redact" bash -c "tail -1 '$T'/a2/*.jsonl | jq -e '.cmd | startswith(\"[not recorded\")'"
 for f in "$B/ws-redact" "$L/ws_secrets.py"; do check "ruff ${f##*/}" bash -c "! command -v ruff || ruff check -q '$f'"; done
+
+echo "5) <private> spans never leave (D-10): the handoff, the tab summary, the copilot and the OTel store"
+SPAN="PRIVSPAN$(a p 6)"; PW="$(m u 6 1 6)"
+F="$T/work"; mkdir -p "$F" "$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$F")" "$HOME/.local/bin"
+TR="$HOME/.claude/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$F")/s1.jsonl"
+jq -nc --arg s "$SPAN" --arg p "$PW" '{type: "user", message: {content: ("deploy it <private>the client \($s)\nmerger</private> today, pass" + "word=\($p)")}}' > "$TR"
+jq -nc --arg s "$SPAN" '{type: "assistant", message: {content: [{type: "text", text: ("noted <PRIVATE>" + $s + " never closed")}]}}' >> "$TR"
+printf '#!/bin/sh\ncat > "%s/clipboard"\n' "$T" > "$HOME/.local/bin/ws-copy"; chmod 755 "$HOME/.local/bin/ws-copy"
+WS_TELEMETRY_CLAUDE="$HOME/.claude" WS_TELEMETRY_DIR="$T/tel" WS_HANDOFF_NO_WINDOWS=1 \
+  python3 "$B/ws-handoff" "$F" --conversation --no-ai > "$T/handoff.out" 2>&1
+check "ws-handoff: the package, the clipboard and the conversation copy have no private span" \
+  bash -c "ls '$T'/tel/handoffs/*.md '$T'/tel/handoffs/*.jsonl >/dev/null && ! grep -rq '$SPAN' '$T/tel/handoffs' '$T/clipboard' '$T/handoff.out'"
+check "  nor the secret" bash -c "! grep -rq '$PW' '$T/tel/handoffs' '$T/clipboard'"
+check "  the conversation copy is still one JSON object per line, private (0600)" \
+  bash -c "f=\$(ls '$T'/tel/handoffs/*.jsonl); jq -e . \"\$f\" >/dev/null && [[ \$(stat -c %a \"\$f\") == 600 ]] && grep -q '\[private\]' \"\$f\""
+check "tmux-summary: what it shows and sends to the summary has no private span" python3 -I - "$B/tmux-summary" "$TR" "$SPAN" <<'EOF'
+import importlib.machinery, importlib.util, sys
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("ts", sys.argv[1]); spec = importlib.util.spec_from_loader("ts", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+d = m.read_log(Path(sys.argv[2]))
+sys.exit(1 if (not d["prompts"] or sys.argv[3] in repr(d)) else 0)
+EOF
+check "  and its AI summary goes through ws-redact --private" grep -q "ws-redact --private | _ai_api" "$B/tmux-summary"
+out="$(printf 'fix <private>%s</private> now\n' "$SPAN" | "$B/ws-redact" --private)"
+check "the copilot's filter (ws-redact --private) drops the span" bash -c "[[ '$out' == 'fix [private] now' ]]"
+check "  and every copilot request goes through it" \
+  test "$(grep -cF '"$HOME/.local/bin/ws-redact" --private' "$ROOT/files/home/.config/tmux-claude/ai-shell.sh")" = 4
+o="$(python3 -I - "$B/ws-otel" "fix <private>$SPAN" <<'EOF'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("o", sys.argv[1]); spec = importlib.util.spec_from_loader("o", loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m); print(m.redact(sys.argv[2]))
+EOF
+)"
+check "the OTel collector drops the span (an unclosed one runs to the end)" bash -c "[[ '$o' == 'fix [private]' ]]"
+check "one rule: ws-otel and memory-filter.sh use ws_secrets' PRIVATE, not a copy" \
+  bash -c "grep -q 'PRIVATE = ws_secrets.PRIVATE' '$B/ws-otel' && grep -q 'from ws_secrets import PRIVATE' '$ROOT/files/home/.claude/hooks/memory-filter.sh' && ! grep -q 're.compile(r\"<private>' '$B/ws-otel' '$ROOT/files/home/.claude/hooks/memory-filter.sh'"
 
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

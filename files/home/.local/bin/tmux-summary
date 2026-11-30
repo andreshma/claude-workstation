@@ -20,6 +20,10 @@ import time
 import tty
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(1, str(Path.home() / ".local/lib"))
+import ws_secrets  # the kit's <private> rule (D-10)
+
 HOME = Path.home()
 CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR", HOME / ".claude"))
 CACHE = HOME / ".cache/ws-summary"
@@ -54,10 +58,11 @@ def transcript(folder: str) -> Path | None:
 
 
 def text_of(m: dict) -> str:
+    """A message's text, without <private> spans (D-10): neither the screen, the cache nor the AI summary gets them."""
     c = (m.get("message") or {}).get("content")
-    if isinstance(c, str):
-        return c
-    return "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(c, str):
+        c = "\n".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
+    return ws_secrets.strip_private(c)
 
 
 def read_log(f: Path) -> dict:
@@ -109,7 +114,7 @@ def ai_summary(f: Path, data: dict) -> str:
     system = ("Summarize this software work conversation in the language the user writes in, in exactly 3 lines starting "
                "with 'Goal:', 'Done:' and 'Next:'. At most 25 words per line. No sensitive data.")
     script = ('source ~/.config/tmux-claude/ai-shell.sh 2>/dev/null; _ai_load_key; '
-              '~/.local/bin/ws-redact | _ai_api "$1" 220 20')
+              '~/.local/bin/ws-redact --private | _ai_api "$1" 220 20')
     try:
         r = subprocess.run(["bash", "-c", script, "summary", system], input="\n".join(parts),  # nosec B603 B607
                            capture_output=True, text=True, timeout=30)
