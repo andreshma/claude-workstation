@@ -508,8 +508,9 @@ logged under `~/.local/state/ws-tools/` or `ws-plugins/` and recorded in the aud
 
 ### WSL interop and firewall
 
-Windows executables run outside the Linux sandbox, so every `.exe` an agent names asks you first (`Bash(*.exe*)` in
-`permissions.ask`; `pwsh.exe`, `powershell.exe`, `cmd.exe` and `wsl.exe` are listed by name too) and the guard blocks
+Windows executables run outside the Linux sandbox, so every `.exe` an agent runs asks you first (`Bash(*.exe)` and
+`Bash(*.exe *)` in `permissions.ask`;
+`pwsh.exe`, `powershell.exe`, `cmd.exe` and `wsl.exe` are listed by name too) and the guard blocks
 PowerShell that downloads and runs code or uses `-EncodedCommand`. The kit's own hooks run Windows executables
 (`pwsh.exe`, `mempalace.exe`, recall's `python.exe`) outside Claude's permission system, so they are not affected.
 `bash tests/interop-adversarial.sh` checks the cases; `--live` also probes interop from inside bubblewrap (report

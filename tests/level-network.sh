@@ -84,7 +84,7 @@ check "  and still prints the full command" grep -q '^WS_LEVEL=full claude-resum
 git -C "$R" rm -q --cached .claude/settings.local.json 2>/dev/null
 bash "$L" --command full "$R" > "$T/full.out" 2> "$T/full.err"
 check "an untracked local file gives no warning" test ! -s "$T/full.err"
-check "solo starts with WS_LEVEL=solo" grep -q 'CMD_SOLO="WS_LEVEL=solo claude' "$ROOT/files/home/.local/bin/tmux-solo"
+check "solo starts with WS_LEVEL=solo (and its expiry, A10)" grep -q 'CMD_SOLO="WS_LEVEL=solo WS_SOLO_UNTIL=$solo_until claude' "$ROOT/files/home/.local/bin/tmux-solo"
 check "the default level is normal" test "$(bash "$L" default)" == normal
 check "setting it inside Claude is refused" bash -c "CLAUDECODE=1 bash '$L' default full; [[ \$? == 2 ]]"
 check "bare is never a default" bash -c "bash '$L' default bare; [[ \$? == 2 ]]"

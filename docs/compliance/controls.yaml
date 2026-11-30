@@ -2114,7 +2114,7 @@ controls:
   - tests/interop-adversarial.sh (13 Windows executables, credential folders)
   check:
   - bash tests/interop-adversarial.sh
-  - jq -e '.permissions.ask | index("Bash(*.exe*)")' files/home/.claude/settings.json
+  - jq -e '.permissions.ask | index("Bash(*.exe)") and index("Bash(*.exe *)")' files/home/.claude/settings.json
   gap: 'Owner step: whether interop works from inside bubblewrap has not been probed on a live machine (tests/interop-adversarial.sh
     --live), and at the normal level the Windows profile outside the denied folders is readable.'
   risk: 'medium: likelihood medium (an agent that hits the sandbox is known to try alternatives); impact high (Windows processes
