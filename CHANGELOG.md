@@ -19,6 +19,18 @@ All notable changes to this project are documented here. The format is based on
   has no override: `~/.aws/sso/cache` (tokens keyed by the `sso-session` name) and `~/.aws/cli/cache`.
   `ws-profile setup` (run by `install.sh`) gives existing profiles their AWS files.
 
+- A «work» view in the finder (ADR 0031), now its default (`Ctrl+b f`, `Alt+s`) and first in the Tab cycle
+  (`Alt+1` … `Alt+5`: work, all, active, favorites, recent). One row per project, its worktrees grouped under the main
+  repository, from the open tabs, the Claude conversations of the last 14 days (`--work-days N`), the favorites and the
+  projects with a pinned profile: what waits for you first, then what runs, then by last activity. Fixed-width columns:
+  level icon (🔒 full · 🔐 normal · 🔓 bare · ⚡ solo), profile, project, branch, Claude state, PR/CI (from `@cbranch`
+  or tmux-branch's cache: listing never touches the network) and age. Enter goes to the tab or opens the project
+  (`tmux-open --dir`, pins honoured, continuing its conversation). `Alt+Enter` lists its actions: go, resume the latest
+  conversation, new Claude, new Claude with another profile, lazygit, its tests, the commit gate on what is staged, PR
+  checks, the editor and pinning a profile; each runs in the popup or in a new tab, never typed into a Claude pane.
+  The list takes ~85 ms with 31 tabs and 200 conversations (`tests/find-work.sh`).
+- `tmux-open --dir <folder> --new` (always a new tab and conversation) and `--profile NAME` (a new tab whose Claude
+  starts with that profile, through `ws-profile tab`); `tmux-recent --projects` (the latest conversation per folder).
 - The tab resources sampling period is a saved setting: Menu → Settings → `j`, `ws-settings res-interval 2|3|4|5`
   or `tmux-res interval N`; it survives a tmux restart.
 - `ws.gate.skip=yaml`: skips only yamllint in a repository whose YAML is a dialect validated by its own CI (a
@@ -45,6 +57,9 @@ All notable changes to this project are documented here. The format is based on
 - The memory filter handed MemPalace a new copy path on every hook for sessions without a profile wing, and
   MemPalace keys drawers on the source file, so every Stop refiled the whole redacted transcript (about 174k
   duplicate drawers in a week). It now keeps one stable copy per session (`s-<session>`), like the profile branch.
+- Security (WS-SEC-028): opening a folder whose name contains `#(…)` or `#{…}` with `tmux-open` (repository picker,
+  finder, favorites) or resuming one of its conversations from `tmux-recent` no longer runs or expands it. tmux
+  expands the start directory and the window name as formats; both now reach it with every `#` doubled.
 - The tab list no longer shifts when values change: tab names are cut and padded, each tab has fixed slots for its
   state mark and context, the current tab's state text is 18 columns, the traffic light, the subscription and the
   branch have fixed widths, and the monitor line's numbers and sparklines keep theirs. The other tabs no longer show

@@ -6,7 +6,7 @@ set -g status-interval 0
 display-menu -O -T "#[align=centre] ☰  #S › #W · #{?#{@cs},#{@cs},no Claude}#{?#{@cctx}, · ctx #{@cctx}%,} " -x C -y C -- \
   "-#[nodim]── Go to ──" "" "" \
   "Go to the next one waiting for you or stalled for a while" g "run-shell '~/.local/bin/tmux-watch --goto'" \
-  "Find: tabs, active, favorites, recent (Ctrl+b f)" f "display-popup -E -w 92% -h 80% -T ' Find ' \"~/.local/bin/tmux-popup-run ~/.local/bin/tmux-find\"" \
+  "Find: projects, tabs, active, favorites, recent (Ctrl+b f)" f "display-popup -E -w 92% -h 80% -T ' Find ' \"~/.local/bin/tmux-popup-run ~/.local/bin/tmux-find\"" \
   "Tab dashboard (Ctrl+b D)" D "display-popup -E -w 92% -h 70% -T ' Tab dashboard ' \"~/.local/bin/tmux-popup-run ~/.local/bin/tmux-dash\"" \
   "Open a folder or repo (Ctrl+b o)" o "display-popup -E -w 80% -h 70% -T ' Open folder ' \"~/.local/bin/tmux-popup-run ~/.local/bin/tmux-open\"" \
   "Open a folder with Opus" O "display-popup -E -w 80% -h 70% -T ' Open with Opus ' \"~/.local/bin/tmux-popup-run ~/.local/bin/tmux-open --opus\"" \
