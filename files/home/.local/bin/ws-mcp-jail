@@ -6,7 +6,8 @@
 #   · read-only: the system (/usr, /etc, /opt and the /bin, /lib… links), the kit (~/.local/bin, ~/.local/lib,
 #     ~/.local/share/ws-kit, where the pinned npm servers live), the Linux directories of PATH and the server's own
 #     directory; a private /tmp, /dev and /proc
-#   · writable: only its state dir ~/.local/state/ws-mcp/<name> (its HOME-like XDG dirs point there); the HOME seen
+#   · writable: only its state dir ~/.local/state/ws-mcp/<name>, <name>@<profile> in a custom profile's tab (its
+#     HOME-like XDG dirs point there); the HOME seen
 #     inside is an empty tmpfs
 #   · never: ~/.ssh and every credential store of ws-credential-paths.txt, ~/.claude* (conversations, logins), the
 #     audit log, ~/.config/ws-agent (other profiles' logins), the Windows drives (/mnt/c…), /run (the WSL interop
@@ -103,6 +104,11 @@ deny_list
 for i in "${!denied[@]}"; do denied[i]="$(realpath -m -- "${denied[i]}")"; done
 
 state="${XDG_STATE_HOME:-$H/.local/state}/ws-mcp/$name"
+# One state dir per custom profile (B-21, ADR-037): a server's caches, tokens and history from one client's tab are
+# not what the same server sees in another client's; work and personal keep the shared one.
+if [[ "${WS_PROFILE:-}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ && "$WS_PROFILE" != work && "$WS_PROFILE" != personal ]]; then
+  state+="@$WS_PROFILE"
+fi
 # Egress through the proxy: only when the owner's egress.json has an enforce or audit entry for this server.
 emode=off
 if (( net && egress )); then

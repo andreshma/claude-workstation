@@ -65,6 +65,11 @@ check "/run is a private tmpfs (no WSL interop or agent sockets)" grep -qF -- '-
 check "the only read-write binds are its state dir and the Azure config" \
   bash -c "[[ \$(grep -oE -- '--bind [^ ]+' <<<'$out' | sort -u | wc -l) == 2 ]] && grep -qF -- '--bind $HOME/.local/state/ws-mcp/fake' <<<'$out'"
 check "tokens are removed from the environment" grep -qF -- '--unsetenv GH_TOKEN' <<<"$out"
+# B-21: one state dir per custom profile, the shared one for work and personal.
+check "in a custom profile's tab its state dir is <name>@<profile>; work and personal keep <name>" bash -c "
+  WS_PROFILE=acme bash '$J' --print --name fake -- '$S' | grep -qF -- '--bind $HOME/.local/state/ws-mcp/fake@acme ' \
+  && WS_PROFILE=work bash '$J' --print --name fake -- '$S' | grep -qF -- '--bind $HOME/.local/state/ws-mcp/fake ' \
+  && WS_PROFILE='../x' bash '$J' --print --name fake -- '$S' | grep -qF -- '--bind $HOME/.local/state/ws-mcp/fake '"
 check "the network is shared only with --net" bash -c "grep -qF -- '--share-net' <<<'$out' && ! bash '$J' --print -- '$S' | grep -qF -- '--share-net'"
 
 echo "2) refusals"

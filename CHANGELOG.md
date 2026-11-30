@@ -186,6 +186,9 @@ All notable changes to this project are documented here. The format is based on
   project would get, its pin or the default, instead of the tmux server's environment (B-13); the popup header names
   the profile. The status bar's Azure subscription and the subscription switcher (Menu → Workstation → `z`) use the
   pane's profile: a client's tab shows and switches the client's subscription, not `~/.azure`'s (B-15).
+- A jailed MCP server started from a custom profile's tab gets its own state dir, `~/.local/state/ws-mcp/NAME@PROFILE`
+  (B-21): its caches and tokens from one client are not what the same server sees for another. `work` and `personal`
+  keep `~/.local/state/ws-mcp/NAME`.
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30
