@@ -531,23 +531,46 @@ remove() {
 #######################################
 # fence NAME — JSON {dirs, files}: what a tab with NAME must not read with a sandboxed command or the Read tool:
 # the conversations of every other conversation store, every profile's Claude login (literal paths, whatever
-# glob support the sandbox has) and, for a profile with its own store, the MemPalace hand-off copies and the
-# audit log (which hold other tabs' commands and transcripts). tmux-level --fenced merges it into the level profile.
+# glob support the sandbox has), and of every other Claude dir its state (.claude.json: MCP servers with their
+# tokens, the account, project paths; ~/.claude.json for ~/.claude), shell snapshots, debug logs, session
+# environments and backups (B-09). work and personal count as one (owner decision D5: personal stays shared). Once a
+# custom profile exists, also what every tab writes to one place, whatever its profile: the MemPalace hand-off
+# copies, the audit log, tmux-resurrect's pane contents and the pane logs (~/logs). tmux-level --fenced merges it
+# into the level profile.
 #######################################
 fence() {
-  local n="$1" mine s x q d
-  local -a dirs=() files=() stores=()
-  wsp_store "$n"; mine="$REPLY"
+  local n="$1" mine mydir s x q d c st custom=0
+  local -a dirs=() files=() stores=() cdirs=()
+  local -A seen=()
+  wsp_store "$n"; mine="$REPLY"; wsp_get "$n" claude_dir; mydir="$REPLY"
   wsp_names
-  for q in "${WSP_NAMES[@]}"; do wsp_store "$q"; stores+=("$REPLY"); done
-  for d in "$WSP_CLAUDE_ROOT"/*/; do [[ -d "$d" ]] && stores+=("${d%/}") && files+=("${d%/}/.credentials.json"); done
+  for q in "${WSP_NAMES[@]}"; do
+    wsp_builtin "$q" || custom=1
+    wsp_store "$q"; stores+=("$REPLY"); wsp_get "$q" claude_dir; cdirs+=("$REPLY")
+  done
+  for d in "$WSP_CLAUDE_ROOT"/*/; do
+    [[ -d "$d" ]] || continue
+    stores+=("${d%/}"); cdirs+=("${d%/}"); files+=("${d%/}/.credentials.json"); custom=1
+  done
   for s in "${stores[@]}"; do
     [[ "$s" == "$mine" || -L "$s" ]] && continue
     for x in "${WSP_CONVO[@]}"; do
       if [[ -d "$s/$x" && ! -L "$s/$x" ]]; then dirs+=("$s/$x"); elif [[ -f "$s/$x" && ! -L "$s/$x" ]]; then files+=("$s/$x"); fi
     done
   done
-  [[ "$mine" != "$HOME/.claude" ]] && dirs+=("${XDG_CACHE_HOME:-$HOME/.cache}/ws-memory" "$HOME/.claude/audit")
+  for c in "${cdirs[@]}"; do
+    [[ "$c" == "$mydir" || -L "$c" || -n "${seen[$c]:-}" ]] && continue
+    seen[$c]=1
+    [[ ( "$c" == "$HOME/.claude" || "$c" == "$HOME/.claude-personal" ) \
+       && ( "$mydir" == "$HOME/.claude" || "$mydir" == "$HOME/.claude-personal" ) ]] && continue   # D5
+    if [[ "$c" == "$HOME/.claude" ]]; then st="$HOME/.claude.json"; else st="$c/.claude.json"; fi
+    [[ -f "$st" ]] && files+=("$st")
+    for x in shell-snapshots debug session-env backups; do [[ -d "$c/$x" && ! -L "$c/$x" ]] && dirs+=("$c/$x"); done
+  done
+  if (( custom )); then
+    dirs+=("${XDG_CACHE_HOME:-$HOME/.cache}/ws-memory" "$HOME/.claude/audit")
+    for d in "$HOME/.local/share/tmux/resurrect" "$HOME/.tmux/resurrect" "$HOME/logs"; do [[ -d "$d" ]] && dirs+=("$d"); done
+  fi
   jq -nc '{dirs: ($ARGS.positional[:($n | tonumber)] | unique), files: ($ARGS.positional[($n | tonumber):] | unique)}' \
     --arg n "${#dirs[@]}" --args "${dirs[@]}" "${files[@]}"
 }

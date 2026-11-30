@@ -510,5 +510,29 @@ check "the guard: in acme's project a work tab's Claude cannot run gh, az, git p
 check "  acme's tab can, work can elsewhere, and reading files there is not affected" \
   bash -c "[[ $(gp acme 'gh pr list' "$T/repos/acme-app")$(gp work 'gh pr list' "$T/repos/other")$(gp work 'git status' "$T/repos/acme-app") == 000 ]]"
 check "  claude-resume --pin-override is yours, not Claude's" test "$(gp acme 'claude-resume --pin-override' "$T/repos/acme-app")" == 2
+
+echo "17) The fence covers the other Claude dirs' state and what every tab writes to one place (B-09)"
+mkdir -p "$H/.claude/shell-snapshots" "$H/.claude/debug" "$H/.claude/session-env" "$H/.claude-personal/debug" "$A/shell-snapshots" \
+         "$H/.local/share/tmux/resurrect" "$H/logs"
+[[ -f "$H/.claude-personal/.claude.json" ]] || echo '{}' > "$H/.claude-personal/.claude.json"
+fa="$(WP --fence acme)"; fw="$(WP --fence work)"; fp="$(WP --fence personal)"
+check "acme's tabs cannot read ~/.claude.json, personal's .claude.json, nor work's snapshots, debug logs and session env" \
+  env HOME="$H" jq -e '(.files | index($ENV.HOME + "/.claude.json")) and (.files | index($ENV.HOME + "/.claude-personal/.claude.json"))
+    and (.dirs | index($ENV.HOME + "/.claude/shell-snapshots")) and (.dirs | index($ENV.HOME + "/.claude/debug"))
+    and (.dirs | index($ENV.HOME + "/.claude/session-env")) and (.dirs | index($ENV.HOME + "/.claude-personal/debug"))' <<<"$fa"
+check "  nor tmux-resurrect's pane contents or the pane logs; its own state stays readable" \
+  env HOME="$H" jq -e --arg a "$A" '(.dirs | index($ENV.HOME + "/.local/share/tmux/resurrect")) and (.dirs | index($ENV.HOME + "/logs"))
+    and (.files | index($a + "/.claude.json") | not) and (.dirs | index($a + "/shell-snapshots") | not)' <<<"$fa"
+check "work's tabs cannot read acme's .claude.json and snapshots, the MemPalace copies, the audit log, resurrect or ~/logs" \
+  env HOME="$H" jq -e --arg a "$A" '(.files | index($a + "/.claude.json")) and (.dirs | index($a + "/shell-snapshots"))
+    and (.dirs | index($ENV.HOME + "/.cache/ws-memory")) and (.dirs | index($ENV.HOME + "/.claude/audit"))
+    and (.dirs | index($ENV.HOME + "/.local/share/tmux/resurrect")) and (.dirs | index($ENV.HOME + "/logs"))' <<<"$fw"
+check "work and personal stay one (D5): neither fences the other's state" \
+  env HOME="$H" jq -e '(.files | index($ENV.HOME + "/.claude-personal/.claude.json") | not) and (.dirs | index($ENV.HOME + "/.claude-personal/debug") | not)' <<<"$fw"
+check "  personal does not fence ~/.claude.json or work's snapshots" \
+  env HOME="$H" jq -e '(.files | index($ENV.HOME + "/.claude.json") | not) and (.dirs | index($ENV.HOME + "/.claude/shell-snapshots") | not)' <<<"$fp"
+g="$(run env WS_PROFILE=acme tmux-level --fenced "$T/levels/normal.json")"
+check "tmux-level --fenced turns them into denyRead and Read deny rules" \
+  env HOME="$H" jq -e '(.sandbox.filesystem.denyRead | index("/" + $ENV.HOME + "/.claude.json")) and (.permissions.deny | index("Read(/" + $ENV.HOME + "/logs/**)"))' "$g"
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

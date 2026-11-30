@@ -165,6 +165,11 @@ All notable changes to this project are documented here. The format is based on
   guard blocks Claude's `az`, `gh`, `aws`, `kubectl`, `helm`, `terraform`, `claude` and `git push|pull|fetch|clone`
   there. `ws-profile tab NAME` over a pin passes `claude-resume --pin-override` (yours only; the guard blocks it from
   Claude) and audits the override.
+- The profile fence is wider (B-09): a tab can no longer read another Claude dir's state (`.claude.json`, and
+  `~/.claude.json` from a custom profile: MCP servers with their tokens, the account, project paths), shell
+  snapshots, debug logs, session environments and backups. Once a custom profile exists, every tab, work included,
+  is also fenced from what all tabs write to one place: the MemPalace hand-off copies, the audit log,
+  tmux-resurrect's pane contents and `~/logs`. `work` and `personal` still do not fence each other (D5).
 
 ## [4.1.0] - 2026-11-30
 

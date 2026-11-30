@@ -1106,6 +1106,9 @@ controls:
   - 'files/home/.config/tmux-claude/accounts.sh:35-62, files/home/.local/bin/claude-resume:15-33 and
     files/home/.claude/hooks/guard.sh:410-421 (project pins at use time, B-07: claude, az, gh, aws, claude-resume and
     Claude''s cloud and git commands refuse in a folder pinned to another profile)'
+  - 'files/home/.local/bin/ws-profile:531-576 (the fence, B-09: other Claude dirs'' .claude.json, snapshots, debug logs,
+    session env and backups; with a custom profile, the MemPalace copies, audit log, resurrect pane contents and ~/logs
+    for every tab; work and personal count as one, D5)'
   check:
   - bash tests/guard.sh
   - bash tests/profiles.sh
