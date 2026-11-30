@@ -170,6 +170,12 @@ All notable changes to this project are documented here. The format is based on
   snapshots, debug logs, session environments and backups. Once a custom profile exists, every tab, work included,
   is also fenced from what all tabs write to one place: the MemPalace hand-off copies, the audit log,
   tmux-resurrect's pane contents and `~/logs`. `work` and `personal` still do not fence each other (D5).
+- Client tabs send Anthropic no telemetry, error reports or `/feedback` (owner decision D18, ADR 0037): a custom
+  profile's shells and fenced settings set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which also turns off
+  auto-update, release notes and feature-flag features (Remote Control) in those tabs. Your OTel export to `ws-otel`
+  is untouched. `ws-audit` fails a custom profile's fenced settings without it, the guard keeps Claude from unsetting
+  it, and the AI-BOM lists the three flows and where each is on or off. `work` and `personal` are unchanged.
+- ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30
 

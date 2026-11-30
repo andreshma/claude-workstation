@@ -2512,6 +2512,11 @@ controls:
   evidence:
   - docs/governance/AI-BOM.md#external-services (retention and terms of every external service, with the source and the
     date read)
+  - 'files/home/.local/lib/ws-profile.sh:188-194 and files/home/.local/bin/tmux-level:250-255 (D18: custom-profile tabs set
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, no telemetry, error reports or /feedback to Anthropic from client work;
+    the OTel export variables untouched)'
+  - 'files/home/.local/bin/ws-audit:1002-1008 (fails a custom profile''s fenced settings without it)'
+  - docs/adr/0037-per-tab-isolation-at-use-time.md
   check:
   - test -f docs/governance/AI-BOM.md
   - grep -q 'anthropic.com/legal/commercial-terms' docs/governance/AI-BOM.md

@@ -44,6 +44,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0035](0035-mempalace-logs-readable.md) | MemPalace's operational logs are readable inside the denied palace | Accepted |
 | [0040](0040-telegram-pin-lockout-reply-window-and-client-tabs.md) | Telegram: a PIN lockout that turns the channel off, and minimal messages for client tabs | Accepted |
 | [0039](0039-claude-code-stable-channel-and-signed-manifest.md) | Claude Code updates from the stable channel and is checked against its signed manifest | Accepted |
+| [0037](0037-per-tab-isolation-at-use-time.md) | Per-tab isolation at use time: credentials, pins, fence and Anthropic traffic per profile | Accepted |
 
 Records 0001 to 0007 are not in this repository. Its history mentions 0001 to 0006 only as part of a design
 document that was never part of it, and nothing mentions 0007; the code, the changelog and the other documents do not

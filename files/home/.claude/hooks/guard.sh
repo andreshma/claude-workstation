@@ -421,6 +421,10 @@ case "$tool" in
       if [[ "$who" == profile* ]]; then
         [[ "$sx" == *AWS_* ]] && grep -Eq "(^|[;&|[:space:](])${UNSET}(AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE|AWS_PROFILE|AWS_DEFAULT_PROFILE|AWS_LOGIN_CACHE_DIRECTORY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)([=[:space:];&|)]|\$)" <<<"$sx" &&
           block "this tab runs as the $who: it cannot switch the AWS CLI to other credentials"
+        # D18: a client's tab sends Anthropic no telemetry, error reports or /feedback; not undone from Claude.
+        [[ "$sx" == *NONESSENTIAL* || "$sx" == *DISABLE_TELEMETRY* || "$sx" == *DISABLE_ERROR_REPORTING* ]] &&
+          grep -Eq "(^|[;&|[:space:](])${UNSET}(CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING)([=[:space:];&|)]|\$)" <<<"$sx" &&
+          block "this tab runs as the $who: it sends Anthropic no telemetry, error reports or feedback, and Claude does not change that"
         # B-04: a profile or sso-session written into its AWS config can name another profile's session, and the SSO
         # token cache (~/.aws/sso/cache) is shared and keyed by that name: the tab would use the other one's token.
         [[ "$sx" == *aws*configure* ]] && grep -Eq '(^|[;&|[:space:](])aws([[:space:]]+--?[^[:space:]]+)*[[:space:]]+configure[[:space:]]+(set|import)([[:space:]]|$)' <<<"$sx" &&

@@ -1117,6 +1117,13 @@ def cross_session() -> None:
     res("ok" if not leaky else "fail", f"custom profile tabs refuse other sessions' messages and cannot send ({len(fenced)} "
         "fenced profiles)", ", ".join(leaky[:4]),
         "Restart those tabs through the kit (ws-profile tab NAME): claude-resume rebuilds the fenced copy.")
+    # D18: a client's tab sends Anthropic no telemetry, error reports or /feedback (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,
+    # code.claude.com/docs/en/data-usage#telemetry-services); the owner's own OTel export stays (its variables untouched).
+    chatty = [f.name for f in fenced if f.stem.rsplit("@", 1)[-1] not in ("work", "personal")
+              and str((jload(f).get("env") or {}).get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "")) == ""]
+    res("ok" if not chatty else "fail", "custom profile tabs send Anthropic no telemetry, error reports or /feedback",
+        ", ".join(chatty[:4]),
+        "Their settings lack env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: reinstall the kit (tmux-level) and restart those tabs (ws-profile tab NAME).")
 
 
 APT_CONF = Path(os.environ.get("WS_APT_CONF") or "/etc/apt/apt.conf.d")

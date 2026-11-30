@@ -61,7 +61,8 @@ chmod +x "$F/tmux"
 export FAKE_DIR="$T"
 unset TMUX TMUX_PANE CLAUDECODE CLAUDE_CONFIG_DIR WS_PROFILE WS_PROFILE_PANE WS_MEMORY WS_AGENT AZURE_CONFIG_DIR GH_CONFIG_DIR \
       KUBECONFIG AZURE_TOKEN_CREDENTIALS XDG_CONFIG_HOME XDG_CACHE_HOME AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_PROFILE \
-      AWS_LOGIN_CACHE_DIRECTORY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE
+      AWS_LOGIN_CACHE_DIRECTORY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE GIT_SSH_COMMAND \
+      CLAUDE_CODE_ENABLE_TELEMETRY OTEL_EXPORTER_OTLP_ENDPOINT CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC GIT_CONFIG_COUNT
 export WS_KIT="$ROOT"   # the kit's own MCP servers (files/mcp-servers.json): the only ones a profile gets (B-03)
 unset WS_KIT_MCP
 run() { env HOME="$H" PATH="$H/.local/bin:$F:/usr/bin:/bin" WS_LEVELS_DIR="$T/levels" "$@"; }
@@ -534,5 +535,23 @@ check "  personal does not fence ~/.claude.json or work's snapshots" \
 g="$(run env WS_PROFILE=acme tmux-level --fenced "$T/levels/normal.json")"
 check "tmux-level --fenced turns them into denyRead and Read deny rules" \
   env HOME="$H" jq -e '(.sandbox.filesystem.denyRead | index("/" + $ENV.HOME + "/.claude.json")) and (.permissions.deny | index("Read(/" + $ENV.HOME + "/logs/**)"))' "$g"
+
+echo "18) Client tabs send Anthropic no telemetry, error reports or /feedback (owner decision D18)"
+nt() { run env "${@:2}" bash -c 'eval "$(ws-profile --export '"$1"')" && echo "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-unset}|${CLAUDE_CODE_ENABLE_TELEMETRY:-unset}|${OTEL_EXPORTER_OTLP_ENDPOINT:-unset}"'; }
+OT=(CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317)
+check "acme's shells get CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, and your OTel export variables stay" \
+  test "$(nt acme "${OT[@]}")" == "1|1|http://127.0.0.1:4317"
+check "work and personal are unchanged" bash -c "[[ '$(nt work "${OT[@]}")' == 'unset|1|http://127.0.0.1:4317' && '$(nt personal)' == 'unset|unset|unset' ]]"
+r="$(run bash -c 'eval "$(ws-profile --export acme)"; eval "$(ws-profile --export work)"; echo "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-unset}"')"
+check "back to work drops it" test "$r" == unset
+echo '{"env":{"CLAUDE_CODE_ENABLE_TELEMETRY":"1","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:4317"}}' > "$T/levels/otel.json"
+g="$(run env WS_PROFILE=acme tmux-level --fenced "$T/levels/otel.json")"
+check "acme's fenced settings carry it in env, next to the OTel variables, which are kept" \
+  jq -e '.env == {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4317", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}' "$g"
+gw="$(run env WS_PROFILE=work tmux-level --fenced "$T/levels/otel.json")"
+check "  work's copy does not" jq -e '.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC | not' "$gw"
+gq() { jq -nc --arg c "$2" --arg d "$T/repos/other" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | env HOME="$H" WS_PROFILE="$1" bash "$H/.claude/hooks/guard.sh" >/dev/null 2>&1; echo $?; }
+check "the guard keeps Claude in acme's tab from undoing it; work's tab is not concerned" \
+  bash -c "[[ $(gq acme 'unset CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC; claude -p x')$(gq acme 'env -u DISABLE_TELEMETRY claude')$(gq work 'unset CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC') == 220 ]]"
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

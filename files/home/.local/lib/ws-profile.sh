@@ -39,7 +39,8 @@ WSP_CONVO=(projects history.jsonl todos tasks plans file-history paste-cache age
 # The variables a profile sets; WS_PROFILE_PANE marks the pane they were set for (a nested shell keeps them). Going
 # back to a built-in profile drops each one another profile left (wsp_exports).
 WSP_VARS=(CLAUDE_CONFIG_DIR AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG AZURE_TOKEN_CREDENTIALS
-  AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE GIT_SSH_COMMAND WS_PROFILE WS_MEMORY)
+  AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE GIT_SSH_COMMAND
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC WS_PROFILE WS_MEMORY)
 # git's command-scope config (B-05): a custom profile sets it to clear every credential helper of your git config (Git
 # Credential Manager, wincred, a store) and to leave only its own; a built-in profile drops it after a custom one.
 WSP_GITCFG=(GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
@@ -166,7 +167,7 @@ wsp_exports() {
     for v in "${WSP_VARS[@]}"; do
       case "$v" in
         CLAUDE_CONFIG_DIR|WS_PROFILE|WS_MEMORY) ;;
-        AZURE_TOKEN_CREDENTIALS|AWS_PROFILE)   # values, not paths: dropped when the shell comes from a custom profile
+        AZURE_TOKEN_CREDENTIALS|AWS_PROFILE|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)   # values, not paths: dropped when the shell comes from a custom profile
           [[ -n "${WS_PROFILE:-}" ]] && ! wsp_builtin "${WS_PROFILE:-}" && s+="unset $v; " ;;
         GIT_SSH_COMMAND) [[ "${!v:-}" == *"$WSP_CREDS/"* ]] && s+="unset $v; " ;;   # a profile's key (B-06)
         *) [[ "${!v:-}" == "$WSP_CREDS/"* ]] && s+="unset $v; " ;;
@@ -184,10 +185,13 @@ wsp_exports() {
   # Another profile's SSH key, when this one has none (B-06): git over SSH goes back to your usual setup.
   [[ ! -f "$c/ssh/id_ed25519" && "${GIT_SSH_COMMAND:-}" == *"$WSP_CREDS/"* ]] && s+=" GIT_SSH_COMMAND"
   s+=" ${WSP_GITCFG[*]}; "
+  # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 (owner decision D18): a client's tab sends Anthropic no telemetry, error
+  # reports or /feedback and does not auto-update (code.claude.com/docs/en/env-vars, data-usage#telemetry-services).
+  # The OTel export variables (the owner's local collector, ws-otel) are not touched.
   # ~/.claude must be reached with CLAUDE_CONFIG_DIR unset: set, Claude reads ~/.claude/.claude.json, not ~/.claude.json.
   if [[ "$dir" == "$HOME/.claude" ]]; then s+="unset CLAUDE_CONFIG_DIR; export"
   else printf -v s '%sexport CLAUDE_CONFIG_DIR=%q' "$s" "$dir"; fi
-  printf -v REPLY '%s AZURE_CONFIG_DIR=%q GH_CONFIG_DIR=%q KUBECONFIG=%q AZURE_TOKEN_CREDENTIALS=AzureCliCredential WS_PROFILE=%s WS_MEMORY=%q WS_PROFILE_PANE=%q' \
+  printf -v REPLY '%s AZURE_CONFIG_DIR=%q GH_CONFIG_DIR=%q KUBECONFIG=%q AZURE_TOKEN_CREDENTIALS=AzureCliCredential CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 WS_PROFILE=%s WS_MEMORY=%q WS_PROFILE_PANE=%q' \
     "$s" "$c/azure" "$c/gh" "$c/kube/config" "$n" "$mem" "${TMUX_PANE:-}"
   # Its own AWS config and credentials files, and the `aws login` cache; the SSO caches have no override (ADR-030).
   printf -v REPLY '%s AWS_CONFIG_FILE=%q AWS_SHARED_CREDENTIALS_FILE=%q AWS_LOGIN_CACHE_DIRECTORY=%q' "$REPLY" \
