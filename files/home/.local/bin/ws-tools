@@ -31,7 +31,7 @@ TOOLS=(
   "rsync|base|rsync --version|apt:rsync"
   "bubblewrap|base|bwrap --version|apt:bubblewrap"
   "socat|base|socat -V|apt:socat"
-  "gitleaks|base|gitleaks version|apt:gitleaks"
+  "gitleaks|base|$HOME/.local/bin/gitleaks version|fn:gitleaks"
   "shellcheck|base|shellcheck --version|apt:shellcheck"
   "gh|base|gh --version|apt:gh"
   "ripgrep|base|rg --version|apt:ripgrep"
@@ -255,6 +255,14 @@ bin_pinned() {
 }
 fn_agg()    { bin_pinned agg; }
 fn_cosign() { bin_pinned cosign; }
+# gitleaks: the release pinned in ws-tools.lock (Ubuntu's apt package is years behind), into ~/.local/bin, ahead of an
+# apt copy in the PATH. The git gate (ws-gate) uses it for the mandatory secret scan.
+fn_gitleaks() {
+  local d rc; d="$(mktemp -d)"
+  gh_pinned gitleaks "$d/gl.tgz" &&
+    tar -xzf "$d/gl.tgz" -C "$d" gitleaks && install -m 755 "$d/gitleaks" "$HOME/.local/bin/gitleaks"; rc=$?
+  rm -rf "$d"; return "$rc"
+}
 fn_checkov() {
   local v; v="$(pin_of checkov | cut -d' ' -f1)"
   [[ -n "$v" ]] || { echo "  ✖ checkov: no pin in $LOCK"; return 1; }

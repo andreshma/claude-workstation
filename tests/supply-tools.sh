@@ -76,7 +76,7 @@ check "a signed checksum file that does not list the pin is refused" not tools t
 check "checkov is installed at its pinned version" bash -c "$(declare -f tools); B='$B' T='$T'; tools checkov && grep -qx 'install checkov==3.4.5' '$T/pipx.log'"
 check "ws-tools install gate asks for the three scanners" bash -c "rm -f '$T/pipx.log'; bash '$B/ws-tools' install --force gate >/dev/null 2>&1; grep -q 'checkov==3.4.5' '$T/pipx.log'"
 check "the kit's lock pins every GitHub binary ws-tools installs, with a 64-hex sha256" bash -c "
-  for n in osv-scanner tflint k9s hadolint starship agg cosign; do
+  for n in osv-scanner tflint k9s hadolint starship agg cosign gitleaks azd; do
     awk -v n=\$n '\$1 == n && \$3 ~ /^github:/ && \$5 ~ /^[0-9a-f]{64}\$/ { f = 1 } END { exit !f }' '$ROOT/files/home/.local/lib/ws-tools.lock' || exit 1; done"
 check "no installer downloads a moving latest release" not grep -q 'releases/latest' "$B/ws-tools"
 
@@ -202,6 +202,24 @@ cat "$T/vendor.asc" "$T/other.asc" > "$T/both.asc"
 check "  a key file that carries a second key is refused" bash -c "$(declare -f ws); T='$T' B='$B'; ! ws \"key_ok $T/both.asc $FPR\""
 check "azd is installed from its pinned release (no install script)" \
   bash -c "env PATH='$T/sb:$PATH' TMPDIR='$T/tmp' WS_TOOLS_LOCK='$T/tools5.lock' bash -c \"source '$B/ws-tools'; fn_azd\" && '$HOME/.local/bin/azd' | grep -q 1.38.0"
+
+
+echo "6) gitleaks pinned by sha256, in ws-tools and in CI (D-05)"
+LK="$ROOT/files/home/.local/lib/ws-tools.lock" CI="$ROOT/.github/workflows/ci.yml"
+check "ws-tools.lock pins gitleaks v8.30.1 by sha256" \
+  awk '$1 == "gitleaks" && $2 == "v8.30.1" && $3 == "github:gitleaks/gitleaks" && $5 ~ /^[0-9a-f]{64}$/ { f = 1 } END { exit !f }' "$LK"
+check "ws-tools installs gitleaks from that pin, not from apt" bash -c "grep -q '\"gitleaks|base|.*|fn:gitleaks\"' '$B/ws-tools' && ! grep -q 'apt:gitleaks' '$B/ws-tools'"
+check "CI checks the same version and sha256 as the lock" bash -c "
+  v=\$(awk '\$1 == \"gitleaks\" { sub(/^v/, \"\", \$2); print \$2 }' '$LK'); s=\$(awk '\$1 == \"gitleaks\" { print \$5 }' '$LK')
+  grep -qE \"^ +GITLEAKS_VERSION: \$v\\\$\" '$CI' && grep -qE \"^ +GITLEAKS_SHA256: \$s\\\$\" '$CI'"
+check "  against the pin, not the release's own checksum file" bash -c "grep -q 'GITLEAKS_SHA256}  \${tgz}\" | sha256sum -c -' '$CI' && ! grep -q 'gitleaks_\${GITLEAKS_VERSION}_checksums' '$CI'"
+GL="$(rel gitleaks/gitleaks v8.30.1)"; mkdir -p "$T/gl"; printf '#!/bin/sh\necho 8.30.1\n' > "$T/gl/gitleaks"
+tar -C "$T/gl" -czf "$GL/gitleaks_8.30.1_linux_x64.tar.gz" gitleaks
+printf 'gitleaks v8.30.1 github:gitleaks/gitleaks gitleaks_8.30.1_linux_x64.tar.gz %s none\n' "$(sha "$GL/gitleaks_8.30.1_linux_x64.tar.gz")" > "$T/gl.lock"
+gl() { env TMPDIR="$T/tmp" WS_TOOLS_LOCK="$T/gl.lock" bash -c "source '$B/ws-tools'; fn_gitleaks" > "$T/out" 2>&1; }
+check "the pinned gitleaks is installed into ~/.local/bin" bash -c "$(declare -f gl); T='$T' B='$B'; gl && '$HOME/.local/bin/gitleaks' | grep -qx 8.30.1"
+rm -f "$HOME/.local/bin/gitleaks"; echo tampered >> "$GL/gitleaks_8.30.1_linux_x64.tar.gz"
+check "  a release that differs from the pin is refused" bash -c "$(declare -f gl); T='$T' B='$B'; ! gl && ! test -e '$HOME/.local/bin/gitleaks'"
 
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

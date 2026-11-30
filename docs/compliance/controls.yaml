@@ -1827,7 +1827,9 @@ controls:
   - .github/workflows/ci.yml:25,76,101 (actions pinned by commit SHA with the version as a comment)
   - .github/dependabot.yml (actions and the pinned npm packages, 7-day cooldown)
   - files/home/.local/lib/ws-npm/agent-browser/package-lock.json (npm tools pinned with ws-pinned)
-  - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, checkov by version)
+  - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, gitleaks and azd included; checkov by
+    version)
+  - .github/workflows/ci.yml:73-92 (CI gitleaks checked against the same pinned sha256, not the release checksum file)
   - files/home/.local/bin/ws-tools:180-262 (pinned download, sha256 against the kit's pin, cosign keyless verification where
     upstream signs (tflint), the pinned cosign installed first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
   - files/home/.local/bin/ws-tools:113-177 (nothing downloaded runs as root from a path the user can write; root's own

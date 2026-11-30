@@ -85,6 +85,10 @@ All notable changes to this project are documented here. The format is based on
   and checks the binary's sha256 against it; it reports whether the drop-in has the stable channel.
   `tests/supply-claude-release.sh` covers a good signature, a bad one, another key and a checksum mismatch offline.
   Run `sudo bash install.sh --managed` again to apply the channel.
+- gitleaks is pinned at 8.30.1 by sha256 in `ws-tools.lock` and installed into `~/.local/bin` (review 360, D-05);
+  Ubuntu's apt package was 8.16.0, from 2023. CI uses the same release and checks it against the pinned sha256
+  instead of the release's own checksum file; `tests/supply-tools.sh` keeps the two pins equal. To get it:
+  `ws-tools install gitleaks` (the git gate uses the first gitleaks in your PATH, and `~/.local/bin` comes first).
 
 ## [4.1.0] - 2026-11-30
 
