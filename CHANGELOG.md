@@ -31,6 +31,13 @@ All notable changes to this project are documented here. The format is based on
   no longer ran in the tab, so it would have reached the shell. It is now refused unless the tab is the same one as
   the notification (not closed, restarted or replaced), Claude still runs in it and is not working again. Replies are
   accepted for 10 minutes after the notification (it was 15 for an open question and 1 h for any notification).
+- **Telegram: ▶ Run is narrowed to what is really read-only, and control bytes are refused (T4, T5).** `ps` and
+  `tree` left the allow list; `cat`, `head` and `tail` read only files inside the tab's folder (links resolved); the
+  block lists now refuse the environment of other processes (`ps e`, `auxeww`, `environ`), credential files by name
+  (`.env`, keys, certificates, `*.tfstate`, `*.tfvars`, `.npmrc`, `.netrc`…), Kubernetes secrets,
+  `git diff --ext-diff`/`--textconv`, `--files0-from` and `tail -f`. A command with a control character gets no
+  button, and a text reply has ESC, Ctrl-U and the other control characters removed before it is pasted, so it
+  cannot end the bracketed paste early.
 
 ### Fixed
 

@@ -652,9 +652,12 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   Claude moved on); nothing was sent. Buttons expire after 10 min.
 - **`!` commands from Telegram:** each command arrives in a code message (tap it to copy it). "▶ Run" is offered only
   for read-only commands on the allow list in `ws-telegram` (`git status`, `git log`, `ls`, `kubectl get`, `az account
-  show`…; no shell syntax, no `.exe`, no `--output`) that also pass the block lists; it asks for your PIN and runs the
-  command in that tab as `!`, replying with the redacted output. Anything else arrives without a button: run it on
-  the PC. Nothing is offered in `bare` or solo-mode tabs. Forwarding or typing text to the bot executes nothing.
+  show`…; no shell syntax, no control characters, no `.exe`, no `--output`) that also pass the block lists; it asks
+  for your PIN and runs the command in that tab as `!`, replying with the redacted output. `cat`, `head` and `tail`
+  run only on files inside the tab's folder ("read only files inside the tab's folder" means the path, or a link in
+  it, leads out). `ps`, `tree`, credential files (`.env`, `*.pem`, `*.key`, `*.tfstate`, `*.tfvars`, `.npmrc`…),
+  Kubernetes secrets, `git diff --ext-diff`/`--textconv`, `--files0-from` and `tail -f` never get the button.
+  Anything else arrives without a button: run it on the PC. Nothing is offered in `bare` or solo-mode tabs. Forwarding or typing text to the bot executes nothing.
 - **Approving from the phone asks for the PIN:** approving a risky dialog (an MCP tool, an ask rule, a command that
   runs outside the sandbox, or one the block lists match; marked 🔐) needs your PIN; a plain approval is one tap.
   `ws-telegram approve pin` asks for it on every approval, `ws-telegram approve risky` goes back to the default.

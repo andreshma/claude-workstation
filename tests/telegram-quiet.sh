@@ -39,6 +39,7 @@ case "$1" in
   list-panes) cat "$G/panes" 2>/dev/null ;;
   show|show-options) w=""; o="${*: -1}"; while (( $# )); do [[ "$1" == -t ]] && w="$2"; shift; done; cat "$G/opt/$w/$o" 2>/dev/null ;;
   set|set-option) printf '%s\n' "$*" >> "$G/tmuxset" ;;
+  load-buffer) cp "${@: -1}" "$G/buffer" ;;   # what a text reply would paste
   *) : ;;
 esac
 exit 0
@@ -211,6 +212,9 @@ echo "1c) a text reply goes only to the same tab, with Claude still in it (T3)"
 asked() { reset; : > "$G/screen"; : > "$G/cfg/text"; tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc; }
 asked; msg 42 100 "4821 yes, go on"; svc
 check "a reply to the live Claude is pasted and sent" bash -c "grep -qx Enter '$G/keys' && grep -q 'Sent to Claude' '$G/calls'"
+asked; msg 42 100 $'4821 yes\e[201~\x15 rm -rf ~\u009b'; svc
+check "control characters in a reply are dropped before the paste: no ESC, Ctrl-U or C1 (T5)" \
+  bash -c "test -s '$G/buffer' && ! LC_ALL=C grep -qP '[\\x00-\\x09\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]' '$G/buffer' && grep -q '201~ rm -rf' '$G/buffer'"
 asked; echo bash > "$G/cmd"; msg 42 100 "4821 rm -rf ~"; svc
 check "Claude no longer runs in the tab: nothing is pasted (it would go to the shell)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'Claude no longer runs in that tab' '$G/calls'"
 asked; echo "%3 777 @1" > "$G/panesig"; msg 42 100 "4821 yes"; svc

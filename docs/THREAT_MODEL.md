@@ -361,7 +361,7 @@ Optional (`ws-telegram setup`). A local service polls the Bot API, sends notific
 | Arbitrary text injected into a tab | Buttons carry closed options only (a number, Escape or a fixed action). Free-text replies are off by default; when enabled they require the 6-digit PIN at the start of the message, kept in the Credential Manager. The message with the PIN is deleted from the chat. Three wrong PINs in an hour turn free text off. A reply is pasted only within 10 minutes, into the same tab as the notification (pane, shell pid and window unchanged), with Claude still running and idle in it, so it can never reach a shell. |
 | The bot token leaks | The token is read from the Credential Manager and passed to `curl` through a file descriptor, not argv. |
 | Screen text with secrets leaves the machine | Outgoing text and command output pass through the redaction filter. A proposed command that changes when redacted gets no button. |
-| A command proposed by the model is run from the phone | ▶ Run is offered only for read-only commands of an allow list (`RUN_ALLOW` in `ws-telegram`: git read commands, listings, versions, `az account show`, `gh pr view`, `kubectl get`…), with shell syntax, `--output` and `.exe` refused and the block lists as a second check; it asks for the PIN by default. It is never offered or executed in a tab in `bare` or solo mode. |
+| A command proposed by the model is run from the phone | ▶ Run is offered only for read-only commands of an allow list (`RUN_ALLOW` in `ws-telegram`: git read commands, listings, versions, `az account show`, `gh pr view`, `kubectl get`…), with shell syntax, control characters, `--output` and `.exe` refused and the block lists as a second check (including the environment of other processes, credential files by name, Kubernetes secrets, git's external diff and textconv drivers, `--files0-from` and `tail -f`); `cat`, `head` and `tail` read only files inside the tab's folder, links resolved; it asks for the PIN by default. It is never offered or executed in a tab in `bare` or solo mode. |
 | A remote action during an incident | While the emergency stop marker exists, no button answer, PIN or text reply is acted on and nothing is run; `ws-stop-all` also turns the service off. Anomaly alerts carry a "Stop this tab" button (`ws-stop-all --pane`). |
 | A PIN guessed or left in the chat (ADR 0026) | A bare PIN counts only for a live 🔐 request the owner started with a tap (with one pending, any message; with several, only a Reply to its prompt); it is deleted from the chat on every path; 3 wrong PINs in an hour cancel every request; 5 wrong PINs in 24 h, whatever came between, turn Telegram off until the owner runs `ws-telegram on` on the PC (ADR 0035; a marker Claude cannot write or delete); new PINs have 6 digits; only a PIN for a real request is counted, so a correct PIN is never punished as a wrong text reply. |
 | Approval fatigue and alert noise (ADR 0026) | `notify approvals` (default) sends at once only approvals, PIN requests, blocked tabs, explicit requests and security alerts; the rest goes to a digest per period sent only on change; quiet hours; deduplicated alerts. Security alerts go out in every mode. Claude cannot change the policy (protected settings file, ask rules). |
@@ -369,10 +369,11 @@ Optional (`ws-telegram setup`). A local service polls the Bot API, sends notific
 Residual:
 
 - Commands on the allow list run as Claude's `!` input, **outside the sandbox**, with the user's privileges. `cat`,
-  `head` and `tail` take any path that passes the block lists. `git status`, `git log`, `git diff` and the other git
-  read commands honour the repository's own configuration, so a malicious repository with `core.fsmonitor` or a pager
-  set in `.git/config` can run code when one is run from the phone. The PIN and the tab's protection level remain
-  the controls.
+  `head` and `tail` read only inside the tab's folder, but any file there that the credential names do not catch.
+  `git status`, `git log`, `git diff` and the other git read commands honour the repository's own configuration, so
+  a malicious repository with `core.fsmonitor`, a pager or a `diff.external` set in `.git/config` can run code when
+  one is run from the phone (`--ext-diff` and `--textconv` on the command line are refused). The PIN and the tab's
+  protection level remain the controls.
 - `ws-telegram run no-pin` turns the PIN off for ▶ Run.
 - The Bot API is a third party: notification text, after redaction, is stored by Telegram.
 - Events are logged locally without screen text; that log is not part of the audit hash chain.

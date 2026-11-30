@@ -417,7 +417,9 @@ text_reply() {
     else say text-wrong "Wrong PIN ($fails of 3 in 1 h, $PIN_DAY of $PIN_LOCK_N in 24 h); nothing was sent. Format: your PIN, a space and the answer."; fi
     return
   fi
-  rest="${BASH_REMATCH[3]}"; rest="${rest:0:2000}"
+  # T5: control characters are dropped (ESC, Ctrl-U, C1; a bracketed-paste end \e[201~ cannot close the paste early).
+  rest="$(printf '%s' "${BASH_REMATCH[3]:0:2000}" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g')"
+  [[ -n "${rest//[[:space:]]/}" ]] || { del_msg "$mid"; log_event text_rejected "empty"; say text-format "Nothing was sent: the answer was empty." "$mid"; return; }
   rm -f "$oq" "$ST/pin-fails"   # single use
   del_msg "$mid"   # removes the PIN from the chat
   target "$p"
@@ -655,18 +657,26 @@ DANGEROUS='(^|[;&|(` ]|\$\()[[:space:]]*(sudo|su|doas|mkfs[^ ]*|dd|shutdown|rebo
 # cluster mutations with options before the verb (kubectl -n x delete), any git push (also git -C), uploading data
 # with curl/wget, running local scripts (bash x.sh, ./x.sh) and deleting or merging on GitHub.
 DANGEROUS2='ws-secret|(^|[[:space:]/~])\.(ssh|aws|azure|kube|gnupg)(/|[[:space:]]|$)|id_(rsa|ed25519|ecdsa)|\.credentials|\.pem([[:space:]]|$)|(^|[;&|[:space:]])(kubectl|helm)[[:space:]](.*[[:space:]])?(delete|apply|uninstall|scale|patch|replace|drain|cordon|rollout|upgrade|install|rollback|exec|cp|edit)([[:space:]]|$)|(^|[;&|[:space:]])az[[:space:]](.*[[:space:]])?(delete|delete-batch|create|update|set|purge|start|stop|restart|deallocate|scale|show-connection-string|list-keys)([[:space:]]|$)|(^|[;&|[:space:]])gh[[:space:]](.*[[:space:]])?(delete|merge|close|create|edit|rerun|cancel)([[:space:]]|$)|(^|[;&|[:space:]])git[[:space:]].*[[:space:]]push([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-d|--data[a-z-]*|-F|--form|-T|--upload-file|-X|--request|--post-data|--post-file)([[:space:]=]|$)|(^|[;&|][[:space:]]*)((ba|z|da)?sh|source|\.)[[:space:]]+[^-[:space:]]|(^|[;&|][[:space:]]*)\./'
-is_dangerous() { grep -qiE "$DANGEROUS" <<<"$1" || grep -qiE "$DANGEROUS2" <<<"$1"; }
+# Third list (360 review, T4): what reads secrets while looking read-only. The environment of other processes (ps e,
+# auxeww, /proc/*/environ), credential files by name (.env, keys, certificates, Terraform state and variables, .npmrc,
+# .netrc, credentials…), Kubernetes secrets, git's external diff and textconv drivers (they run a program from the
+# repository's configuration), a file list read from a file (--files0-from) and a tail that never ends.
+DANGEROUS3='(^|[;&|[:space:]])ps[[:space:]](.*[[:space:]])?[a-zA-Z]*e[a-zA-Z]*([[:space:]]|$)|environ([[:space:]]|$)|(^|[[:space:]/=])(\.env(\.[[:alnum:]_-]+)?|[^[:space:]/]+\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|tfstate|tfvars)|id_(rsa|dsa|ecdsa|ed25519)[^[:space:]/]*|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.?credentials(\.[[:alnum:]]+)?|\.htpasswd|kubeconfig|secrets?\.(ya?ml|json|env|txt|toml))([[:space:]]|$)|(^|[;&|[:space:]])kubectl[[:space:]](.*[[:space:]/,])?secrets?([[:space:]/.,]|$)|(^|[;&|[:space:]])git[[:space:]](.*[[:space:]])?--(ext-diff|textconv)([[:space:]=]|$)|--files0-from|(^|[;&|[:space:]])tail[[:space:]](.*[[:space:]])?(-[a-zA-Z0-9+]*[fF][a-zA-Z0-9]*|--follow[=a-z]*|--retry)([[:space:]]|$)'
+is_dangerous() { grep -qiE "$DANGEROUS" <<<"$1" || grep -qiE "$DANGEROUS2" <<<"$1" || grep -qiE "$DANGEROUS3" <<<"$1"; }
 
 # ▶ Run allow list (WS-AI-018): read-only commands only, as globs over the whole command line. A command runs from
-# Telegram only if it matches one of these, has no shell syntax (; & | ` $( ) < > newline) and passes the block
-# lists too. Anything else arrives with "do it on the PC". Read-only does not mean harmless in a hostile repo
-# (git runs core.fsmonitor and pagers from the repo's config): the tab still needs its sandbox and the PIN.
+# Telegram only if it matches one of these, has no shell syntax (; & | ` $( ) < > newline), no control character
+# (T5: no Ctrl-U, ESC or bracketed-paste end typed into the tab) and passes the block lists too. cat, head and tail
+# read only files inside the tab's folder (run_paths_ok). ps and tree are not on it (T4: ps e shows the environment
+# of every process, tree lists a whole home). Anything else arrives with "do it on the PC". Read-only does not mean
+# harmless in a hostile repo (git runs core.fsmonitor and pagers from the repo's config): the tab still needs its
+# sandbox and the PIN.
 RUN_ALLOW=(
   'git status' 'git status *' 'git log' 'git log *' 'git diff' 'git diff *' 'git show' 'git show *' 'git branch'
   'git branch -a' 'git branch -vv' 'git branch --show-current' 'git remote -v' 'git rev-parse *' 'git describe*'
   'git shortlog*' 'git ls-files*' 'git blame *' 'git tag' 'git tag -l*' 'git stash list'
   'ls' 'ls *' 'pwd' 'echo *' 'date' 'whoami' 'id' 'uname' 'uname *' 'hostname' 'uptime' 'df' 'df *' 'du *' 'free'
-  'free *' 'ps' 'ps *' 'wc *' 'head *' 'tail *' 'cat *' 'which *' 'tree' 'tree *'
+  'free *' 'wc *' 'head *' 'tail *' 'cat *' 'which *'
   'node --version' 'npm --version' 'pnpm --version' 'python3 --version' 'dotnet --version' 'go version' 'java -version'
   'az account show' 'az account show *' 'az account list*' 'az group list*' 'az resource list*'
   'gh auth status' 'gh pr view*' 'gh pr list*' 'gh pr status*' 'gh pr checks*' 'gh pr diff*' 'gh run list*'
@@ -678,13 +688,40 @@ RUN_ALLOW=(
   'tmux ls' 'ws-check' 'ws-health' 'ws-tools' 'ws-telemetry summary*' 'claude --version'
 )
 run_allowed() {
-  local c="$1" g
+  local c="$1" g w
   [[ "$c" != *[\;\&\|\`\<\>\$\(\)]* && "$c" != *$'\n'* && "$c" != *'--output'* && "$c" != *.exe* ]] || return 1
+  [[ ! "$c" =~ [[:cntrl:]] ]] || return 1
+  # cat, head, tail: plain words only (no quotes, globs, braces or ~) and relative paths that never go up (..).
+  if [[ "$c" =~ ^(cat|head|tail)[[:space:]] ]]; then
+    local -a ws; read -ra ws <<<"${c#* }"   # words, never glob-expanded here
+    for w in "${ws[@]}"; do
+      [[ "$w" =~ ^[A-Za-z0-9._/+=,:@-]+$ && "$w" != /* && ! "$w" =~ (^|/)\.\.(/|$) ]] || return 1
+    done
+  fi
   for g in "${RUN_ALLOW[@]}"; do
     # shellcheck disable=SC2053
     [[ "$c" == $g ]] && { ! is_dangerous "$c"; return; }
   done
   return 1
+}
+
+#######################################
+# T4: cat, head and tail from Telegram read only files inside the tab's folder. Every word that is not an option is
+# resolved as a path from that folder, links followed, and must stay under it; a link in the repository that points
+# at ~/.aws/credentials is outside. Other commands pass. Arguments: command, the tab's folder. Returns: 0 if allowed.
+#######################################
+run_paths_ok() {
+  local c="$1" d w r
+  [[ "$c" =~ ^(cat|head|tail)[[:space:]] ]] || return 0
+  [[ -n "$2" && -d "$2" ]] || return 1
+  d="$(realpath -e -- "$2" 2>/dev/null)" || return 1
+  local -a ws; read -ra ws <<<"${c#* }"
+  for w in "${ws[@]}"; do
+    [[ "$w" == -* ]] && continue
+    r="$(realpath -m -- "$d/$w" 2>/dev/null)" || return 1
+    [[ "$r" == "$d"/* ]] || return 1
+  done
+  return 0
 }
 
 # Persistent allows in a permission dialog ("Yes, and don't ask again …", "allow all edits during this session"):
@@ -884,6 +921,10 @@ run_command() {
     close_msg "$mid" "$t" "✖ There is no Claude in that tab; it was not run"; log_event command_no_claude "$p"; return
   fi
   folder="$("${T_CMD[@]}" display -p -t "$T_TGT" '#{pane_current_path}' 2>/dev/null)"
+  if ! run_paths_ok "$cmd" "$folder"; then
+    close_msg "$mid" "$t" "✖ From Telegram, cat, head and tail read only files inside the tab's folder (a link out of it counts as outside); it was not run"
+    log_event command_blocked "$p outside the folder"; return
+  fi
   tr="$(ls -t "$HOME/.claude/projects/$(sed 's#[^A-Za-z0-9]#-#g' <<<"$folder")"/*.jsonl 2>/dev/null | sed -n 1p)"
   [[ -f "$tr" ]] && start="$(stat -c %s "$tr")"
   close_msg "$mid" "$t" "⏳ Running in the tab…"
@@ -1666,6 +1707,20 @@ selftest() {   # no network: options and redaction (used by ws-test)
            "echo x > /etc/passwd" "git diff --output=/tmp/x" "curl https://example.com" "python3 -c 'import os'" \
            "kubectl delete pod x" "cmd.exe /c echo" "env rm -rf /" "ls | sh" "git branch -D main" "az account set -s x"; do
     ! run_allowed "$c" || { echo "run allow list should refuse: $c"; return 1; }
+  done
+  # T4: what reads secrets while looking read-only; T5: control characters typed into the tab.
+  for c in "ps" "ps aux" "ps e" "ps auxeww" "tree" "tree ~" "cat /etc/passwd" "cat ~/.aws/credentials" "head -n 5 /var/log/syslog" \
+           "cat ../../.ssh/id_ed25519" "cat src/../../x" "cat *" "cat {a,/etc/passwd}" "cat \"/etc/passwd\"" "cat a=~/x" \
+           "cat .env" "cat config/.env.production" "head certs/server.key" "cat infra/terraform.tfstate" "cat prod.tfvars" \
+           "cat .npmrc" "cat deploy/kubeconfig" "kubectl get secret db -o yaml" "kubectl get secrets" "kubectl -n x get secret/db" \
+           "kubectl describe secrets" "git diff --ext-diff" "git show --textconv HEAD" "git log -p --ext-diff" "wc --files0-from=list" \
+           "wc --files0-from list" "tail -f logs/app.log" "tail -fn 20 app.log" "tail -F x" "tail --follow=name x" "tail -n 5 --retry x" \
+           $'git status\e[201~' $'ls\x15rm -rf ~' $'echo \u009b31m' $'git log\t-1'; do
+    ! run_allowed "$c" || { echo "run allow list should refuse (T4/T5): $c"; return 1; }
+  done
+  for c in "cat README.md" "head -n 20 src/app.ts" "tail -n 50 logs/app.log" "wc -l src/app.ts" "git diff HEAD~1" \
+           "kubectl get pods -n web" "git show HEAD:src/app.ts" "ls -la docs"; do
+    run_allowed "$c" || { echo "run allow list should allow (T4): $c"; return 1; }
   done
   # Permission dialogs: persistent allows and risky dialogs.
   is_persistent "Yes, and don't ask again for npm test commands" && is_persistent "Yes, allow all edits during this session" \

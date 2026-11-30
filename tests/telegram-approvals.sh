@@ -24,7 +24,7 @@ cat > "$G/bin/tmux" <<'EOF'
 case "$1" in
   capture-pane) cat "$G/screen" 2>/dev/null ;;
   send-keys) shift; while (( $# )); do [[ "$1" == -t ]] && { shift 2; continue; }; [[ "$1" == -l ]] && { shift; continue; }; printf '%s\n' "$1" >> "$G/keys"; shift; done ;;
-  display|display-message) [[ "$*" == *pane_current_command* ]] && echo claude || echo "1 tab" ;;
+  display|display-message) if [[ "$*" == *pane_current_command* ]]; then echo claude; elif [[ "$*" == *pane_current_path* ]]; then cat "$G/cwd"; else echo "1 tab"; fi ;;
   show|show-options) : ;;
   has-session|load-buffer|paste-buffer|list-panes) : ;;
 esac
@@ -121,6 +121,21 @@ check "a read-only command of the allow list is runnable" jq -e 'select(.command
 check "npm test (runs repo code) is not" jq -e 'select(.command == "npm test") | .dangerous == true' "$G"/st/outbox/*_c*.json
 check "a pipe into a shell is not" jq -e 'select(.command == "ls -la | sh") | .dangerous == true' "$G"/st/outbox/*_c*.json
 check "the selftest passes (allow list, persistent and risky detection)" bash -c "[[ \$(HOME='$ROOT/files/home' bash '$W' selftest) == ok ]]"
+reset; tg notify "done" %2 'Finished: run `! ps auxeww` and `! cat ~/.aws/credentials` and `! kubectl get secret db -o yaml` and `! tail -f app.log`'
+check "ps, a file outside the repo, a Kubernetes secret and tail -f get no ▶ Run (T4)" \
+  bash -c "[[ \$(jq -s '[.[] | select(.dangerous == true)] | length' '$G'/st/outbox/*_c*.json) == 4 ]]"
+# ▶ Run of cat in a repository: a file inside runs; a link in the repository to a file outside does not.
+mkdir -p "$T/repo" "$HOME/.aws"; echo "aws_secret_access_key=x" > "$HOME/.aws/credentials"; echo hello > "$T/repo/README.md"
+ln -sf "$HOME/.aws/credentials" "$T/repo/notes.txt"; echo "$T/repo" > "$G/cwd"; tg run no-pin >/dev/null
+runit() {   # runit <command>: Claude proposes it in %2, ▶ Run is pressed, and the background run ends (at most 6 s)
+  reset; tg notify "done" %2 "Finished: run \`! $1\`"; tg service --once; echo "42 r" > "$G/cb"
+  WS_TELEGRAM_WAIT=1 tg service --once; for _ in $(seq 60); do grep -qE 'result below|not run' "$G/calls" 2>/dev/null && break; sleep 0.1; done
+}
+runit "cat notes.txt"
+check "cat of a link out of the repository is not run (T4)" bash -c "! grep -q 'cat notes.txt' '$G/keys' 2>/dev/null && grep -q 'only files inside the tab' '$G/calls'"
+runit "cat README.md"
+check "  cat of a file inside it is" grep -qx 'cat README.md' "$G/keys"
+tg run pin >/dev/null
 
 echo "5) one code, one dialog (T1)"
 # Two dialogs with the same options and a different subject: an edit of a.ts and of b.ts, or two commands.
