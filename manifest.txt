@@ -173,6 +173,8 @@
 .local/lib/ws-npm/agent-browser/
 .local/lib/ws-npm/sandbox-runtime/
 .config/ws-kit/allowed_signers
+.config/ws-gate/checkov.yaml
+.config/ws-gate/tflint.hcl
 .config/agent-browser/config.json
 .config/agent-browser/policy.json
 .config/agent-browser/allowed-domains.txt

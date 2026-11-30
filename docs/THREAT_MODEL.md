@@ -314,7 +314,7 @@ hook.
 |---|---|
 | `pre-commit` | gitleaks on staged changes (mandatory: a missing gitleaks blocks the commit), forbidden or large files, lint of what is staged |
 | `commit-msg` | Conventional Commits; no `Co-authored-by` |
-| `pre-push` | Direct push to `main`/`master` (unless `ws.gate.allowMain`), dependency scan (osv-scanner), IaC (checkov), tflint, clippy on what changed |
+| `pre-push` | Direct push to `main`/`master` (unless `ws.gate.allowMain`), secrets in every pushed commit (gitleaks), dependency scan (osv-scanner), IaC (checkov) and tflint on what changed, jailed with the kit's config (A4); an unsigned `v*` tag (R46) |
 
 Residual:
 

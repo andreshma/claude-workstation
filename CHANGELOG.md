@@ -324,6 +324,13 @@ All notable changes to this project are documented here. The format is based on
   collector, `ws-handoff` (the whole package, and a redacted, still-resumable copy of the conversation, 0600),
   `tmux-summary` and, through `ws-redact --private`, the copilot and `cr`. `tests/secret-patterns.sh` checks that a
   private span is absent from all four outputs.
+- Pre-push gate (A4): at the normal level `git push` and its gate run outside Claude's sandbox, and checkov loaded
+  Python from the repository through its `.checkov.yaml` (`external-checks-dir`; reproduced). checkov and tflint now
+  run jailed through `ws-mcp-jail` (the repository read-only, no network, an empty HOME, a folder outside the
+  repository) with the kit's own config, `~/.config/ws-gate/checkov.yaml` and `tflint.hcl` (bundled rules, no
+  plugins), never the repository's. Where bubblewrap cannot run, the scanner still gets the kit's config, an empty
+  HOME and a folder outside the repository, and the gate says so. osv-scanner (needs the network, runs no repository
+  code) and gitleaks are unchanged.
 
 ### Added
 
@@ -331,6 +338,11 @@ All notable changes to this project are documented here. The format is based on
   a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
   does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
   command to redo it, instead of CI rejecting the release later.
+
+### Changed
+
+- Pre-push gate: clippy is no longer run on push (A4): it builds the crate, and `build.rs` and procedural macros are
+  repository code. Run `cargo clippy` in the repository's CI; `ws.gate.skip=clippy` is no longer needed.
 
 ## [4.1.0] - 2026-11-30
 

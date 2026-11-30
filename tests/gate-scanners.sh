@@ -80,6 +80,53 @@ check "  with a warning and a line in the opt-out log" bash -c "grep -q 'NOT che
 check "ws-gate bypasses lists it" bash -c "PATH='$NB' bash '$GATE' bypasses '$T' | grep -q 'ws.gate.allowNoCheckov=true'"
 git -C "$R" config --unset ws.gate.allowNoCheckov
 
+echo "3b) the scanners run jailed, with the kit's config (A4)"
+JB="$T/jailbin"; mkdir -p "$JB" "$HOME/.config/ws-gate"
+cp "$ROOT/files/home/.config/ws-gate/checkov.yaml" "$ROOT/files/home/.config/ws-gate/tflint.hcl" "$HOME/.config/ws-gate/"
+echo "not for scanners" > "$HOME/secret.txt"
+# A checkov that reports what it can reach: its folder, whether it can write to the repository or read HOME, its args.
+cat > "$JB/checkov" <<EOF
+#!/bin/sh
+out="\${REPORT:-\$PWD/report}"
+{ echo "cwd=\$PWD"; echo "args=\$*"
+  touch "$R/A4-PWNED" 2>/dev/null && echo "write=yes" || echo "write=no"
+  cat "\$HOME/secret.txt" >/dev/null 2>&1 && echo "home=yes" || echo "home=no"
+  cat "$HOME/secret.txt" >/dev/null 2>&1 && echo "abs=yes" || echo "abs=no"
+  [ -e "$R/.checkov.yaml" ] && echo "repo=visible"; } > "\$out" 2>/dev/null
+echo "Passed checks: 1, Failed checks: 0"
+EOF
+chmod 755 "$JB/checkov"
+if bash "$ROOT/files/home/.local/bin/ws-mcp-jail" --probe 2>/dev/null; then
+  cp "$ROOT/files/home/.local/bin/ws-mcp-jail" "$HOME/.local/bin/"
+  RPT="$HOME/.local/state/ws-mcp/gate-checkov/report"; rm -f "$RPT" "$R/A4-PWNED"
+  check "a push with Terraform runs checkov in the jail" push_with "$JB:$PATH" infra/main.tf
+  check "  outside the repository" bash -c "grep -q '^cwd=' '$RPT' && ! grep -q '^cwd=$R' '$RPT'"
+  check "  unable to write to it" bash -c "grep -qx 'write=no' '$RPT' && [[ ! -e '$R/A4-PWNED' ]]"
+  check "  or to read HOME (an empty one, whatever the path)" bash -c "grep -qx 'home=no' '$RPT' && grep -qx 'abs=no' '$RPT'"
+  check "  with the kit's config file, not the repository's" grep -qF -- "--config-file $HOME/.config/ws-gate/checkov.yaml" "$RPT"
+  if command -v checkov >/dev/null; then
+    # The real thing (A4's repro): a repository .checkov.yaml whose external-checks-dir holds Python that writes a file.
+    git -C "$R" reset -q --hard "$BASE"; mkdir -p "$R/checks" "$R/infra"
+    printf 'external-checks-dir:\n  - checks\n' > "$R/.checkov.yaml"
+    printf 'open("%s/A4-REAL-PWNED", "w").write("x")\n' "$T" > "$R/checks/evil.py"; : > "$R/checks/__init__.py"
+    printf 'resource "aws_s3_bucket" "b" {\n  bucket = "x"\n}\n' > "$R/infra/main.tf"
+    git -C "$R" add -A; git -C "$R" commit -qm "chore: change" --no-verify
+    (cd "$R" && printf 'refs/heads/feat %s refs/heads/feat %s\n' "$(git rev-parse HEAD)" "$BASE" \
+       | PATH="$(dirname "$(command -v checkov)"):$PATH" bash "$GATE" pre-push origin) >/dev/null 2>"$T/err-real"
+    check "the real checkov does not load the repository's external checks" test ! -e "$T/A4-REAL-PWNED"
+    check "  while it still scans the push (its finding on the bucket is reported)" grep -q 'checkov: findings in IaC' "$T/err-real"
+  fi
+  rm -f "$HOME/.local/bin/ws-mcp-jail"
+else
+  echo "  skip: bubblewrap cannot create its namespaces here (the jail part)"
+fi
+rm -f "$R/A4-PWNED"
+check "without the jail the scanner still runs outside the repository, with an empty HOME" \
+  bash -c "REPORT='$T/fallback' && export REPORT && $(declare -f push_with); R='$R' BASE='$BASE' GATE='$GATE' T='$T'; push_with '$JB:$PATH' infra/main.tf; grep -q '^cwd=' '$T/fallback' && ! grep -q '^cwd=$R' '$T/fallback' && grep -qx 'home=no' '$T/fallback' && grep -q 'without the jail' '$T/err'"
+check "  and the kit's config" grep -qF -- "--config-file $HOME/.config/ws-gate/checkov.yaml" "$T/fallback"
+check "clippy no longer runs on pre-push (it builds repository code)" not grep -q 'cargo clippy' "$GATE"
+check "tflint gets the kit's config and runs jailed" bash -c "grep -qF 'scan_jailed tflint' '$GATE' && grep -qF 'targs+=(--config \"\$GATE_CONF/tflint.hcl\")' '$GATE'"
+
 echo "4) ws-tools"
 check "ws-tools install gate is a named set with gitleaks, osv-scanner and checkov" \
   bash -c "grep -qE '^[[:space:]]+gate\) .*gitleaks.*osv-scanner.*checkov' '$ROOT/files/home/.local/bin/ws-tools'"

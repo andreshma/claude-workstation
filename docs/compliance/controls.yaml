@@ -1511,6 +1511,8 @@ controls:
   - files/home/.local/bin/ws-gate:28-72 (throwaway repositories, under the temp dir and without any remote, skip only
     Conventional Commits and lint, saying so once; never for a repository with a remote or outside the temp dir)
   - files/home/.local/bin/ws-gate:261-272 (a push from a repository under the temp dir re-checks every pushed message)
+  - 'files/home/.local/bin/ws-gate:326-361 (A4: checkov and tflint run jailed through ws-mcp-jail, with the kit''s config
+    in files/home/.config/ws-gate; clippy is no longer run on pre-push)'
   check:
   - bash tests/gate-secret-scan.sh
   - bash tests/gate-scanners.sh
