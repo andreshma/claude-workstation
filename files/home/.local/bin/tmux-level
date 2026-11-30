@@ -14,6 +14,9 @@
 #                git push, terraform…), loaded with --settings on top of every source (ADR-013: the base is strict
 #                and the levels add). A «claude» typed by hand starts strict; claude-resume and every kit launcher
 #                start normal.
+#             At full and normal a command that runs inside the sandbox does not ask (autoAllowBashIfSandboxed,
+#             ADR-038); push, recursive rm, git reset --hard and git clean still ask, and at full so do the tools
+#             normal excludes (LEVEL_ASKS, excluded_asks below).
 #   bare      🔓  Claude almost as it ships: no sandbox and without the kit's allow/ask permissions (it asks like
 #                Claude without the kit). The FLOOR of ADR-013 stays, which no level turns off: the deny rules
 #                (credentials, secrets, bypassing the git gate) and guard.sh. Also the hooks that do not restrict
@@ -81,6 +84,47 @@ MERGE='def m(a; b): reduce (b | keys_unsorted[]) as $k (a;
              else b[$k] end));
   reduce .[] as $o ({}; m(.; $o))'
 
+# Auto-allow inside the sandbox (ADR-038, owner decision D8): at normal and full a command that runs in the sandbox no
+# longer asks. Per the sandboxing docs («Auto-allow mode»), a command outside the sandbox still goes through the
+# permission flow, deny rules still block and content-scoped ask rules still prompt. These asks keep a prompt on what
+# used to rely on the blanket one: pushing, and destroying local work (A18).
+LEVEL_ASKS=('git push*' 'git -C * push*' 'git -c * push*' 'rm -r*' 'rm -R*' 'rm -fr*' 'rm -fR*' 'rm -f -r*'
+  'rm --recursive*' 'find * -delete*' 'git reset --hard*' 'git clean -*' 'git checkout -- *' 'git checkout .'
+  'git stash drop*' 'git stash clear*' 'git branch -D*')
+# Normal's excluded commands become ask rules where nothing excludes them (solo and its variants, full: ADR-022,
+# ADR-038), minus what only reads (A19). az and gh become the subcommands that change something, reveal a secret or
+# call an arbitrary API, so «az account show» or «gh pr view» (in the allow list) do not ask; every other tool asks
+# for everything (kubectl, helm, terraform, aws, the database clients, git push|pull|fetch|clone).
+RO_EXCLUDED=('docker ps *' 'docker images *' 'docker logs *' 'docker inspect *' 'docker version' 'docker info'
+  'docker compose ps *' 'docker compose logs *' 'git ls-remote *' 'obsidian-ro *')
+AZ_ASKS=('login*' 'logout*' 'rest*' 'extension *' 'config *' 'account clear*' 'bicep install*')
+AZ_VERBS=(create delete update set add remove assign start stop restart deploy import export purge rotate regenerate
+  invoke run upgrade scale reset apply lock unlock move swap sync upload download renew approve reject enable disable
+  register unregister attach detach grant revoke failover restore cancel execute connect ssh install tag
+  get-credentials get-access-token generate-sas list-keys keys secret credential show-connection-string
+  connection-string)
+GH_ASKS=('api*' 'auth *' 'secret*' 'variable*' 'gist*' 'ssh-key*' 'gpg-key*' 'extension*' 'codespace*' 'alias*' 'config set*' 'project*'
+  'cache delete*' 'repo clone*' 'repo create*')
+GH_VERBS=(create delete edit close reopen merge comment review ready lock unlock transfer pin unpin develop rerun
+  cancel run enable disable upload rename archive unarchive fork sync set-default deploy-key add remove revert
+  update-branch link unlink clone checkout install)
+# excluded_asks — JSON {"permissions": {"ask": [...]}} from normal's excludedCommands on stdin (the normal profile).
+excluded_asks() {
+  local -a asks=() v
+  for v in "${AZ_ASKS[@]}"; do asks+=("az $v"); done
+  for v in "${AZ_VERBS[@]}"; do asks+=("az * $v*"); done
+  for v in "${GH_ASKS[@]}"; do asks+=("gh $v"); done
+  for v in "${GH_VERBS[@]}"; do asks+=("gh * $v*"); done
+  jq -c --argjson ro "$(jq -nc '$ARGS.positional' --args "${RO_EXCLUDED[@]}")" '($ARGS.positional) as $tool
+    | {permissions: {ask: ([(.sandbox.excludedCommands // [])[]
+      | select(. as $c | any($ro[]; . == $c) | not)
+      | if . == "az *" then ($tool | map(select(startswith("az ")))[])
+        elif . == "gh *" then ($tool | map(select(startswith("gh ")))[]) else . end
+      | "Bash(" + . + ")"] | unique)}}' --args "${asks[@]}"
+}
+# level_asks — JSON array of the ask rules of LEVEL_ASKS.
+level_asks() { jq -nc '$ARGS.positional | map("Bash(" + . + ")")' --args "${LEVEL_ASKS[@]}"; }
+
 # isolate <folder> — JSON {deny: […], allow: […]} so that sandboxed commands read ONLY this project: it denies the
 # folders where your other repos and documents live (those in roots.txt and those of the Windows profile) and allows
 # again the tab's project and its worktrees. In Claude Code the most specific path wins, so the project stays
@@ -133,14 +177,26 @@ inbound() {
   case "$v" in hold|accept|refuse) echo "$v" ;; default) echo "" ;; *) [[ "$1" == solo* ]] && echo hold || echo accept ;; esac
 }
 
+# normal_adds — normal-adds.json (its excluded commands) with the sandbox on and admin-required (A2); {} plus those
+# flags when the file is unreadable or not an object, never something half-read.
+normal_adds() {
+  { jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}'; } \
+    | jq -c '.sandbox = ((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true})'
+}
+
 profile_body() {   # level [settings] [project folder] → JSON, without the floor (profile adds it)
   local s="${2:-$USR}" reads='{"deny":[],"allow":[]}'; [[ -f "$s" ]] || s=/dev/null
   case "$1" in
     full)
       # Your whole settings.json (permissions, hooks, bar…) minus the list of commands that leave the sandbox. With
       # the project folder, reads are also limited to that project.
+      # Commands inside the sandbox run without asking (ADR-038); what normal excludes (az, gh, git push, kubectl…)
+      # asks here, because at full it runs inside the sandbox and auto-allow would let it through.
       [[ -n "${3:-}" && "${WS_FULL_READ:-1}" != 0 ]] && reads="$(isolate "$3")"
-      jq --argjson reads "$reads" --argjson net "$(net full)" '(. // {}) | .sandbox = (((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false}) | del(.excludedCommands))
+      local fa; fa="$(normal_adds | excluded_asks | jq -c --argjson l "$(level_asks)" '.permissions.ask + $l')"
+      jq --argjson reads "$reads" --argjson net "$(net full)" --argjson asks "$fa" '(. // {})
+          | .sandbox = (((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true}) | del(.excludedCommands))
+          | .permissions.ask = (((.permissions.ask // []) + $asks) | unique)
           | .sandbox.network.deniedDomains = (((.sandbox.network.deniedDomains // []) + ($net.deniedDomains // [])) | unique)
           | if $net.strictAllowlist == true then .sandbox.network.strictAllowlist = true else . end
           | .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + $reads.deny) | unique)
@@ -158,9 +214,10 @@ profile_body() {   # level [settings] [project folder] → JSON, without the flo
       # is added (strict), never something half-read. Either way the sandbox is on and admin-required (A2):
       # allowUnsandboxedCommands false passed with --settings makes Claude Code ignore what a repository's settings
       # do to loosen it (enabled false, excludedCommands, allowedDomains…; code.claude.com/docs/en/sandboxing,
-      # «Repository settings under an admin-required sandbox»).
-      { jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}'; } \
-        | jq '.sandbox = ((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true})' ;;
+      # «Repository settings under an admin-required sandbox»). Commands inside the sandbox run without asking
+      # (ADR-038); push and the commands that destroy local work keep asking (level_asks).
+      normal_adds | jq --argjson l "$(level_asks)" '.sandbox.autoAllowBashIfSandboxed = true
+        | .permissions.ask = (((.permissions.ask // []) + $l) | unique)' ;;
     solo|solo-net|solo-unsandboxed)
       # Solo mode never self-approves a credentialed network tool (ADR-022, WS-AI-004): every command normal excludes
       # from the sandbox (az, gh, git push, kubectl…) becomes an «ask» rule, which the auto-mode classifier cannot
@@ -169,9 +226,11 @@ profile_body() {   # level [settings] [project folder] → JSON, without the flo
       # come back, each one still asking you. solo-unsandboxed: the sandbox is off; the same ask rules stay.
       [[ -f "$SOLO" ]] || { echo "$SOLO is missing" >&2; return 1; }
       jq -e 'type == "object"' "$SOLO" >/dev/null 2>&1 || { echo "$SOLO is not valid JSON" >&2; return 1; }
+      # The read-only exclusions do not ask (A19), and az and gh ask only for what changes something (excluded_asks).
+      # solo-net takes normal's exclusions without normal's own asks: unattended work deletes its build folders.
       local adds asks sn
-      adds="$(profile normal)"
-      asks="$(jq -c '{permissions: {ask: ((.sandbox.excludedCommands // []) | map("Bash(" + . + ")"))}}' <<<"$adds")"
+      adds="$(normal_adds)"
+      asks="$(excluded_asks <<<"$adds")"
       sn="$(jq -c '{sandbox: {network: .}}' <<<"$(net solo)")"
       case "$1" in
         solo) jq -s "$MERGE" "$SOLO" <(echo "$asks") <(echo "$sn") ;;

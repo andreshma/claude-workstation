@@ -184,19 +184,23 @@ controls:
     --with-network-tools and --unsandboxed as audited exceptions; expiry; worktree by default)
   - 'files/home/.config/claude-solo/settings.json:1-7 (sandbox enabled, autoAllowBashIfSandboxed,
     allowUnsandboxedCommands false: the unsandboxed retry is ignored)'
-  - 'files/home/.local/bin/tmux-level:131-147 (every solo variant from one generator: normal''s excluded commands become
+  - 'files/home/.local/bin/tmux-level:221-240 (every solo variant from one generator: normal''s excluded commands become
     ask rules; solo excludes nothing; solo-net brings them back, asking)'
+  - 'files/home/.local/bin/tmux-level:87-126 (ADR-038, A19: the read-only exclusions do not ask, az and gh ask by their
+    changing subcommands; normal and full get auto-allow inside the sandbox with asks for push and destructive commands)'
   - 'files/home/.local/bin/tmux-solo:44-55 (network tools: 1 h by default, 4 h at most, never with --unsandboxed)'
   - files/home/.local/bin/tmux-solo:60-67 (marks @csolo_until and @csolo_net; audit events solo-on, solo-network-tools,
     solo-unsandboxed)
   - files/home/.local/bin/tmux-watch:15,69-75 (returns an expired solo tab to normal)
-  - files/home/.local/bin/ws-audit:527-544 (fails when solo.json excludes a command or solo-net.json excludes one
+  - files/home/.local/bin/ws-audit:609-632 (fails when solo.json excludes a command or solo-net.json excludes one
     without its ask rule)
   - files/home/.local/bin/ws-telegram:808-816 (nothing is offered or run from Telegram in a solo or bare tab)
   - docs/adr/0016-solo-mode-inside-the-sandbox.md
   - docs/adr/0022-solo-mode-without-excluded-commands.md
+  - docs/adr/0038-auto-allow-inside-the-sandbox-with-explicit-asks.md
   check:
   - bash tests/solo-sandbox.sh
+  - bash tests/level-permissions.sh
   - 'live: ws-test'
   gap: 'Residual: WebFetch to the five documentation domains and MCP servers (the jailed ones with --net) keep their own
     egress in solo; --unsandboxed and --with-network-tools remain as audited, time-boxed exceptions; a repository''s
@@ -234,9 +238,14 @@ controls:
   evidence:
   - 'files/home/.claude/settings.json:208-324 (ask list: aws, azd, terraform, kubectl, helm, docker, databases, PowerShell,
     cmd.exe, wsl.exe, every .exe, Azure, Microsoft 365 and MemPalace writes)'
+  - 'files/home/.claude/settings.json:310-324 (A9: publishing a package, npm, cargo, NuGet, PyPI, gem, asks at every level
+    but bare)'
+  - 'files/home/.local/bin/tmux-level:87-95 (ADR-038: with auto-allow inside the sandbox, push and the commands that
+    destroy local work still ask at normal and full)'
   - '''ws-test: the MCP tools that send, delete or touch secrets, and PowerShell, always ask for confirmation'''
   check:
   - jq -e '.permissions.ask | index("Bash(terraform apply*)") and index("mcp__azure__*delete*")' files/home/.claude/settings.json
+  - bash tests/level-permissions.sh
   - 'live: ws-test'
   gap: Rules are prefix and glob patterns; an equivalent command written differently can miss them (documented residual).
   risk: 'low: the residual is documented in docs/THREAT_MODEL.md and partly covered by the guard.'
@@ -1419,6 +1428,9 @@ controls:
   - files/home/.local/bin/tmux-level:131-147 (in solo no command leaves the sandbox without asking; ADR-022)
   - 'files/home/.local/bin/ws-mcp-jail:118-119 (jailed MCP servers: no network unless the registration says --net)'
   - 'files/home/.claude/settings.json:969 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
+  - files/home/.local/bin/tmux-level:221-240 (in solo no command leaves the sandbox without asking; ADR-022)
+  - 'files/home/.local/bin/ws-mcp-jail:107-108 (jailed MCP servers: no network unless the registration says --net)'
+  - 'files/home/.claude/settings.json:1018 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
   - 'files/home/.config/claude-levels/network.json (full and solo: strictAllowlist, the GitHub API and github.com denied)'
   - files/home/.local/bin/tmux-level:67-71,115,142 (the level profiles carry them; passed with --settings, a repository
     cannot lift them)

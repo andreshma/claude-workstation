@@ -751,7 +751,13 @@ def p_sandbox() -> None:
         ask = set(d.get("permissions", {}).get("ask") or [])
         if name == "solo" and ex:
             bad.append(f"solo.json excludes {len(ex)} command(s)")
-        miss = [c for c in ex if f"Bash({c})" not in ask]
+        # ADR-038 (A19): the read-only exclusions need no ask; az and gh ask by subcommand (their changing verbs).
+        ro = {"docker ps *", "docker images *", "docker logs *", "docker inspect *", "docker version", "docker info",
+              "docker compose ps *", "docker compose logs *", "git ls-remote *", "obsidian-ro *"}
+        verbs = {"az *": ("Bash(az * create*)", "Bash(az * delete*)", "Bash(az rest*)", "Bash(az * get-access-token*)"),
+                 "gh *": ("Bash(gh api*)", "Bash(gh * create*)", "Bash(gh * merge*)", "Bash(gh secret*)")}
+        miss = [c for c in ex if c not in ro and f"Bash({c})" not in ask
+                and not (c in verbs and all(v in ask for v in verbs[c]))]
         if miss:
             bad.append(f"{name}.json: {', '.join(miss[:3])} leave the sandbox without an ask rule")
     res("ok" if not bad else "fail", "solo profiles: no command leaves the sandbox without asking", "; ".join(bad)[:120],
