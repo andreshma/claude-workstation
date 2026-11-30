@@ -428,6 +428,11 @@ The kit ships the maintainer's key since 4.0.0, the first signed release; a tag 
 **Enable release immutability**. From then on GitHub refuses to change the assets or move the tag of a published
 release, even with a token that has `contents: write`; the workflow already publishes only after the SBOM is attached
 and attested, so the order works with it. Releases published before the switch stay mutable.
+   (`.github/workflows/release.yml`, job "Signed tag") runs `git verify-tag` against the committed `allowed_signers`
+   and attaches the CycloneDX SBOM; an unsigned tag fails there and no release is published.
+4. Check locally: `git -c gpg.ssh.allowedSignersFile=files/home/.config/ws-kit/allowed_signers verify-tag vX.Y.Z`.
+   The pre-push gate does the same check before the tag leaves the PC (R46): with a wrong passphrase `git tag -s`
+   still creates the tag, unsigned, and the push is refused with the command to redo it.
 
 | Situation | Steps |
 |---|---|

@@ -325,6 +325,13 @@ All notable changes to this project are documented here. The format is based on
   `tmux-summary` and, through `ws-redact --private`, the copilot and `cr`. `tests/secret-patterns.sh` checks that a
   private span is absent from all four outputs.
 
+### Added
+
+- Pre-push gate (R46): a `v*` tag is refused unless `git verify-tag` passes, in a repository with `gpg.format=ssh` and
+  a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
+  does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
+  command to redo it, instead of CI rejecting the release later.
+
 ## [4.1.0] - 2026-11-30
 
 This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and

@@ -112,6 +112,33 @@ check "a new tag on a commit the remote lacks is scanned at its commit" \
 check "  (the tag peeled to the commit)" grep -qF -- "--log-opts=$B1 --not --remotes" "$T/gl-args"
 git -C "$R" update-ref -d refs/remotes/origin/main
 
+echo "3c) a v* tag needs a valid SSH signature where signing is set up (R46)"
+if command -v ssh-keygen >/dev/null; then
+  ln -sf "$(command -v ssh-keygen)" "$WB/ssh-keygen"   # git verify-tag runs it
+  ssh-keygen -q -t ed25519 -N '' -C ci -f "$T/sign" >/dev/null
+  printf 'ci@example.invalid %s\n' "$(cut -d' ' -f1,2 "$T/sign.pub")" > "$T/signers"
+  ssh-keygen -q -t ed25519 -N '' -C other -f "$T/other" >/dev/null
+  git -C "$R" config gpg.format ssh; git -C "$R" config gpg.ssh.allowedSignersFile "$T/signers"
+  ptag() { prepush_lines "refs/tags/$1 $(git -C "$R" rev-parse "$1") refs/tags/$1 $zero"$'\n'; }
+  git -C "$R" tag v9.0.0-light "$B1"
+  check "a lightweight v* tag is refused" not ptag v9.0.0-light
+  check "  saying it is not signed" grep -q 'tag v9.0.0-light is not signed' "$T/err"
+  git -C "$R" tag -a -m 'unsigned' v9.0.1 "$B1"
+  check "an annotated but unsigned v* tag is refused (what a wrong passphrase leaves)" not ptag v9.0.1
+  check "  with a clear message" grep -q 'has no valid SSH signature' "$T/err"
+  git -C "$R" -c user.signingkey="$T/other" tag -s -m 'other key' v9.0.2 "$B1" 2>/dev/null
+  check "a v* tag signed by a key not in allowedSignersFile is refused" not ptag v9.0.2
+  git -C "$R" -c user.signingkey="$T/sign" tag -s -m 'signed' v9.0.3 "$B1" 2>/dev/null
+  check "a v* tag with a valid signature passes" ptag v9.0.3
+  git -C "$R" tag build-1 "$B1"
+  check "a tag that is not v* is not checked" ptag build-1
+  git -C "$R" config --unset gpg.ssh.allowedSignersFile
+  check "without an allowedSignersFile (and outside the kit) the tag is not checked" ptag v9.0.1
+  git -C "$R" config --unset gpg.format
+else
+  echo "  skip: no ssh-keygen"
+fi
+
 echo "4) ws-gate bypasses"
 mkdir -p "$T/code"; for n in clean husky skipper nogl; do git init -q "$T/code/$n"; done
 git -C "$T/code/husky" config core.hooksPath .husky

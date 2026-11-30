@@ -7,7 +7,8 @@
 #   ws-gate commit-msg <file>     Conventional Commits and no Co-authored-by; from a Claude Code session it adds
 #                                 the Agent-Session (and Agent) trailers (ADR-020)
 #   ws-gate pre-push <remote>     push to main/master, secrets in every pushed commit (gitleaks), dependencies
-#                                 (osv-scanner), IaC (checkov), tflint and clippy on what changed (stdin = git refs)
+#                                 (osv-scanner), IaC (checkov), tflint and clippy on what changed (stdin = git refs);
+#                                 a v* tag needs a valid SSH signature where signing is set up (R46)
 #   ws-gate file <file>           lint of a single file (Claude uses it after editing)
 #   ws-gate repo [folder]         full report of the repo in Markdown (prints the path)
 #   ws-gate repo-view [folder]    same, and opens it in less (used by the menu, Q)
@@ -299,6 +300,28 @@ push_secrets() {
   done
 }
 
+# release_tag <object> <tag> — a v* tag must carry a valid SSH signature where signing is set up (R46): a repository
+# with gpg.format=ssh and gpg.ssh.allowedSignersFile, and the kit's own repository (checked against its
+# allowed_signers, as release.yml does). «git tag -s» with a wrong passphrase still creates the tag, unsigned.
+release_tag() {
+  local obj="$1" tag="$2" r signers="" fmt
+  r="$(root)"; fmt="$(git config --get gpg.format 2>/dev/null)"
+  if [[ -f "$r/files/home/.config/ws-kit/allowed_signers" && -f "$r/install.sh" && -f "$r/files/home/.local/bin/ws-gate" ]]; then
+    signers="$r/files/home/.config/ws-kit/allowed_signers"
+  elif [[ "$fmt" == ssh && -n "$(git config --get gpg.ssh.allowedSignersFile 2>/dev/null)" ]]; then
+    signers="$(git config --get gpg.ssh.allowedSignersFile)"
+  else
+    return 0
+  fi
+  if [[ "$(git cat-file -t "$obj" 2>/dev/null)" != tag ]]; then
+    err "tag $tag is not signed (a lightweight tag): a release tag needs a valid SSH signature"
+    note "git tag -d $tag && git tag -s $tag -m '$tag'"
+  elif ! git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$obj" >/dev/null 2>&1; then
+    err "tag $tag has no valid SSH signature (git tag -s with a wrong passphrase still creates it, unsigned)"
+    note "check it: git verify-tag $tag · redo it: git tag -d $tag && git tag -s $tag -m '$tag'"
+  fi
+}
+
 pre_push() {
   local lsha rref rsha c rc range changed=() r scan=() sha='^[0-9a-f]{40}([0-9a-f]{24})?$'
   r="$(root)" || return 0
@@ -310,6 +333,7 @@ pre_push() {
     if [[ "$rref" =~ ^refs/heads/(main|master)$ && "$(git config --get ws.gate.allowMain)" != true ]]; then
       err "direct push to ${rref#refs/heads/}: use a branch and a PR (or git config ws.gate.allowMain true in personal repos)"
     fi
+    [[ "$rref" == refs/tags/v* ]] && release_tag "$lsha" "${rref#refs/tags/}"
     c="$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null)" || continue   # a tag of a tree or a blob
     rc=""; [[ "$rsha" =~ ^0+$ ]] || rc="$(git rev-parse -q --verify "$rsha^{commit}" 2>/dev/null)"
     if [[ -z "$rc" ]]; then
