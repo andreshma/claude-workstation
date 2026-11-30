@@ -40,9 +40,14 @@ Option A. `~/.local/lib/ws-credential-exceptions.txt` lists three files (a glob 
 - `/@WINHOME@/.mempalace/hook_state/hook.log`
 - `/@WINHOME@/.mempalace/server/*/hub.log`
 
-- **guard.sh:** a command word whose resolved path equals a listed file, as written, is not a credential read. The
-  listed path is not resolved, so a link anywhere on it never matches. Writes to it, a recursive command on its folder,
-  `..` out of it and every other file of the palace stay blocked.
+- **guard.sh:** a word whose resolved path equals a listed file, as written, is not a credential read, but only for a
+  read-only command (`cat`, `head`, `tail`, `grep`, `wc`, `less`, `cut`, `uniq`, `nl`, `tac` and the Read, Grep and Glob
+  tools). Any other command naming a log is blocked, so a write the parser does not recognise (`find -delete`,
+  `sponge`, `gawk -i inplace`, a script) cannot pass as a read; `<>` counts as a write. The listed path is not
+  resolved, so a link anywhere on it never matches, and the file must be a plain file with one link (a hard link to
+  `config.json` named `hub.log` is refused). Writes, recursive commands on the folders, `..` out of them and every
+  other file of the palace stay blocked. Grep and Glob search from a root (their path plus the literal head of the
+  pattern); a search at or above a store with an exception is blocked (amended after the review).
 - **Sandbox:** the same entries in `sandbox.filesystem.allowRead`, which takes precedence over `denyRead`. Normal and
   solo load `settings.json` and full copies it into its generated profile, so the sandbox lets the same three files
   through at each of them; bare has no sandbox and only the guard applies, with the same list. Each level's other
@@ -71,7 +76,12 @@ Option A. `~/.local/lib/ws-credential-exceptions.txt` lists three files (a glob 
   paths, so client names can appear; the owner accepted that, since the same sessions already see those names.
 - Negative: one more list to maintain. A log that later starts carrying drawer text or a secret must leave the list.
 - Negative: for the Windows palace the Read deny rules no longer cover a file MemPalace adds there in the future.
-  The sandbox's `denyRead` and `guard.sh` still cover the whole folder (the guard also checks Read, Grep and Glob), so
-  such a file is behind two layers instead of three until it gets its own rule. `tests/hooks-settings.sh` checks that
-  every file MemPalace keeps there today is denied and that the three logs are not.
+  Bash reads of it stay behind the sandbox and the guard. The Read, Grep and Glob tools are not sandboxed, so for them
+  only the guard remains: it blocks the file by path (Read, and Grep or Glob rooted inside the palace) and blocks any
+  search rooted at or above the palace, so no pattern can reach it. `tests/hooks-settings.sh` matches the rules with
+  gitignore semantics and checks that every file MemPalace keeps there today is denied and the three logs are not;
+  a new file needs its own rule there.
+- Not covered, as before this change: 8.3 short names (`/mnt/c/PROGRA~1`) resolve on `/mnt/c` and are not
+  canonicalised by the guard or the Read rules, for any credential store. Whether the sandbox's `denyRead` holds for
+  them was not checked; it is left for the next 360 review.
 - Review: when MemPalace changes its log format, and in the next 360 review.

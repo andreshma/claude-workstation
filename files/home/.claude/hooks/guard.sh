@@ -58,9 +58,9 @@ if ! command -v jq >/dev/null 2>&1 || ! jq -e 'type == "object"' >/dev/null 2>&1
   closed "could not read the action (jq is missing or the input is not JSON)"
 fi
 # One jq call for every field the checks use: each jq start costs ~5 ms, on every tool call.
-fields="$(jq -r '@sh "tool=\(.tool_name // "" | tostring) cmd=\(.tool_input.command // "" | tostring) cwd=\(.cwd // "" | tostring) path=\(.tool_input.file_path // .tool_input.notebook_path // .tool_input.path // "" | tostring)"' <<<"$input" 2>/dev/null)" \
+fields="$(jq -r '@sh "tool=\(.tool_name // "" | tostring) cmd=\(.tool_input.command // "" | tostring) cwd=\(.cwd // "" | tostring) path=\(.tool_input.file_path // .tool_input.notebook_path // .tool_input.path // "" | tostring) spat=\((if .tool_name == "Glob" then .tool_input.pattern elif .tool_name == "Grep" then .tool_input.glob else null end) // "" | tostring)"' <<<"$input" 2>/dev/null)" \
   || closed "could not read the action's fields"
-tool="" cmd="" cwd="" path=""
+tool="" cmd="" cwd="" path="" spat=""
 eval "$fields"
 H="$HOME"
 PROD="${GUARD_PROD_REGEX:-prod|prd|produccion}"
@@ -168,14 +168,18 @@ scan() {
       # A read word whose resolved path is exactly an exception file, as listed, is not a credential read (ADR-035).
       # The listed path is not resolved: if a link sits anywhere on it, nothing resolves to it and the read stays
       # blocked.
+      # Only a read by a read-only command («w»: cat, head, tail, grep, wc… or the Read/Grep/Glob tools) gets it; any
+      # other word («W») is checked as a read but never excepted, so a write the parser does not see stays blocked.
+      rd = ($1 == "w" || $1 == "W")
       if ($1 == "w") for (j = 1; j <= nx; j++) if (xl[j] != "" && p == xl[j]) x = 1
+      if (x && !seen["xok" p]++) print "xok\t" $2
       for (i = 1; i <= nr; i++) {
         if (x && k[i] == "cred") continue
         hit = (p == r[i] || index(p, r[i] "/") == 1)
         if (!hit && $1 == "a" && k[i] != "cred") hit = (p == "/" || index(r[i], p "/") == 1)
-        if (hit && (k[i] == "cred" || $1 != "w") && !seen[k[i]]++) print k[i] "\t" $2 }
-      if ($1 != "w" && p ~ /^\/mnt\/[a-z]\/users\/[^\/]+\/\.claude(\/|$)/ && !seen["soft"]++) print "soft\t" $2
-      if ($1 != "w" && p ~ /^\/mnt\/[a-z]\/users\/[^\/]+\/ws-telemetry(\/audit-anchors\.txt)?$/ && !seen["hard"]++) print "hard\t" $2 }'
+        if (hit && (k[i] == "cred" || !rd) && !seen[k[i]]++) print k[i] "\t" $2 }
+      if (!rd && p ~ /^\/mnt\/[a-z]\/users\/[^\/]+\/\.claude(\/|$)/ && !seen["soft"]++) print "soft\t" $2
+      if (!rd && p ~ /^\/mnt\/[a-z]\/users\/[^\/]+\/ws-telemetry(\/audit-anchors\.txt)?$/ && !seen["hard"]++) print "hard\t" $2 }'
 }
 # verdict — blocks on what scan found: credential stores and hard roots always; soft roots outside the window.
 verdict() {
@@ -185,9 +189,13 @@ verdict() {
   while IFS=$'\t' read -r kind p; do
     case "$kind" in
       cred) block "that names a credential store ($p): credentials are not read from Claude; use the tool's own login" ;;
+      xok) [[ -f "$p" && ! -L "$p" && "$(stat -c %h -- "$p" 2>/dev/null)" == 1 ]] ||
+             block "that names a credential store ($p): a listed log must be a plain file with one link" ;;
       hard) block "that writes to the agent's persistent configuration ($p): change it yourself, in a plain shell" ;;
     esac
   done <<<"$hits"
+  hits="$(grep -v $'^xok\t' <<<"$hits")"   # an excepted log that passed is not a write
+  [[ -n "$hits" ]] || return 0
   { read -r until < "$H/.config/ws-guard/allow-config-writes"; } 2>/dev/null
   printf -v now '%(%s)T' -1
   if [[ "$until" =~ ^[0-9]+$ ]] && (( until > now )); then
@@ -365,7 +373,7 @@ case "$tool" in
         else r = r " "
         s = substr(s, RSTART + RLENGTH)
       }
-      printf "%s", r s }' | sed -E 's/[0-9]*>&[0-9-]+/ /g; s/&>>?/ > /g; s/>\|/>/g; s/(>>?|<)/ \1 /g; s/&&|\|\||[;&|()`]|\$\(|\x01/\n/g')"
+      printf "%s", r s }' | sed -E 's/[0-9]*<>/ > /g; s/[0-9]*>&[0-9-]+/ /g; s/&>>?/ > /g; s/>\|/>/g; s/(>>?|<)/ \1 /g; s/&&|\|\||[;&|()`]|\$\(|\x01/\n/g')"
     base="${cwd:-$PWD}"
     while IFS= read -r seg; do
       read -ra tok <<<"$seg"
@@ -465,7 +473,10 @@ case "$tool" in
         unzip) atargets+=("${tdir:-.}") ;;
         curl|wget|sort) [[ -n "$tdir" ]] && targets+=("$tdir") ;;
       esac
-      queue w "$base" "${words[@]}"
+      # Only these commands can read a listed log (ADR-035): they cannot write to it. Every other command's words are
+      # «W»: checked the same, never excepted (find -delete, sed -i, python -c open(…, 'w')…).
+      case "$c" in cat|head|tail|grep|egrep|fgrep|zgrep|wc|less|more|cut|uniq|nl|tac) wk=w ;; *) wk=W ;; esac
+      queue "$wk" "$base" "${words[@]}"
       queue t "$base" "${targets[@]}"
       queue a "$base" "${atargets[@]}"
       # Globs: what they match now (cred check), so «cat ~/.ss?/id*» counts as ~/.ssh.
@@ -473,7 +484,7 @@ case "$tool" in
         [[ "$t" == *[*?[]* ]] || continue
         expand "$t" "$base"; g=()
         mapfile -t g < <(compgen -G "$REPLY" 2>/dev/null | head -200)
-        (( ${#g[@]} )) && { kinds+=("${g[@]/*/w}"); paths+=("${g[@]}"); }
+        (( ${#g[@]} )) && { kinds+=("${g[@]/*/$wk}"); paths+=("${g[@]}"); }
       done
     done <<<"$pc"
     verdict
@@ -488,7 +499,32 @@ case "$tool" in
     ;;
   Read|Grep|Glob)
     # The Read deny rules match the path as written; this also catches a link or «..» that leads to a store.
-    [[ -n "$path" ]] && { queue w "${cwd:-$PWD}" "$path"; verdict; }
+    if [[ "$tool" == Read ]]; then [[ -n "$path" ]] && { queue w "${cwd:-$PWD}" "$path"; verdict; }
+    else
+      # Grep and Glob search a tree: its root is the path plus the literal head of the pattern (Glob's pattern,
+      # Grep's glob). A store with a read exception has no «/**» Read deny rule (ADR-035): searching at or above it
+      # could reach a file no rule names, so that is blocked.
+      root="${path:-${cwd:-$PWD}}"
+      if [[ -n "$spat" ]]; then
+        [[ "$spat" == /* ]] && root="$spat" || root="$root/$spat"
+        lit="" wild=0
+        IFS=/ read -ra segs <<<"$root"
+        for s in "${segs[@]}"; do [[ "$s" == *[*?[]* || "$s" == *"{"* ]] && { wild=1; break; }; lit+="$s/"; done
+        (( wild )) && root="${lit%/}"; root="${root:-/}"
+      fi
+      [[ -n "$root" ]] && queue w "${cwd:-$PWD}" "$root"
+      expand "$root" "${cwd:-$PWD}"; rr="$(realpath -m -- "$REPLY" 2>/dev/null)" || closed "could not resolve the search root"
+      for r in "${cred[@]}"; do
+        for x in "${credx[@]}"; do
+          [[ "${x,,}" == "${r,,}/"* ]] || continue
+          rs="$(realpath -m -- "$r" 2>/dev/null)"; rs="${rs,,}"; rl="${rr,,}"
+          [[ "$rs" == "$rl" || "$rs" == "${rl%/}/"* ]] &&
+            block "that searches a credential store ($r) from at or above it: search inside your project, or read a listed log by its path"
+          break
+        done
+      done
+      verdict
+    fi
     ;;
   mcp__azure__*)
     # Azure MCP tools: a mutating operation that names a production subscription (WS-SEC-006).

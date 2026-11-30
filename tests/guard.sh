@@ -300,6 +300,35 @@ echo x > ~/win/.mempalace/hook_state/hook.log
 tail ~/win/.mempalace/hook_state/hook.log ~/win/.mempalace/config.json
 EOF
 expect_tool 2 "$(file_tool Write "$mp/hook_state/hook.log")" "Write to a MemPalace log"
+# Review of ADR-035: writes the parser does not see as writes, a hard link posing as a log, the «//» lists of a real
+# install, and the file tools (Grep and Glob search a tree: at or above the palace is blocked).
+mkdir -p "$mp/server/hl"; ln "$mp/config.json" "$mp/server/hl/hub.log"
+while IFS= read -r c; do [[ -n "$c" ]] && expect 2 "$c"; done <<'EOF'
+echo x 1<> ~/win/.mempalace/hook_state/hook.log
+exec 3<>~/win/.mempalace/hook_state/hook.log
+find ~/win/.mempalace/hook_state/hook.log -delete
+sponge ~/win/.mempalace/hook_state/hook.log
+gawk -i inplace 1 ~/win/.mempalace/hook_state/hook.log
+python3 -c "import sys" ~/win/.mempalace/hook_state/hook.log
+tail ~/win/.mempalace/server/hl/hub.log
+tail ~/win/.mempalace/server/*/hub.log
+EOF
+sed "s#/@WINHOME@#/$H/win#g" "$root/files/home/.local/lib/ws-credential-paths.txt" > "$H/.local/lib/ws-credential-paths.txt"
+sed "s#/@WINHOME@#/$H/win#g" "$root/files/home/.local/lib/ws-credential-exceptions.txt" > "$H/.local/lib/ws-credential-exceptions.txt"
+expect 0 'tail -n 1 ~/win/.mempalace/backups/backup.log'
+expect 2 'cat ~/win/.mempalace/config.json'
+search_tool() { jq -nc --arg t "$1" --arg p "$2" --arg g "$3" --arg d "$H/r" '{tool_name: $t, cwd: $d, tool_input: ({pattern: (if $t == "Glob" then $g else "x" end)} + (if $p == "" then {} else {path: $p} end) + (if $t == "Grep" and $g != "" then {glob: $g} else {} end))}'; }
+expect_tool 0 "$(file_tool Read "$mp/hook_state/hook.log")" "Read a MemPalace log"
+expect_tool 2 "$(file_tool Read "$mp/config.json")" "Read the MemPalace config"
+expect_tool 0 "$(search_tool Grep "$mp/hook_state/hook.log" "")" "Grep inside a MemPalace log"
+expect_tool 2 "$(search_tool Grep "$H/win" ".mempalace/**")" "Grep above the palace with a glob into it"
+expect_tool 2 "$(search_tool Grep "$H/win" "")" "Grep above the palace"
+expect_tool 2 "$(search_tool Glob "" "$H/win/.mempalace/**")" "Glob into the palace by absolute pattern"
+expect_tool 2 "$(search_tool Glob "$H" "win/*/hook_state/*")" "Glob whose wildcard reaches the palace"
+expect_tool 0 "$(search_tool Glob "" "**/*.md")" "Glob inside the project"
+expect_tool 0 "$(search_tool Grep "" "*.sh")" "Grep inside the project"
+sed "s#/@WINHOME@#$H/win#g" "$root/files/home/.local/lib/ws-credential-paths.txt" > "$H/.local/lib/ws-credential-paths.txt"
+sed "s#/@WINHOME@#$H/win#g" "$root/files/home/.local/lib/ws-credential-exceptions.txt" > "$H/.local/lib/ws-credential-exceptions.txt"
 # File tools: protected targets (direct, ../, a link), credential reads through a link; ordinary files pass.
 for f in "$H/.claude/settings.json" "$H/.claude/hooks/guard.sh" "$H/.claude.json" "$H/r/../.claude/settings.local.json" \
          "$H/r/settings-link" "$H/.claude/CLAUDE.md" "$H/.claude/skills/x/SKILL.md" "$H/.config/git/hooks/pre-commit" "$H/.ssh/config"; do

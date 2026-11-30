@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format is based on
   per item of the palace (`palace\`, `daemon\`, `config.json`, the knowledge graph, the backups' copies, the Hub
   token…), which leaves out only the three logs; the sandbox and the guard still deny the whole folder.
   `tests/hooks-settings.sh` checks the palace's files are covered and the logs are not.
+- After an independent review of ADR 0035, `guard.sh` grants the log exception only to read-only commands (`cat`,
+  `head`, `tail`, `grep`, `wc`… and the Read, Grep and Glob tools), treats `<>` as a write, refuses a listed log that
+  is a link or has more than one hard link, and blocks Grep or Glob searches rooted at or above the palace. The
+  settings test now matches the Read rules with gitignore semantics.
 
 ## [4.1.0] - 2026-11-30
 
