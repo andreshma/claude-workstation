@@ -13,6 +13,10 @@
 #   tenant=<tenant id>   subscription=<subscription id or name>     used by the login and by ws-audit
 #   aws_profile=<name>                    AWS_PROFILE in its tabs (a profile of its own AWS config file)
 #   git_ado=az                            git to Azure DevOps (dev.azure.com) with a token of the profile's az login
+#   claude_org=<uuid>|<name>              the Claude organisation of its first login, saved then (B-14): a later login,
+#                                         a tab switch and ws-profile audit compare the login against it
+#   claude_md=shared|overlay|none         its CLAUDE.md: the shared one (default), ~/.config/ws-profiles/<name>/CLAUDE.md
+#                                         (overlay, the standards only until you edit it) or none (B-16)
 #   share_conversations=no|<profile>      no: its own conversations, history, todos… (isolated, the default)
 #   memory=off|on|wing:<wing>             MemPalace for this tab: off (default), on, or only that wing
 #   label=<text>   colour=<tmux colour>    what the status bar shows for the tab
@@ -93,8 +97,11 @@ wsp_get() {
     label) [[ -n "$REPLY" ]] || REPLY="$n"; REPLY="${REPLY//[^[:alnum:] ._@+-]/}"; REPLY="${REPLY:0:16}" ;;
     colour) [[ "$REPLY" =~ ^(colour[0-9]{1,3}|#[0-9a-fA-F]{6}|[a-z]+)$ ]] || REPLY=colour214 ;;
     tenant|subscription) REPLY="${REPLY//[^A-Za-z0-9 ._()-]/}" ;;
+    claude_org) REPLY="${REPLY//[^A-Za-z0-9 ._@+()&|-]/}"; REPLY="${REPLY:0:128}" ;;
     aws_profile) [[ "$REPLY" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || REPLY="" ;;
     git_ado) [[ "$REPLY" == az ]] || REPLY="" ;;
+    aws_sso_session) [[ "$REPLY" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || REPLY="" ;;
+    claude_md) [[ "$REPLY" == overlay || "$REPLY" == none ]] || REPLY=shared ;;
   esac
   return 0
 }

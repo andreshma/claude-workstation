@@ -74,7 +74,11 @@ Option A, in these parts:
    from the binary: a Node upgrade under fnm would otherwise lose a plain `npm install -g`). `ws-sandbox-probe`
    fails closed and runs in `ws-verify` and `ws-audit`; the guard also refuses tmux beyond reading, since the tmux
    server runs what it is told outside the sandbox.
-7. **`personal` stays shared with work (D5): accepted risk B-08.** `personal` is a consumer account: under the
+7. **Who a profile is (B-14, B-16, B-04, B-13, B-15, B-21).** Its Claude organisation is recorded at the first login
+   and compared at every login, tab switch and audit; its CLAUDE.md can be an overlay or none; its AWS SSO session
+   gets a random name; the work view's popups, the bar's subscription and the switcher use the pane's profile; a
+   jailed MCP server keeps a state dir per profile.
+8. **`personal` stays shared with work (D5): accepted risk B-08.** `personal` is a consumer account: under the
    consumer terms its data may be used for training with 5-year retention when that setting is on. It keeps work's
    conversation store and memory=on, and the fence treats work and personal as one. Mitigations: keep `personal` out
    of client repos (pins enforce it at use time), and check the account's privacy setting

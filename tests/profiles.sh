@@ -553,5 +553,52 @@ check "  work's copy does not" jq -e '.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAF
 gq() { jq -nc --arg c "$2" --arg d "$T/repos/other" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | env HOME="$H" WS_PROFILE="$1" bash "$H/.claude/hooks/guard.sh" >/dev/null 2>&1; echo $?; }
 check "the guard keeps Claude in acme's tab from undoing it; work's tab is not concerned" \
   bash -c "[[ $(gq acme 'unset CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC; claude -p x')$(gq acme 'env -u DISABLE_TELEMETRY claude')$(gq work 'unset CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC') == 220 ]]"
+
+echo "19) The Claude organisation of a profile is recorded and checked (B-14)"
+setorg() { jq --arg u "$2" --arg n "$3" '.oauthAccount = {emailAddress: "x@example.test", organizationUuid: $u, organizationName: $n}' "$1/.claude.json" > "$T/oj" && cp "$T/oj" "$1/.claude.json"; }
+sed -i '/^claude_org=/d' "$H/.config/ws-profiles/acme/profile.conf"
+setorg "$A" org-a "Acme Corp"
+out="$(WP login acme claude 2>&1)"
+check "the first login saves claude_org=<uuid>|<name>" \
+  bash -c "grep -qx 'claude_org=org-a|Acme Corp' '$H/.config/ws-profiles/acme/profile.conf' && [[ '$out' == *'saved   organisation «Acme Corp»'* ]]"
+setorg "$A" org-b "Other Client"
+out="$(WP login acme claude 2>&1)"; rc=$?
+check "a later login to another organisation is refused, said and audited; claude_org stays" \
+  bash -c "[[ $rc != 0 && '$out' == *'signed in to «Other Client», but it was set up for «Acme Corp»'* ]] && grep -qx 'claude_org=org-a|Acme Corp' '$H/.config/ws-profiles/acme/profile.conf' && grep -q 'profile-org-mismatch|acme' '$T/audit.log'"
+: > "$T/tmux.log"
+out="$(run env FAKE_PATH="$T/repos/other" ws-profile tab acme %1 2>&1)"
+check "ws-profile tab refuses a profile signed in to another organisation (nothing typed)" \
+  bash -c "[[ '$out' == *'signed in to «Other Client», not to its organisation «Acme Corp»'* ]] && ! grep -q send-keys '$T/tmux.log'"
+check "the audit fails it" grep -q $'^fail\tprofile acme is signed in to another organisation\t«Other Client», set up for «Acme Corp»' <<<"$(WP audit)"
+setorg "$A" org-a "Acme Corp (renamed)"
+check "the same uuid under a new name is the same organisation" grep -q $'^ok\tprofile acme is signed in to its organisation' <<<"$(WP audit)"
+setorg "$H/.claude-profiles/beta" org-z Zed 2>/dev/null || { mkdir -p "$H/.claude-profiles/beta"; echo '{}' > "$H/.claude-profiles/beta/.claude.json"; setorg "$H/.claude-profiles/beta" org-z Zed; }
+check "a signed-in profile without claude_org is a warning, with how to record it" \
+  grep -q $'^warn\tprofile beta: its organisation is not recorded\tsigned in to «Zed»' <<<"$(WP audit)"
+
+echo "20) A profile's CLAUDE.md: shared, an overlay or none (B-16)"
+echo '# shared, names other clients' > "$H/.claude/CLAUDE.md"
+WP new ovl --claude-md overlay --no-login >/dev/null 2>&1; O="$H/.claude-profiles/ovl"
+check "--claude-md overlay links CLAUDE.md to ~/.config/ws-profiles/NAME/CLAUDE.md (0600, your standards only)" bash -c "
+  [[ \$(readlink '$O/CLAUDE.md') == '$H/.config/ws-profiles/ovl/CLAUDE.md' && \$(stat -c %a '$H/.config/ws-profiles/ovl/CLAUDE.md') == 600 ]] \
+  && grep -qx '@~/.claude/standards.md' '$H/.config/ws-profiles/ovl/CLAUDE.md' && ! grep -q 'other clients' '$H/.config/ws-profiles/ovl/CLAUDE.md'"
+echo '# my overlay' >> "$H/.config/ws-profiles/ovl/CLAUDE.md"; WP setup ovl >/dev/null 2>&1
+check "  a second setup keeps your edits" grep -qx '# my overlay' "$H/.config/ws-profiles/ovl/CLAUDE.md"
+sed -i 's/^claude_md=.*/claude_md=none/' "$H/.config/ws-profiles/ovl/profile.conf"; WP setup ovl >/dev/null 2>&1
+check "claude_md=none removes the link, and only the link" bash -c "[[ ! -e '$O/CLAUDE.md' && -f '$H/.config/ws-profiles/ovl/CLAUDE.md' ]]"
+sed -i 's/^claude_md=.*/claude_md=shared/' "$H/.config/ws-profiles/ovl/profile.conf"; WP setup ovl >/dev/null 2>&1
+check "back to shared: the link to ~/.claude/CLAUDE.md again" test "$(readlink "$O/CLAUDE.md")" == "$H/.claude/CLAUDE.md"
+rm "$O/CLAUDE.md"; echo '# own file' > "$O/CLAUDE.md"; sed -i 's/^claude_md=.*/claude_md=overlay/' "$H/.config/ws-profiles/ovl/profile.conf"
+WP setup ovl >/dev/null 2>&1
+check "a CLAUDE.md that is a file of its own is never replaced" grep -qx '# own file' "$O/CLAUDE.md"
+check "an invalid --claude-md is refused" not WP new bad4 --claude-md other --no-login
+
+echo "21) A random sso-session name per profile (B-04)"
+WP new ssoa --no-login >/dev/null 2>&1; WP new ssob --no-login >/dev/null 2>&1
+sa="$(sed -n 's/^aws_sso_session=//p' "$H/.config/ws-profiles/ssoa/profile.conf")"; sb="$(sed -n 's/^aws_sso_session=//p' "$H/.config/ws-profiles/ssob/profile.conf")"
+check "new gives each profile aws_sso_session=ws-NAME-<8 hex>, different every time" \
+  bash -c "[[ '$sa' =~ ^ws-ssoa-[0-9a-f]{8}\$ && '$sb' =~ ^ws-ssob-[0-9a-f]{8}\$ ]]"
+: > "$L"; out="$(runa ws-profile login ssoa aws 2>&1)"
+check "  and the AWS login asks you to use that name" grep -q "name the SSO session «$sa»" <<<"$out"
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

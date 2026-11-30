@@ -189,6 +189,16 @@ All notable changes to this project are documented here. The format is based on
 - A jailed MCP server started from a custom profile's tab gets its own state dir, `~/.local/state/ws-mcp/NAME@PROFILE`
   (B-21): its caches and tokens from one client are not what the same server sees for another. `work` and `personal`
   keep `~/.local/state/ws-mcp/NAME`.
+- A custom profile records its Claude organisation (B-14): the first `ws-profile login NAME claude` saves
+  `claude_org=<uuid>|<name>` from the login's state (no network); a later login to another organisation is refused
+  and audited, `ws-profile tab NAME` refuses a profile signed in elsewhere, and `ws-profile audit` fails a mismatch and
+  warns when nothing is recorded.
+- `ws-profile new … --claude-md overlay|none` (`claude_md=` in `profile.conf`, B-16): an overlay
+  `~/.config/ws-profiles/NAME/CLAUDE.md`, made with your standards only, or no CLAUDE.md, instead of the shared one
+  that may name other clients. Only links are changed; a CLAUDE.md file of its own is never replaced.
+- `ws-profile new` gives each profile a random `aws_sso_session` name (`ws-NAME-xxxxxxxx`), and the AWS login asks you
+  to use it, so a profile removed and created again, or another profile, never meets its token in the shared SSO
+  cache (B-04).
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30

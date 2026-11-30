@@ -827,7 +827,7 @@ ws-profile status                                 # each profile's Claude organi
 
 | Task | Command | Menu |
 |---|---|---|
-| Create a profile and log in | `ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE] [--memory off\|on\|wing:W] [--label TEXT] [--colour C] [--claude-dir work\|personal]` | Profile › New profile… (`N`) |
+| Create a profile and log in | `ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE] [--memory off\|on\|wing:W] [--label TEXT] [--colour C] [--claude-dir work\|personal] [--git-ado az] [--claude-md shared\|overlay\|none]` | Profile › New profile… (`N`) |
 | Log in again to one tool | `ws-profile login NAME [claude\|azure\|gh\|kube\|aws]` | Profile › Log in to Claude (`L`) |
 | Switch this tab | `ws-profile tab NAME [PANE]` | Profile › the profile's line |
 | Profile for new tabs | `ws-profile use NAME` | Profile › New tabs use (`u`) |
@@ -881,6 +881,25 @@ Rules:
   [console credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html).
 - After `ws-profile new`, check that each login landed where it should: `ws-profile status` shows the Claude
   organisation and the default subscription; in the tab, `/mcp` and an Azure MCP read show the tenant.
+- Checks at use time ([ADR 0037](adr/0037-per-tab-isolation-at-use-time.md)):
+  - **Pins hold after a `cd`.** In a project pinned to another profile, `claude`, `az`, `gh` and `aws` refuse and
+    say how to get the pinned profile, and the prompt warns once. `command az …` runs the real one anyway.
+  - **git per profile.** A custom profile's tabs clear your git credential helpers (Git Credential Manager is one
+    store for every profile) and use only `gh auth git-credential`. Add Azure DevOps through the profile's az login
+    with `--git-ado az`. gh logins stay in the profile's folder (`--insecure-storage`).
+  - **The organisation is recorded.** The first Claude login of a custom profile saves `claude_org`; a later login to
+    another organisation, a tab switch to it and `ws-audit` say so.
+  - **Its own CLAUDE.md.** `--claude-md overlay` gives the profile `~/.config/ws-profiles/NAME/CLAUDE.md` (your
+    standards only, until you edit it), because the shared one may name other clients; `--claude-md none` gives it
+    none. You can change `claude_md=` in `profile.conf`, then run `ws-profile setup NAME`.
+  - **Its own SSO session name.** `ws-profile new` picks a random `aws_sso_session` (`ws-NAME-xxxxxxxx`), and the
+    AWS login asks you to use it.
+  - **No Anthropic telemetry from client tabs.** They set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: no usage
+    metrics, error reports, `/feedback` or auto-update there. Your OTel export keeps working.
+  - **Unix sockets.** Install the sandbox's seccomp helper with `ws-tools install sandbox-seccomp`, then check it
+    with `ws-sandbox-probe`. Without it, a sandboxed command can reach the tmux server and WSL interop.
+  - **Accepted risk B-08.** `personal` (a consumer account) still shares work's conversations and memory (owner
+    decision D5). Keep it out of client repositories.
 
 ## 11. Protection levels
 
