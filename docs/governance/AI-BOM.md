@@ -193,7 +193,7 @@ pipeline order is in [architecture.md](../architecture.md).
 | `read-convert.sh` | PreToolUse (`Read`) | 180 |
 | `read-screen.sh` | PreToolUse (`Read`) | 10 |
 | `tmux-state.sh` | Notification; PostToolUse; PostToolUseFailure; PreCompact; PreToolUse; SessionEnd; SessionStart; Stop; StopFailure; SubagentStart; SubagentStop; UserPromptSubmit | - |
-| `untrusted-content.sh` | PostToolUse (`^(WebFetch\|WebSearch\|mcp__.*)$`); PostToolUse (`Bash`) if the command starts with `curl`, `wget`, `gh api`, `gh issue view`, `gh pr view`, `gh pr diff`, `gh run view`, `gh release view`, `gh search` | 5 |
+| `untrusted-content.sh` | PostToolUse (`^(WebFetch\|WebSearch\|mcp__.*)$`); PostToolUse (`Bash`) | 5 |
 | `win-notify.sh` | Notification; Stop; UserPromptSubmit | - |
 | `ws-cache` → `pwsh.exe` → `mempalace-health.ps1` | SessionStart | 25 |
 | `ws-cache` → `pwsh.exe` → `start-recall.ps1` | SessionStart | 10 |
