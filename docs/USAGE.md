@@ -286,6 +286,7 @@ when a tab or pane is created, closed or renamed, and each restored tab resumes 
 | Add a folder as a pane of the current tab | `tp <folder>` |
 | Open with a pane layout (Claude + tests + git) | Menu → "Open a folder with a template (Claude + tests + git)". Templates: `node-api`, `dotnet`, `python`, `terraform`, `qa` |
 | Get back to a project you work on | `Ctrl+b f` or `Alt+s` (the finder on its work view): one row per project with its state, branch, CI and age. Enter goes to its tab or opens it and continues its conversation; `Alt+Enter` lists its actions (tests, lazygit, PR checks, another profile…) |
+| See only what you worked on lately | `Alt+r`: the work view of the last 24 hours, outside the menu. `Alt+d` in the finder widens it to 7 days, then 30, then back to 24 hours; Enter goes back to the project or resumes it |
 | Open a favorite folder | `Ctrl+b F` (the finder on its favorites view). Enter goes to the tab or opens the folder with Claude in its group; `Ctrl+X` removes it from the list |
 | Resume a recent conversation of any project | `Ctrl+b j` (the finder on its recent view). Enter goes to its tab, or opens one in its group and resumes that conversation |
 | Bring many recent conversations that have no tab, in one go | Menu → "Tabs and session" → "Bring many conversations at once…" (`tmux-bring`) |
@@ -316,6 +317,7 @@ Favorites belong to the folder, not to the tab: `Ctrl+b *` adds or removes the c
 | `Alt+←` / `Alt+→` | Previous / next tab |
 | `Alt+0` | Last used tab |
 | `Alt+s` | Finder: work (projects), tabs, active, favorites, recent |
+| `Alt+r` | Finder: recent work, the projects you touched in the last 24 h (`Alt+d`: 7 d, 30 d) |
 | `Alt+Shift+←` / `Alt+Shift+→` | Move the tab left / right |
 | `Alt+↑` / `Alt+↓` | Previous / next group |
 | Click on `≡ menu` in the bar | Open the menu |
@@ -686,6 +688,7 @@ last answer, redacted. You can answer a tab from the list without going to it.
 | `Ctrl+R` | Refresh |
 | `Ctrl+X` | Favorites view: remove the folder from the favorites |
 | `Ctrl+Y` | Recent view: copy the command that resumes the conversation |
+| `Alt+D` | Recent work: the work view of the last 24 h, then 7 d, then 30 d, then 24 h again. The prompt, the header and (tmux 3.6 and later) the popup title show the window |
 
 "Open here" shows the tab through a temporary tmux session linked to the tab's group, removed when you leave. While
 it is open, the tab takes the size of the finder window.
@@ -694,7 +697,9 @@ it is open, the tab takes the size of the finder window.
 
 One row per project: a git repository (its worktrees, such as `<repo>.wt/<branch>`, are grouped under it) or a folder
 that is no repository. It gathers the open tabs, the Claude conversations of the last 14 days (`tmux-find
---work-days N`), your favorites and the projects with a pinned profile (`ws-profile project`). The ones waiting for
+--work-days N`), your favorites and the projects with a pinned profile (`ws-profile project`). **Recent work** (`Alt+r`,
+`tmux-find --within 24h|7d|30d`) keeps only the projects with activity inside that window: a tab's output or Claude
+state, a conversation, or, for a favorite or a pin, its last checkout. The ones waiting for
 you come first (✋ ❓ 👉 ✖), then the ones running (🧠 🔧 📦 ⏳), then the most recently touched. The columns keep
 their width between refreshes:
 

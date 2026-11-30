@@ -8,6 +8,9 @@
 # View «work» (ADR-031): one row per project (a git repo root, its worktrees grouped under it; a folder that is no
 # repo is its own project) from the open tabs, the Claude conversations of the last --work-days (14), the favorites
 # and the projects with a pinned profile. Waiting for you first (✋ ❓ 👉 ✖), then running, then by last activity.
+# Recent work (R43; Alt+r, or --within 24h|7d|30d): the same view, only the projects with activity inside that window
+# (a tab's output or Claude state, a conversation, a checkout); Alt+d in the finder cycles 24 h → 7 d → 30 d. The window
+# shows in the prompt, the header and, on tmux 3.6 and later, the popup's title.
 # Fixed-width columns: level (🔒 full · 🔐 normal · 🔓 bare · ⚡ solo, blank without a tab) · profile · project ·
 # branch · Claude state · PR/CI (the tab's @cbranch or tmux-branch's cache: listing never touches the network) · age.
 #
@@ -23,9 +26,11 @@
 #   Alt+Y / Alt+N    approve / reject the permission dialog that tab is showing (only in the «approve» state)
 #   Ctrl+O           open here: the tab, fully usable, inside this window; Ctrl+b d comes back to the list
 #   Ctrl+R refresh · Ctrl+X remove from favorites (favorites view) · Ctrl+Y copy the resume command (recent view)
+#   Alt+D            recent work: the work view of the last 24 h, then 7 d, then 30 d
 # The active view refreshes itself every 3 s when fzf supports --listen. Without fzf: prints the list and waits.
 #
 # Usage: tmux-find [--view work|all|active|favorites|recent] [--minutes N] [--days N] [--work-days N]
+#                  [--within 24h|7d|30d]   (any Nh or Nd, 1 h to 90 d: recent work)
 #        tmux-find --list [view]       the rows of a view: <ref><TAB>visible text<TAB>hidden extra; the work view
 #                                      has three hidden fields: <project root><TAB><folder to open><TAB><conversation>
 #        tmux-find --work-action <action> <ref> <root> <folder> [conversation] [profile]
@@ -49,6 +54,8 @@ BIN="$(dirname "$0")"
 VIEWS=(work all active favorites recent)
 PEEK_PREFIX="find-peek-"
 MIN=15 DAYS=7 WDAYS=14
+WITHIN="" WSEC=0   # recent work: the window as given (24h, 7d…) and in seconds; empty, 0: the whole work view
+WINDOWS=(24h 7d 30d)   # what Alt+d cycles through
 PEEK_HINT="Open here · Ctrl+b d comes back to the finder"
 PEEK_INNER=()   # tmux command of the inner popup server while «open here» has its prefix turned off
 
@@ -60,6 +67,28 @@ src() {
   local v="WS_FIND_SRC_$1"; shift
   if [[ -n "${!v:-}" ]]; then cat -- "${!v}"; else "$@" 2>/dev/null; fi
 }
+
+# set_within <Nh|Nd|""> — the recent-work window: WITHIN and WSEC (1 h to 90 d); "" turns it off. Fails otherwise.
+set_within() {
+  local n
+  if [[ -z "$1" ]]; then WITHIN="" WSEC=0; return 0; fi
+  [[ "$1" =~ ^([1-9][0-9]{0,3})([hd])$ ]] || return 1
+  n="${BASH_REMATCH[1]}"
+  if [[ "${BASH_REMATCH[2]}" == h ]]; then n=$(( n * 3600 )); else n=$(( n * 86400 )); fi
+  (( n >= 3600 && n <= 86400 * 90 )) || return 1
+  WITHIN="$1" WSEC=$n
+}
+
+# within_label [window] — the window for people: «24 h», «7 d».
+within_label() { local w="${1:-$WITHIN}"; printf '%s %s' "${w%?}" "${w: -1}"; }
+
+# next_within — the window Alt+d goes to: 24 h → 7 d → 30 d → 24 h (from none, or one given by hand, 24 h).
+next_within() {
+  local i w="${WINDOWS[0]}"
+  for i in "${!WINDOWS[@]}"; do [[ "${WINDOWS[i]}" == "$WITHIN" ]] && w="${WINDOWS[(i + 1) % ${#WINDOWS[@]}]}"; done
+  printf '%s' "$w"
+}
+next_within_label() { within_label "$(next_within)"; }
 
 # The profile library (ADR-021), pure bash: labels of pinned profiles and the profile names. Next to this script
 # first (the repo's own copy in tests), then the installed one.
@@ -256,6 +285,9 @@ rows_work() {
   local -A PID=()
   local -a R=() PRI=() ACT=() TAB_=() TACT=() TDIR=() ICO=() LBL=() ST=() CI=() CONV=() CACT=() CDIR=() CBR=() PIN=()
   local grp ses wid path phase stall ico plbl prof cbr wact cts cdet act pri id st l mt cwd file br n o
+  # Recent work: conversations of as many days as the window covers, and only the projects active inside it.
+  local wdays="$WDAYS" cutoff=0
+  (( WSEC > 0 )) && { wdays=$(( (WSEC + 86399) / 86400 )); cutoff=$(( now - WSEC )); }
   # pid_of <folder> — id = the id of the folder's project, created on first sight.
   pid_of() {
     proj_root "$1"
@@ -302,7 +334,7 @@ rows_work() {
     pid_of "$cwd"
     if [[ -z "${CONV[id]:-}" ]] || (( mt > CACT[id] )); then CONV[id]="$file"; CACT[id]=$mt; CDIR[id]="$cwd"; CBR[id]="$br"; fi
     (( mt > ACT[id] )) && ACT[id]=$mt
-  done < <(src CONVS "$BIN/tmux-recent" --projects --days "$WDAYS")
+  done < <(src CONVS "$BIN/tmux-recent" --projects --days "$wdays")
 
   # 3. Favorites and 4. projects with a pinned profile (~/.config/ws-profiles/projects.conf: «name folder»).
   if [[ -r "$fav" ]]; then
@@ -362,6 +394,7 @@ rows_work() {
 
   # Projects without a tab: blank icon, the pinned profile's label, «○ no tab» when they have a conversation.
   for (( id = 0; id < ${#R[@]}; id++ )); do
+    (( cutoff > 0 && ACT[id] < cutoff )) && continue   # recent work: nothing inside the window
     if [[ -z "${TAB_[id]:-}" ]]; then
       ICO[id]=""; LBL[id]="${PIN[id]:-}"; ST[id]=""
       if [[ -n "${CONV[id]:-}" ]]; then TAB_[id]="conv:${CONV[id]}"; ST[id]="○ no tab"; else TAB_[id]="dir:${R[id]}"; fi
@@ -739,12 +772,17 @@ header() {
     favorites) keys=" · Ctrl+X remove from favorites" ;;
     recent) keys=" · Ctrl+Y copy the resume command" ;;
   esac
+  # The work view's window: recent work (Alt+r, Alt+d) or the last --work-days days.
+  # Short: the list takes half of the popup's width, the preview the other half.
+  if [[ "$1" == work && -n "$WITHIN" ]]; then line+=$'  \e[1;33mRecent: '"$(within_label)"$'\e[0m · Alt+d '"$(next_within_label)"
+  elif [[ "$1" == work ]]; then line+="  $WDAYS d · Alt+d 24 h"; fi
   printf '%s\n' "$line" "Tab / Shift+Tab view · Alt+1…5 jump · Ctrl+R refresh · Esc close" "Enter go or open$keys" \
     "On an open tab: Ctrl+S reply · Alt+Y approve · Alt+N reject"
   printf '%s' "                Ctrl+O open it here (Ctrl+b d comes back to this list)"
   if [[ -n "${2:-}" ]]; then printf '\n\e[33m%s\e[0m' "$2"
   elif [[ "${3:-1}" == 0 ]]; then
     case "$1" in
+      work) [[ -n "$WITHIN" ]] && printf '\n\e[2mNothing worked on in the last %s. Alt+d widens the window.\e[0m' "$(within_label)" ;;
       active) printf '\n\e[2mNothing active in the last %s min.\e[0m' "$MIN" ;;
       favorites) printf '\n\e[2mNo favorites yet. In a tab, Ctrl+b * marks it (or Menu → Tabs and session).\e[0m' ;;
       recent) printf '\n\e[2mNo conversations in the last %s days.\e[0m' "$DAYS" ;;
@@ -753,14 +791,47 @@ header() {
 }
 
 #######################################
+# The title of the popup the finder runs in, kept in step with the recent-work window. tmux 3.6 and later modify a
+# popup when display-popup runs inside it (CHANGES 3.6, «If display-popup is used inside a popup, modify that
+# popup»); older ones would ignore it, so it is not even tried there. The popup's client comes from the key binding
+# (set -gF @ws_find_client '#{client_name}' in .tmux.conf) and must still be attached: display-popup on a client
+# without a popup would open a new one. Inside the popup server, its status line says the same on every version.
+# Arguments: $1 the title (fixed text of this script; every # is doubled anyway)
+#######################################
+TITLE_CLIENT="" TITLE_LAST=" Find "   # the title every finder binding opens with
+popup_title_init() {
+  local v c
+  [[ -n "${WS_POPUP_SESSION:-}" && -n "${TMUX:-}" ]] || return 0
+  v="$(tmux display -p '#{version}' 2>/dev/null)"
+  [[ "$v" =~ ^([0-9]+)\.([0-9]+) ]] && (( BASH_REMATCH[1] > 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] >= 6) )) || return 0
+  c="$(tmux show -gqv @ws_find_client 2>/dev/null)"
+  [[ -n "$c" ]] && tmux list-clients -F '#{client_name}' 2>/dev/null | grep -qxF -- "$c" && TITLE_CLIENT="$c"
+  return 0
+}
+popup_title() {
+  [[ -n "${WS_POPUP_SESSION:-}" && "$1" != "$TITLE_LAST" ]] || return 0
+  TITLE_LAST="$1"
+  [[ -n "$TITLE_CLIENT" ]] && tmux display-popup -c "$TITLE_CLIENT" -T "${1//#/##}" 2>/dev/null
+  env -u TMUX tmux -L popup set -t "=$WS_POPUP_SESSION" status-left "${1//#/##}" 2>/dev/null
+  env -u TMUX tmux -L popup set -t "=$WS_POPUP_SESSION" status-left-length 40 2>/dev/null
+  return 0
+}
+
+#######################################
 # The list. fzf closes on every action key and is opened again on the resulting view with the same query: the
 # list is always fresh after an action and the script needs no state file.
 # Arguments: $1 initial view
 #######################################
 interactive() {
-  local view="$1" query="" msg="" rows out rc key sel ref extra n i self port extra_opts root wdir conv act
+  local view="$1" query="" msg="" rows out rc key sel ref extra n i self port extra_opts root wdir conv act prompt
   self="$(printf '%q' "$0")"
+  popup_title_init
   while :; do
+    prompt="$view> "
+    if [[ -n "$WITHIN" ]]; then
+      popup_title " Recent work · $(within_label) "
+      [[ "$view" == work ]] && prompt="work $(within_label)> "
+    else popup_title " Find "; fi
     rows="$(list_rows "$view")"
     n=0; [[ -n "$rows" ]] && n="$(wc -l <<<"$rows")"
     extra_opts=()
@@ -774,9 +845,9 @@ interactive() {
     fi
     # --height=100%: FZF_DEFAULT_OPTS of the interactive shell (shell.sh) asks for 40 %; the finder uses it all.
     out="$(printf '%s' "$rows" | fzf --ansi --delimiter="$TAB" --with-nth=2 --no-sort --reverse --cycle --height=100% \
-      "${extra_opts[@]}" --print-query --query "$query" --prompt "$view> " --header "$(header "$view" "$msg" "$n")" \
-      --expect=tab,btab,alt-1,alt-2,alt-3,alt-4,alt-5,alt-enter,ctrl-s,ctrl-o,alt-y,alt-n,ctrl-x,ctrl-y \
-      --bind "ctrl-r:reload($self --list $view --minutes $MIN --days $DAYS --work-days $WDAYS)" \
+      "${extra_opts[@]}" --print-query --query "$query" --prompt "$prompt" --header "$(header "$view" "$msg" "$n")" \
+      --expect=tab,btab,alt-1,alt-2,alt-3,alt-4,alt-5,alt-enter,ctrl-s,ctrl-o,alt-y,alt-n,ctrl-x,ctrl-y,alt-d \
+      --bind "ctrl-r:reload($self --list $view --minutes $MIN --days $DAYS --work-days $WDAYS${WITHIN:+ --within $WITHIN})" \
       --preview "$self --preview {1}" --preview-window 'right,50%,wrap')"; rc=$?
     (( rc == 0 || rc == 1 )) || return 0          # Esc, Ctrl+C or an fzf error: close
     query="$(sed -n 1p <<<"$out")"; key="$(sed -n 2p <<<"$out")"; sel="$(sed -n 3p <<<"$out")"
@@ -790,6 +861,8 @@ interactive() {
         else i=$(( (i + ${#VIEWS[@]} - 1) % ${#VIEWS[@]} )); fi
         view="${VIEWS[$i]}"; continue ;;
       alt-[1-5]) view="${VIEWS[$(( ${key#alt-} - 1 ))]}"; continue ;;
+      alt-d)   # recent work: the next window (24 h → 7 d → 30 d → 24 h), always on the work view
+        set_within "$(next_within)"; view=work; continue ;;
     esac
     [[ -n "$sel" ]] || continue
     case "$key" in
@@ -833,6 +906,7 @@ while (( $# )); do
     --minutes) MIN="${2:?minutes}"; shift ;;
     --days) DAYS="${2:?days}"; shift ;;
     --work-days) WDAYS="${2:?days}"; shift ;;
+    --within) set_within "${2:-}" || { echo "tmux-find: --within takes 1h to 90d (24h, 7d, 30d…)" >&2; exit 2; }; shift ;;
     --list|--preview|--reply|--approve|--reject|--peek|--peek-start|--peek-end|--work-action) mode="$1" ;;
     *) args+=("$1") ;;
   esac

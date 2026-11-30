@@ -2234,7 +2234,7 @@ controls:
   - files/home/.local/bin/tmux-template:56-64 (the same, and the folder and names doubled for -c and -n)
   - files/home/.local/bin/tmux-bring:142-157
   - files/home/.config/tmux-claude/functions.sh:30-49 (tw, two and tp)
-  - files/home/.local/bin/tmux-find:551-559 (the finder's work view passes paths to its actions only as arguments)
+  - files/home/.local/bin/tmux-find:584-592 (the finder's work view passes paths to its actions only as arguments)
   - 'files/home/.tmux.conf:110-111 (Ctrl+b H hands tmux-logs only the pane id; the log''s name is built from the session
     and tab names in bash, reduced to [A-Za-z0-9._-]; E-01)'
   - files/home/.local/bin/tmux-logs:15-33

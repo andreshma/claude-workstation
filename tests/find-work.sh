@@ -5,6 +5,8 @@
 #   1) list on fixtures (WS_FIND_SRC_WTABS/CONVS, a fake HOME, .git files written by hand: no git runs): worktrees
 #      grouped under their main repo, the sort order, the level icon per tab, profile labels from tabs and pins, the
 #      PR/CI mark from @cbranch or tmux-branch's cache, the hidden fields Enter and the actions use
+#  1b) recent work (R43): --within 24h, 7d and 30d keep only the projects active in the window, bad windows are refused,
+#      the popup title changes only on tmux 3.6+ and only for the attached client that opened it, Alt+r is bound
 #   2) fixed widths: every column keeps its screen width with extreme values (empty, 200 characters, CJK, emoji,
 #      control characters, a 10-year-old and a future timestamp)
 #   3) no network while listing: gh, git, az, curl, wget and ssh on PATH are stubs that record any call; the list
@@ -158,6 +160,48 @@ check "a favorite never touched: its folder's age (3d)" bash -c '[[ "$1" == *"  
 check "a favorite that no longer exists is left out" not grep -qF "missing-folder" "$T/list"
 check "every row: ref, text, root, folder, conversation" bash -c '! grep -qvP "^(tab:[^:\t]+:@[0-9]+|dir:/[^\t]*|conv:/[^\t]*\.jsonl)\t[^\t]+\t/[^\t]*\t/[^\t]*\t[^\t]*$" "$1"' _ "$T/list"
 check "the default view of tmux-find is work" test "$("$F" --list)" == "$LIST"
+
+echo "== 1b. recent work (R43)"
+# roots <list> — the project of each row, relative to the fixture folder, in order.
+roots() { cut -f3 <<<"$1" | sed "s|^$W/||" | tr '\n' ' '; }
+r24="$("$F" --list work --within 24h)"
+check "24 h: only what moved in the last day (kit, cjk, api, long, old's removed worktree at exactly 1 d)" \
+  test "$(roots "$r24")" == "kit $CJK api $LONG old "
+[[ "$(roots "$r24")" == "kit $CJK api $LONG old " ]] || echo "       got: $(roots "$r24")"
+check "7 d: also notes (2 d), the favorite (3 d) and the hostile project (5 d), in the same order as the full view" \
+  test "$(roots "$("$F" --list work --within 7d)")" == "kit $CJK api $LONG old notes favonly $HOSTILE "
+check "30 d: also pinned (10 d); solo (400 d) never" \
+  test "$(roots "$("$F" --list work --within 30d)")" == "kit $CJK api $LONG old notes favonly $HOSTILE pinned "
+check "the rows of the window are the full view's rows, unchanged" \
+  bash -c 'while IFS= read -r l; do grep -qxF -- "$l" "$2" || exit 1; done <<<"$1"' _ "$r24" "$T/list"
+check "no window: the default view keeps its 14 days (every row)" test "$(wc -l <<<"$("$F" --list work)")" == 10
+for bad in 0h 24 1w 91d '24h;x' -1d; do
+  check "--within $bad is refused (exit 2)" bash -c '"$1" --list work --within "$2" >/dev/null 2>&1; [[ $? == 2 ]]' _ "$F" "$bad"
+done
+# The popup title (tmux 3.6+ modify a popup from inside it): a fake tmux answers the version and the clients and
+# records display-popup; the functions come from the script itself.
+title_calls() {   # title_calls <version> <recorded client> <listed clients> <title>
+  bash -c '
+    source <(sed -n "/^TITLE_CLIENT=/,/^# The list. fzf/p" "$1")
+    V="$2" C="$3" L="$4" TT="$5"
+    tmux() { case "$1" in
+      display) [[ "$*" == *version* ]] && echo "$V" ;;
+      show) echo "$C" ;;
+      list-clients) printf "%s\n" $L ;;
+      display-popup) echo "display-popup $*" ;;
+    esac; }
+    WS_POPUP_SESSION=f1 TMUX=x; popup_title_init; popup_title "$TT"; popup_title "$TT"' _ "$F" "$@" 2>/dev/null
+}
+check "title: tmux 3.8 retitles the popup of the recorded client, once per change" \
+  test "$(title_calls 3.8 /dev/pts/3 /dev/pts/3 ' Recent work · 7 d ')" == "display-popup display-popup -c /dev/pts/3 -T  Recent work · 7 d "
+check "title: tmux 3.4 is never asked (display-popup there would do nothing)" test -z "$(title_calls 3.4 /dev/pts/3 /dev/pts/3 ' Recent work · 7 d ')"
+check "title: a recorded client that is not attached is never targeted (it would open a new popup)" \
+  test -z "$(title_calls 3.8 /dev/pts/9 /dev/pts/3 ' Recent work · 7 d ')"
+check "Alt+r opens the work view of the last 24 h (.tmux.conf)" \
+  grep -qE "^bind -n M-r .*display-popup .*-T ' Recent work ' .*tmux-find --within 24h\"$" "$ROOT/files/home/.tmux.conf"
+check "the finder keys record their client for the title (Ctrl+b f, Alt+s, Alt+r)" \
+  test "$(grep -cE "^bind (-n M-[sr]|f) set -gF @ws_find_client '#\{client_name\}'" "$ROOT/files/home/.tmux.conf")" == 3
+check "tmux-help shows Alt+r and Alt+d" bash -c 'grep -q "Alt+r" "$1" && grep -q "Alt+d" "$1"' _ "$B/tmux-help"
 
 echo "== 2. fixed widths"
 # The colour codes delimit the columns: icon+sp | label | sp | name | sp+branch+sp | state | sp | ci+sp+age;
@@ -331,7 +375,20 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
     check "interactive: Alt+Enter lists the project's actions" waitfor 'New Claude here'
     tmux send-keys -t "$pf" Escape
     check "interactive: Esc goes back to the list" waitfor 'work> '
+    check "interactive: the default work view says its 14 days and offers Alt+d" waitfor '14 d · Alt+d 24 h'
+    tmux send-keys -t "$pf" M-d
+    check "interactive: Alt+d → recent work, 24 h (prompt and header)" bash -c "$(declare -f screen waitfor); pf='$pf'; waitfor 'work 24 h> ' && waitfor 'Recent: 24 h · Alt+d 7 d'"
+    tmux send-keys -t "$pf" Tab; tmux send-keys -t "$pf" M-d
+    check "interactive: Alt+d from another view comes back to work, 7 d" waitfor 'work 7 d> '
+    tmux send-keys -t "$pf" M-d
+    check "interactive: then 30 d" waitfor 'work 30 d> '
+    tmux send-keys -t "$pf" M-d
+    check "interactive: then 24 h again" waitfor 'work 24 h> '
     tmux send-keys -t "$pf" Escape
+    pr="$(tmux new-window -d -P -F '#{pane_id}' -t dev: "env -u FZF_DEFAULT_OPTS '$F' --within 24h")"
+    tmux resize-window -t "$pr" -x 200 -y 50
+    check "interactive: --within 24h (Alt+r) opens on recent work, 24 h" bash -c "$(declare -f screen waitfor); pf='$pr'; waitfor 'work 24 h> '"
+    tmux send-keys -t "$pr" Escape
   else
     SKIP=$((SKIP+1)); echo "  skip interactive checks: no fzf"
   fi

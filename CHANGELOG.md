@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Recent work (R43): `Alt+r` opens the finder's work view with only the projects you touched in the last 24 hours (a
+  tab's output or Claude state, a conversation, a checkout), outside the menu. Inside the finder, `Alt+d` goes to 7
+  days, then 30, then back to 24 hours; the prompt (`work 24 h>`) and the header show the window, and on tmux 3.6 and
+  later so does the popup's title. `Ctrl+b f` and `Alt+s` keep the full 14-day view. `tmux-find --within 24h|7d|30d`
+  (any 1 h to 90 d).
+
 ### Changed
 
 - Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`
