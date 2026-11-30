@@ -1277,8 +1277,9 @@ controls:
   - 'files/home/.local/bin/ws-mcp-filter:329-358 (end of the listing: first use pinned, a new kit lock identity re-pinned,
     a change stored as pending, audited mcp_tools_changed and notified once)'
   - files/home/.local/bin/ws-mcp-filter:231-272 (a call to a withheld tool is refused here, never forwarded)
-  - files/home/.local/lib/ws_mcp_policy.py:112-119 (the pinned hash covers name, title, description, input and output schema
+  - files/home/.local/lib/ws_mcp_policy.py:120-134 (the pinned hash covers name, title, description, input and output schema
     and annotations)
+  - tests/mcp-filter.sh:203-210 (E-07, a tool whose readOnlyHint or destructiveHint flips is withheld and pending review)
   - 'files/home/.local/lib/ws_mcp_policy.py:266-290 (code identity: the npm package-lock of the pin, the local trust sha256,
     else the command)'
   - files/home/.local/lib/ws_mcp_policy.py:306-342 (pins in ~/.local/share/ws-kit/mcp-tools.lock.json and pending changes,

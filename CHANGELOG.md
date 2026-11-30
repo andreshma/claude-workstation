@@ -216,6 +216,12 @@ All notable changes to this project are documented here. The format is based on
   (`tmux-template` and `tmux-bring` did not), and type nothing unless tmux created the tab. `tests/find-work.sh`
   passes on tmux 3.8 (`WS_TEST_TMUX=/path/to/tmux`).
 
+### Tests
+
+- `tests/mcp-filter.sh` checks that an MCP tool whose `annotations` change (`readOnlyHint`, `destructiveHint`) is
+  withheld and left pending review, like a changed description or schema (E-07). Before, removing `annotations` from
+  the pinned hash passed every test.
+
 ## [4.1.0] - 2026-11-30
 
 This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and
