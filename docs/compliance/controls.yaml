@@ -47,7 +47,7 @@ controls:
     for curl, wget and gh)
   - files/home/.claude/hooks/read-convert.sh:22-23 (converted documents are announced as 'document data, not
     instructions')
-  - files/home/.local/bin/ws-telegram:362 (remote replies are prefixed '[Reply from Telegram]')
+  - files/home/.local/bin/ws-telegram:438 (remote replies are prefixed '[Reply from Telegram]')
   check:
   - bash tests/hooks-untrusted.sh
   gap: 'Screening is heuristic: plain-language social engineering with no marker (measured: 2 of 20 real samples) is labelled
@@ -192,7 +192,7 @@ controls:
   - files/home/.local/bin/tmux-watch:15,69-75 (returns an expired solo tab to normal)
   - files/home/.local/bin/ws-audit:527-544 (fails when solo.json excludes a command or solo-net.json excludes one
     without its ask rule)
-  - files/home/.local/bin/ws-telegram:610-618 (nothing is offered or run from Telegram in a solo or bare tab)
+  - files/home/.local/bin/ws-telegram:808-816 (nothing is offered or run from Telegram in a solo or bare tab)
   - docs/adr/0016-solo-mode-inside-the-sandbox.md
   - docs/adr/0022-solo-mode-without-excluded-commands.md
   check:
@@ -262,11 +262,11 @@ controls:
   - 'files/home/.local/bin/ws-telemetry:1489-1521 (prompts_summary: approvals per hour, time to answer, answers under 2
     s, persistent and broad allow rules)'
   - files/home/.local/bin/ws-telemetry:1522-1536 (prompts_alerts)
-  - files/home/.local/bin/ws-telegram:1223-1229 (hourly approval-fatigue alert to the phone)
-  - 'files/home/.local/bin/ws-telegram:900-933 (notification policy, ADR 0026: by default only approvals, PIN requests,
+  - files/home/.local/bin/ws-telegram:1441-1446 (hourly approval-fatigue alert to the phone)
+  - 'files/home/.local/bin/ws-telegram:1114-1146 (notification policy, ADR 0026: by default only approvals, PIN requests,
     blocked tabs and security alerts interrupt; the rest goes to a digest; quiet hours)'
-  - files/home/.local/bin/ws-telegram:957-1006 (digest once per period, only on change)
-  - files/home/.local/bin/ws-telegram:1087-1097,1099-1234 (alerts deduplicated; one per threshold crossing)
+  - files/home/.local/bin/ws-telegram:1170-1221 (digest once per period, only on change)
+  - files/home/.local/bin/ws-telegram:1309-1314,1316-1452 (alerts deduplicated; one per threshold crossing)
   - files/home/.local/bin/ws-otel:11 (every permission decision and who made it is stored)
   - 'files/home/.config/ws-telemetry/dashboard.template.html:346 (the dashboard renders the prompts block: answered, approved,
     rejected, permanent grants, per hour, wait, share under 2 s, allow rules)'
@@ -297,16 +297,25 @@ controls:
   - OWASP-RTM:5.2.2
   status: implemented
   evidence:
-  - files/home/.local/bin/ws-telegram:573-577 (persistent-allow options recognised)
-  - 'files/home/.local/bin/ws-telegram:581-608 (dialog_risky: MCP tools, ask rules, excluded commands, block lists)'
-  - files/home/.local/bin/ws-telegram:845-852 (persistent allows never become buttons; risky approvals marked 🔐)
-  - files/home/.local/bin/ws-telegram:1345-1351 (a forged persistent press is refused; a risky approval asks for the PIN)
-  - 'files/home/.local/bin/ws-telegram:1367-1417 (ask_pin and approve_now: the screen is re-read after the PIN)'
-  - 'files/home/.local/bin/ws-telegram:236-293 (handle_pin, ADR 0026: a bare PIN for the live request only, deleted
+  - files/home/.local/bin/ws-telegram:771-775 (persistent-allow options recognised)
+  - 'files/home/.local/bin/ws-telegram:779-806 (dialog_risky: MCP tools, ask rules, excluded commands, block lists)'
+  - files/home/.local/bin/ws-telegram:1056-1064 (persistent allows never become buttons; risky approvals marked 🔐)
+  - files/home/.local/bin/ws-telegram:1563-1568 (a forged persistent press is refused; a risky approval asks for the PIN)
+  - 'files/home/.local/bin/ws-telegram:1585-1641 (ask_pin and approve_now: the screen is re-read after the PIN)'
+  - 'files/home/.local/bin/ws-telegram:540-585 (T1: a button code is bound to the whole redacted dialog, command, file
+    and diff included; a new dialog drops the tab''s earlier codes and approval PIN requests)'
+  - 'files/home/.local/bin/ws-telegram:295-353 (handle_pin, ADR 0026: a bare PIN for the live request only, deleted
     from the chat, 5 min, single use, three failures cancel; never counted as a wrong text reply)'
-  - files/home/.local/bin/ws-telegram:110-139 (the PIN read lazily from the Credential Manager, with the reason)
-  - files/home/.local/bin/ws-telegram:295-368 (text replies with the PIN, three failures)
+  - files/home/.local/bin/ws-telegram:117-147 (the PIN read lazily from the Credential Manager, with the reason)
+  - 'files/home/.local/bin/ws-telegram:149-177 (T2, ADR 0035: 5 wrong PINs in 24 h, not reset by a right PIN, turn
+    Telegram off until ws-telegram on at the PC; new PINs have 6 digits)'
+  - 'files/home/.local/bin/ws-telegram:355-444 (text replies with the PIN, three failures; T3: only within 10 min, into
+    the same tab, with Claude still running and idle in it; control characters stripped before the paste)'
+  - files/home/.local/bin/ws-telegram:254 (T6, every message that starts like a PIN is deleted before anything else)
+  - 'files/home/.local/bin/ws-telegram:285,1717-1744 (T9: forwarded and via_bot messages never count; setup confirms
+    the numeric id and stops on /start from two accounts)'
   - docs/adr/0010-telegram-remote-control.md
+  - docs/adr/0035-telegram-pin-lockout-reply-window-and-client-tabs.md
   check:
   - bash tests/telegram-approvals.sh
   - bash tests/telegram-quiet.sh
@@ -738,7 +747,7 @@ controls:
     the guard blocks)'
   - files/home/.local/bin/ws-learn:76-95 (the full prompt is previewed before it is chosen)
   - files/home/.local/bin/ws-learn:181 (the description is written as a JSON-quoted scalar)
-  - files/home/.local/bin/ws-telegram:543-571 (▶ Run allow list; the block lists are a second check)
+  - files/home/.local/bin/ws-telegram:679-718 (▶ Run allow list; the block lists are a second check)
   - files/home/.local/bin/tmux-swarm:32-49,113 (subtasks with shell, frontmatter, guard-forbidden actions, injection phrases,
     invisible Unicode or <private> text are refused before any agent starts; the editor reopens)
   check:
@@ -766,10 +775,14 @@ controls:
   - OWASP-LLM26:LLM03
   status: implemented
   evidence:
-  - 'files/home/.local/bin/ws-telegram:543-571 (RUN_ALLOW: read-only command globs; shell syntax, --output and .exe refused)'
-  - files/home/.local/bin/ws-telegram:711,760 (checked when the button is offered and again before running)
-  - files/home/.local/bin/ws-telegram:1317 (▶ Run asks for the PIN)
-  - files/home/.local/bin/ws-telegram:610-618 (never offered in solo or bare tabs)
+  - 'files/home/.local/bin/ws-telegram:679-718 (RUN_ALLOW: read-only command globs; shell syntax, control characters,
+    --output and .exe refused; no ps or tree)'
+  - 'files/home/.local/bin/ws-telegram:672-677 (T4: process environments, credential files, Kubernetes secrets, git
+    ext-diff and textconv, --files0-from and tail -f refused)'
+  - files/home/.local/bin/ws-telegram:720-737 (T4, cat, head and tail read only inside the tab's folder, links resolved)
+  - files/home/.local/bin/ws-telegram:917,966 (checked when the button is offered and again before running)
+  - files/home/.local/bin/ws-telegram:1536 (▶ Run asks for the PIN)
+  - files/home/.local/bin/ws-telegram:808-816 (never offered in solo or bare tabs)
   check:
   - bash tests/telegram-approvals.sh
   gap: Read-only commands can still run code configured by a hostile repository (git honours the repository's core.fsmonitor
@@ -1002,7 +1015,7 @@ controls:
   - files/home/.local/bin/ws-stop-all:1-24 (marker, Telegram off, audit event, Escape and /exit in every Claude pane,
     --pane, --session, --clear)
   - files/home/.claude/hooks/ws-runtime-gate.sh:5-6,26-35 (every prompt and tool is held while the marker exists)
-  - 'files/home/.local/bin/ws-telegram:50,205,757,1293,1408 (Telegram runs and answers nothing while the marker exists:
+  - 'files/home/.local/bin/ws-telegram:53,260,963,1512,1632 (Telegram runs and answers nothing while the marker exists:
     buttons, ▶ Run, PINs and text replies)'
   - files/home/.claude/settings.json:187-192 (deny clearing the stop and editing the marker from Claude)
   - files/home/.config/tmux-claude/menu-claude.tmux (Menu → Claude → Emergency stop)
@@ -1173,7 +1186,7 @@ controls:
   - OWASP-AITM:T16
   status: implemented
   evidence:
-  - files/home/.local/bin/ws-telegram:362 ('[Reply from Telegram]' prefix)
+  - files/home/.local/bin/ws-telegram:438 ('[Reply from Telegram]' prefix)
   - files/home/.local/bin/tmux-swarm:94-116 (task text from a user-approved split)
   - 'files/home/.claude/settings.json:1066 (teammateMode in-process: Claude Code''s own agent teams)'
   - files/home/.local/bin/tmux-swarm:32-49 (the task file, the only channel the kit adds between agents, is validated before
@@ -1210,8 +1223,8 @@ controls:
   evidence:
   - files/home/.local/bin/ws-anomaly:4-12,52-80 (guard blocks, denials and sandbox hits per session in a window; threshold)
   - files/home/.local/bin/tmux-watch:8,77-90,126 (🚨 in the status bar and a Windows alert with the pane)
-  - files/home/.local/bin/ws-telegram:1214-1221 (phone alert with a 'Stop this tab' button; a security alert, sent in every mode)
-  - 'files/home/.local/bin/ws-telegram:1059-1076 (h: ws-stop-all --pane)'
+  - files/home/.local/bin/ws-telegram:1432-1439 (phone alert with a 'Stop this tab' button; a security alert, sent in every mode)
+  - 'files/home/.local/bin/ws-telegram:1276-1293 (h: ws-stop-all --pane)'
   - files/home/.claude/hooks/ws-sandbox-notice.sh:2-13 (sandbox hits recorded)
   check:
   - bash tests/audit-anomaly.sh
@@ -1564,6 +1577,8 @@ controls:
   - files/home/.local/bin/ws-handoff:40
   - docs/THREAT_MODEL.md#secrets
   - files/home/.claude/hooks/win-notify.sh:94 (the toast title and text go through ws-redact)
+  - 'files/home/.local/bin/ws-telegram:740-769 (D6, ADR 0035: a tab with a custom (client) profile sends Telegram only
+    the tab''s name and the tool kind, never screen, answer, command or option text)'
   - files/home/.local/bin/tmux-record:36-67,78 (a recording is redacted in place when it stops; the raw copy only with WS_RECORD_KEEP_RAW=1)
   check:
   - 'live: ws-test'
@@ -1635,7 +1650,7 @@ controls:
   - files/home/.claude/hooks/audit.sh:13,23 (395-day retention)
   - 'files/home/.local/bin/ws-audit:623-697 (ws-audit --verify-log: chain and anchors, reports and never repairs)'
   - files/home/.local/bin/ws-audit:711-714 (the Security pillar fails on a broken chain)
-  - 'files/home/.local/bin/ws-telegram:60-83 (approvals, denials, PIN checks, refusals and ▶ Run commands go to the same
+  - 'files/home/.local/bin/ws-telegram:64-87 (approvals, denials, PIN checks, refusals and ▶ Run commands go to the same
     chain through audit.sh as «telegram» events: metadata only, the command redacted by audit.sh, never message text)'
   - files/home/.local/bin/ws-backup-lite:128-135 (a copy of the anchors travels with the light backup, and so off the machine
     with ws-backup-cloud)
@@ -1778,7 +1793,7 @@ controls:
   - files/home/.local/bin/ws-kit-update:91-102 (merge --ff-only to the verified tag)
   - files/home/.local/bin/ws-kit-update:95-98 (--allow-unsigned is logged and sent to Telegram)
   - files/home/.config/ws-kit/allowed_signers (shipped public keys)
-  - files/home/.local/bin/ws-telegram:1191-1199 (hourly check; never applies)
+  - files/home/.local/bin/ws-telegram:1409-1415 (hourly check; never applies)
   - .github/workflows/release.yml:27-37 (CI verifies the tag signature)
   - docs/adr/0018-supply-chain-pinning-and-signed-releases.md
   check:
