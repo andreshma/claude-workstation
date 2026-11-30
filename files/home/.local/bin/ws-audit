@@ -331,12 +331,17 @@ def claude_release(binary: Path | None = None, base: str = CLAUDE_RELEASES, key:
         res("warn", what, f"could not tell the version of {binary}", "Run claude --version.")
         return
     platform = platform or claude_platform()
+    # Only https (Anthropic's release host) or a file:// fixture in tests: urlopen would follow any other scheme.
+    if not base.startswith(("https://", "file://")):
+        res("fail", what, f"release base is not https: {base}", "Fix WS_CLAUDE_RELEASES (or leave it unset).")
+        return
     with tempfile.TemporaryDirectory() as d:
         man, sig = Path(d, "manifest.json"), Path(d, "manifest.json.sig")
         try:
             import urllib.request  # noqa: PLC0415 — only this check needs it
             for f in (man, sig):
-                with urllib.request.urlopen(f"{base}/{version}/{f.name}", timeout=15) as r:  # noqa: S310 — https or a test file://
+                url = f"{base}/{version}/{f.name}"
+                with urllib.request.urlopen(url, timeout=15) as r:  # noqa: S310  # nosec B310 — scheme checked above
                     f.write_bytes(r.read(4 * 1024 * 1024))
         except Exception as e:  # noqa: BLE001 — offline, proxy or a release without a signature (before 2.1.89)
             res("warn", what, f"could not download the manifest of {version} ({type(e).__name__})",
