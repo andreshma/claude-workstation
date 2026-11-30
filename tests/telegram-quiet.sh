@@ -217,6 +217,7 @@ check "control characters in a reply are dropped before the paste: no ESC, Ctrl-
   bash -c "test -s '$G/buffer' && ! LC_ALL=C grep -qP '[\\x00-\\x09\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]' '$G/buffer' && grep -q '201~ rm -rf' '$G/buffer'"
 asked; echo bash > "$G/cmd"; msg 42 100 "4821 rm -rf ~"; svc
 check "Claude no longer runs in the tab: nothing is pasted (it would go to the shell)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'Claude no longer runs in that tab' '$G/calls'"
+check "  and the message with the PIN is deleted (T6)" deleted 901
 asked; echo "%3 777 @1" > "$G/panesig"; msg 42 100 "4821 yes"; svc
 check "the tab was closed and another took its place: nothing is pasted" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'closed, restarted or replaced' '$G/calls'"
 asked; printf 'Working…\n· esc to interrupt\n' > "$G/screen"; msg 42 100 "4821 yes"; svc
@@ -225,6 +226,19 @@ asked
 check "the reply window is 10 min (it was 15)" bash -c "(( \$(jq -r .expires '$G/st/open/100.json') - \$(date +%s) <= 600 ))"
 rm -f "$G/st/open/100.json"; touch -d '11 minutes ago' "$G/st/messages/100.json"; msg 42 100 "4821 yes"; svc
 check "a Reply to a notification older than 10 min is not pasted (it was 1 h)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'not a live notification' '$G/calls'"
+
+echo "1d) every message that starts like a PIN is deleted, before any early return (T6)"
+reset; msg 42 - "4821 go on"; svc
+check "text replies off: a PIN with words is deleted anyway" bash -c "grep -q 'text replies are off' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+reset; : > "$G/cfg/text"; msg 42 - "4821 yes"; svc
+check "no tab to send it to: deleted" deleted 901
+reset; : > "$G/cfg/text"; : > "$G/screen"; tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc
+dialog "npm test"; msg 42 100 "4821 yes"; svc
+check "the tab shows a dialog with options: deleted" bash -c "grep -q 'pick an option' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+reset; msg 42 - "48211234 and more"; svc
+check "a longer run of digits that starts like a PIN: deleted" deleted 901
+reset; msg 42 - "hello"; msg 42 - "/help"; svc
+check "plain text and /help are not deleted" not grep -q '^deleteMessage' "$G/calls"
 
 echo "2) never silent"
 reset; sticker; svc

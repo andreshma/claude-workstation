@@ -38,6 +38,9 @@ All notable changes to this project are documented here. The format is based on
   `git diff --ext-diff`/`--textconv`, `--files0-from` and `tail -f`. A command with a control character gets no
   button, and a text reply has ESC, Ctrl-U and the other control characters removed before it is pasted, so it
   cannot end the bracketed paste early.
+- **Telegram: every message that starts like a PIN is deleted first (T6, ADR 0026).** Some paths returned before
+  deleting it (text replies off, no tab to send to, a dialog on screen), so the PIN stayed in the chat. A message that
+  starts with 4 to 6 digits (or `pin` and digits) is now deleted before anything else is decided.
 
 ### Fixed
 

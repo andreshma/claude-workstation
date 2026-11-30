@@ -187,6 +187,9 @@ run_needs_pin() { [[ ! -f "$CFG/run-no-pin" && ! -f "$CFG/ejecutar-sin-pin" ]]; 
 
 # A bare PIN: 4 to 6 digits, optionally after "pin" / "PIN:", and nothing else but spaces or punctuation.
 BARE_PIN_RE='^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?([0-9]{4,6})[[:space:][:punct:]]*$'
+# Anything that starts like a PIN (4 to 6 digits, optionally after "pin"): deleted from the chat before anything else
+# is decided (T6, ADR 0026), so no early return can leave a PIN in the chat.
+PIN_SHAPED_RE='^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?[0-9]{4,6}'
 # A message that starts with a PIN and goes on with words ("1234 ok"); the PIN counts, the words do not.
 PIN_FIRST_RE='^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?([0-9]{4,6})([^0-9]|$)'
 del_msg() { tg deleteMessage "$(jq -nc --arg c "$CHAT" --arg m "$1" '{chat_id: $c, message_id: ($m | tonumber)}')" >/dev/null; }
@@ -227,7 +230,8 @@ pin_request_for() {   # <message id> → the request whose prompt or notificatio
 
 #######################################
 # A message from you. In this order:
-#   1. the emergency stop is on → nothing is done (the message is deleted if it may hold your PIN);
+#   0. a message that starts like a PIN is deleted from the chat, whatever happens next (T6);
+#   1. the emergency stop is on → nothing is done (the message is also deleted if it holds 4 digits anywhere);
 #   2. a bare PIN (or a PIN followed by words, as a Reply to a PIN request) → handle_pin: it never goes to the text
 #      path and is never counted as a wrong text reply;
 #   3. anything else as a Reply to a PIN request → the exact format expected;
@@ -245,8 +249,10 @@ handle_message() {
     return
   fi
   log_event message "from=$from reply_to=${a:-none} length=${#txt}"
+  local gone=0
+  if [[ "$txt" =~ $PIN_SHAPED_RE ]]; then del_msg "$mid"; gone=1; fi
   if [[ -e "$STOPMARK" ]]; then
-    [[ "$txt" =~ [0-9]{4} ]] && del_msg "$mid"
+    (( gone )) || { [[ "$txt" =~ [0-9]{4} ]] && del_msg "$mid"; }
     log_event command_blocked "stop-all message"
     say stop "⛔ The emergency stop is on: nothing is run or answered from the phone. On the PC: ws-stop-all --clear, then ws-telegram on."
     return
@@ -287,7 +293,7 @@ help_text() {
 handle_pin() {
   local a="$1" mid="$2" digits="$3" rf="" kind ch rest pm f fails
   local -a live=()
-  del_msg "$mid"   # removes the PIN from the chat
+  # The message was deleted by handle_message already (it starts like a PIN).
   [[ -n "$a" ]] && rf="$(pin_request_for "$a")"
   if [[ -z "$rf" ]]; then
     mapfile -t live < <(live_pin_requests)
@@ -362,13 +368,12 @@ text_reply() {
   fi
   if [[ -z "$oq" ]]; then
     log_event text_no_target "a=${a:-none}"
-    [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
     if [[ -n "$a" ]]; then say no-target "Nothing was sent: that message is not a live notification of a Claude tab (they last 10 min). Reply to the tab's latest notification: your PIN, a space and the answer." "$mid"
     else say no-target "Nothing was sent: I do not know which tab it is for. Use Reply (swipe the message to reply) on the tab's notification: your PIN, a space and the answer (e.g. 123456 yes, go ahead)." "$mid"; fi
     return
   fi
   if (( $(date +%s) > $(load_state "$oq" | jq -r '.expires // 9999999999') )); then
-    rm -f "$oq"; log_event text_rejected "expired"; [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
+    rm -f "$oq"; log_event text_rejected "expired"
     say text-expired "Nothing was sent: that question expired (10 min). Check on the PC." "$mid"; return
   fi
   p="$(load_state "$oq" | jq -r .pane)"
@@ -377,7 +382,6 @@ text_reply() {
   # Only a real Claude dialog (with the ❯ cursor on an option); a numbered list in the answer does not count.
   if screen "$p" | tail -n 25 | grep -qE '^[[:space:]│]*❯[[:space:]]*[0-9]+\.'; then
     log_event text_rejected "dialog with options in $p"
-    [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
     say text-dialog "Nothing was sent: in that tab Claude is waiting for you to pick an option. Use the buttons of its notification; a 🔐 button then asks for your PIN (send only the PIN)." "$mid"
     return
   fi
@@ -396,7 +400,7 @@ text_reply() {
     say text-busy "Nothing was sent: Claude is working in that tab again (answered on the PC?). Wait for its next notification." "$mid"; return
   fi
   if ! load_pin; then
-    log_event text_rejected "no PIN in the service"; [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
+    log_event text_rejected "no PIN in the service"
     say pin-unavailable "Nothing was sent: the service has no PIN ($PIN_REASON). On the PC: ws-telegram status." "$mid"; return
   fi
   # PIN first: "4821 use an opaque cursor"
@@ -406,7 +410,6 @@ text_reply() {
     return
   fi
   if [[ "${BASH_REMATCH[2]}" != "$PIN" ]]; then
-    del_msg "$mid"
     f="$ST/pin-fails"; find "$f" -mmin +60 -delete 2>/dev/null; echo x >> "$f"; fails="$(wc -l < "$f")"
     log_event pin_wrong "$fails"
     pin_strike && return
@@ -419,9 +422,8 @@ text_reply() {
   fi
   # T5: control characters are dropped (ESC, Ctrl-U, C1; a bracketed-paste end \e[201~ cannot close the paste early).
   rest="$(printf '%s' "${BASH_REMATCH[3]:0:2000}" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g')"
-  [[ -n "${rest//[[:space:]]/}" ]] || { del_msg "$mid"; log_event text_rejected "empty"; say text-format "Nothing was sent: the answer was empty." "$mid"; return; }
-  rm -f "$oq" "$ST/pin-fails"   # single use
-  del_msg "$mid"   # removes the PIN from the chat
+  [[ -n "${rest//[[:space:]]/}" ]] || { log_event text_rejected "empty"; say text-format "Nothing was sent: the answer was empty." "$mid"; return; }
+  rm -f "$oq" "$ST/pin-fails"   # single use (the message with the PIN was deleted by handle_message)
   target "$p"
   local tmp; tmp="$(mktemp)"; printf '[Reply from Telegram] %s' "$rest" > "$tmp"
   "${T_CMD[@]}" load-buffer -b ws-tg "$tmp" && "${T_CMD[@]}" paste-buffer -p -d -b ws-tg -t "$T_TGT"; rm -f "$tmp"
