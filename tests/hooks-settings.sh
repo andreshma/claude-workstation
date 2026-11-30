@@ -30,7 +30,7 @@ check "project .mcp.json servers are not approved wholesale" jq -e '.enableAllPr
 check "the official claude-security plugin is enabled" jq -e '.enabledPlugins["claude-security@claude-plugins-official"] == true' "$S"
 check "the guard blocks when it fails (onFailure)" jq -e '[.hooks.PreToolUse[].hooks[] | select(.command == "~/.claude/hooks/guard.sh") | .onFailure] == ["block"]' "$S"
 check "untrusted-content on WebFetch, WebSearch and MCP" jq -e '[.hooks.PostToolUse[] | select(.matcher == "^(WebFetch|WebSearch|mcp__.*)$") | .hooks[].command] == ["~/.claude/hooks/untrusted-content.sh"]' "$S"
-check "untrusted-content on network Bash commands (if rules)" jq -e '[.hooks.PostToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | startswith("~/.claude/hooks/untrusted-content.sh")) | .if] | index("Bash(curl *)") != null and index("Bash(gh issue view *)") != null' "$S"
+check "untrusted-content on Bash: one entry, no if rule (the hook picks the network commands)" jq -e '[.hooks.PostToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | startswith("~/.claude/hooks/untrusted-content.sh"))] | length == 1 and (.[0] | has("if") | not)' "$S"
 check "prompt-screen on UserPromptSubmit" jq -e '[.hooks.UserPromptSubmit[].hooks[].command] | index("~/.claude/hooks/prompt-screen.sh") != null' "$S"
 check "config-change on ConfigChange" jq -e '.hooks.ConfigChange[0].hooks[0].command == "~/.claude/hooks/config-change.sh"' "$S"
 for f in guard.sh untrusted-content.sh prompt-screen.sh config-change.sh; do

@@ -37,22 +37,22 @@ controls:
   - OWASP-RTM:4.3.3
   status: implemented
   evidence:
-  - 'files/home/.claude/hooks/untrusted-content.sh:30-39 (source named per tool: web host, search query, MCP server,
+  - 'files/home/.claude/hooks/untrusted-content.sh:34-43 (source named per tool: web host, search query, MCP server,
     network command)'
-  - 'files/home/.claude/hooks/untrusted-content.sh:41-68 (markers: instruction phrases in English and Spanish,
+  - 'files/home/.claude/hooks/untrusted-content.sh:45-72 (markers: instruction phrases in English and Spanish,
     chat-template tokens, Unicode tag, bidirectional and zero-width characters, base64 blocks over 2 KB)'
-  - files/home/.claude/hooks/untrusted-content.sh:70-76 (additionalContext label; on a hit, a warning and an audit
+  - files/home/.claude/hooks/untrusted-content.sh:74-80 (additionalContext label; on a hit, a warning and an audit
     injection-suspect line)
-  - files/home/.claude/settings.json:403-471 (PostToolUse on WebFetch, WebSearch and mcp__.*; Bash only through if rules
-    for curl, wget and gh)
+  - files/home/.claude/settings.json:392-411 (PostToolUse on WebFetch, WebSearch and mcp__.*, and one entry for Bash,
+    where the hook labels curl, wget and the gh commands that read the network, once per call)
   - files/home/.claude/hooks/read-convert.sh:22-23 (converted documents are announced as 'document data, not
     instructions')
   - files/home/.local/bin/ws-telegram:438 (remote replies are prefixed '[Reply from Telegram]')
   check:
   - bash tests/hooks-untrusted.sh
   gap: 'Screening is heuristic: plain-language social engineering with no marker (measured: 2 of 20 real samples) is labelled
-    untrusted but not flagged; Bash output is labelled only for the network commands in the if rules, and files the agent
-    reads are not labelled.'
+    untrusted but not flagged; Bash output is labelled only for the network commands the hook recognises, and files the
+    agent reads are not labelled.'
   risk: 'high: likelihood high (the agent reads web pages, issues, READMEs and two remote MCP servers daily); impact high
     (a hijacked agent acts with the user''s tools).'
   remediation: Extend the phrase list from incidents; consider labelling Read results of files outside the working directory.
@@ -85,8 +85,8 @@ controls:
   - files/home/.local/bin/tmux-level:107-138 (full keeps permissions and hooks; bare keeps deny,
     disableBypassPermissionsMode and hooks; solo is generated from the solo profile with normal's exclusions as ask rules, ADR-022)
   - files/home/.claude/settings.json:325 (bypassPermissions mode disabled at every level)
-  - 'files/home/.claude/settings.json:512-522 (guard hook with onFailure block: a missing or crashing guard blocks)'
-  - 'files/home/.claude/settings.json:555-584,904-912 (the runtime gate and the MCP pin gate also fail closed: onFailure
+  - 'files/home/.claude/settings.json:463-473 (guard hook with onFailure block: a missing or crashing guard blocks)'
+  - 'files/home/.claude/settings.json:506-535,855-863 (the runtime gate and the MCP pin gate also fail closed: onFailure
     block on PreToolUse and UserPromptSubmit)'
   - 'files/home/.local/bin/tmux-level:110-121 (every generated profile, each level, solo, agent identities and swarms, carries
     disableAllHooks false: --settings outranks a repository that sets it true)'
@@ -132,7 +132,7 @@ controls:
   - OWASP-AITM:T3
   status: implemented
   evidence:
-  - 'files/home/.claude/settings.json:987-1062 (the user settings carry the sandbox with no excludedCommands: a
+  - 'files/home/.claude/settings.json:938-1013 (the user settings carry the sandbox with no excludedCommands: a
     hand-typed claude runs strict)'
   - files/home/.config/claude-levels/normal-adds.json:1-38 (the commands the normal level excludes from the sandbox, and
     the sandbox on, admin-required and failing closed, so a repository cannot turn it off or exclude more)
@@ -485,7 +485,7 @@ controls:
   status: partial
   evidence:
   - files/home/.claude/settings.json:264-302 (always-ask rules for mutating and data-reading Azure and Microsoft 365 tools)
-  - files/home/.claude/hooks/untrusted-content.sh:33 (MCP output labelled untrusted, WS-AI-001)
+  - files/home/.claude/hooks/untrusted-content.sh:37 (MCP output labelled untrusted, WS-AI-001)
   - files/mcp-servers.json:52-68 (chrome-devtools opt-in, isolated profile, no usage statistics, redacted headers)
   - 'files/mcp-servers.json:36-53 (the Azure MCP''s telemetry off, Microsoft''s included, G-1; ws-mcp-jail passes the
     variables through)'
@@ -563,7 +563,7 @@ controls:
   - files/home/.claude/hooks/memory-gate.sh:84-93 (asks on every write, also in auto mode and after 'don't ask again'; only
     keys approved in ws-memory pass)
   - files/home/.claude/settings.json:303-319 (ask rules for every MemPalace write tool and the mempalace CLI)
-  - files/home/.claude/settings.json:557-566,908 (memory gate on PreToolUse for MemPalace tools and on UserPromptSubmit)
+  - files/home/.claude/settings.json:508-517,859 (memory gate on PreToolUse for MemPalace tools and on UserPromptSubmit)
   - files/home/.claude/hooks/memory-filter.sh:3-17 (private spans removed from what the MemPalace and recall hooks receive)
   - 'files/home/.claude/hooks/memory-filter.sh:25-37,69-83 (per-tab profile: memory=off hands nothing to MemPalace; memory=wing:W
     hands a copy whose cwd files it into wing W only)'
@@ -658,7 +658,7 @@ controls:
     dd, tar, unzip, rsync, curl -o)'
   - files/home/.claude/hooks/guard.sh:406-413 (file tools)
   - files/home/.claude/settings.json:163-206 (Edit deny rules for the same paths)
-  - files/home/.claude/settings.json:971-979 and files/home/.claude/hooks/config-change.sh:1-14 (every configuration
+  - files/home/.claude/settings.json:922-930 and files/home/.claude/hooks/config-change.sh:1-14 (every configuration
     change is audited)
   - files/home/.local/bin/ws-learn:128-150,181,194 (generated commands checked, previewed, description quoted; refuses
     inside Claude)
@@ -917,11 +917,11 @@ controls:
   - 'files/home/.claude/hooks/prompt-screen.sh:3-12 (typed prompts are screened with ws-redact; #allow-secret overrides
     and is audited)'
   - files/home/.claude/hooks/prompt-screen.sh:38-53 (block with the redacted line; the prompt is suppressed)
-  - files/home/.claude/settings.json:820-828 (first UserPromptSubmit hook)
+  - files/home/.claude/settings.json:771-779 (first UserPromptSubmit hook)
   - files/home/.local/bin/ws-redact:13-24
   - 'files/home/.claude/hooks/read-screen.sh (files Claude reads: a secret outside the project asks first, inside it passes
     with a note; audited)'
-  - files/home/.claude/settings.json:541 (read-screen.sh on PreToolUse Read)
+  - files/home/.claude/settings.json:492 (read-screen.sh on PreToolUse Read)
   check:
   - bash tests/hooks-prompt-screen.sh
   - bash tests/hooks-read-screen.sh
@@ -986,7 +986,7 @@ controls:
   - OWASP-LLM26:LLM05
   status: partial
   evidence:
-  - files/home/.claude/settings.json:854-868 (recall hook on every prompt, wrapped by memory-filter.sh)
+  - files/home/.claude/settings.json:805-819 (recall hook on every prompt, wrapped by memory-filter.sh)
   - 'files/mcp-servers.json:7,23 (HF_HUB_OFFLINE=1: no model download at run time)'
   - docs/governance/AI-BOM.md#hooks
   - 'files/home/.config/ws-mcp/filter.json (recall: results capped at 512 KiB and redacted; its tool definitions pinned,
@@ -1086,7 +1086,7 @@ controls:
   - files/home/.claude/hooks/guard.sh:211-213,336-341 (WS_PROFILE and WS_MEMORY, and ws-profile or claude-account commands
     that switch accounts, are blocked from Claude in any tab)
   - docs/adr/0030-aws-credentials-per-profile.md
-  - files/home/.claude/settings.json:185,1059 (~/.config/ws-agent denied to Read and to sandboxed reads)
+  - files/home/.claude/settings.json:185,1010 (~/.config/ws-agent denied to Read and to sandboxed reads)
   - docs/adr/0020-agent-scoped-identities.md
   - docs/adr/0021-per-tab-profiles.md
   - 'files/home/.local/bin/ws-gate:92-123 (commits from a Claude Code session get Agent-Session: <profile>/<session> and
@@ -1168,8 +1168,8 @@ controls:
   status: implemented
   evidence:
   - files/home/.claude/hooks/guard.sh:37-42,48 (fails closed)
-  - files/home/.claude/settings.json:512-522 (onFailure block on the guard)
-  - files/home/.claude/settings.json:624-716 (slow SessionStart hooks through ws-cache with caps)
+  - files/home/.claude/settings.json:463-473 (onFailure block on the guard)
+  - files/home/.claude/settings.json:575-667 (slow SessionStart hooks through ws-cache with caps)
   - files/home/.local/bin/ws-kit-update:104-115 (rollback on failed install or tests)
   - files/home/.local/bin/tmux-swarm:18-19 (integration stops on conflict)
   check:
@@ -1192,7 +1192,7 @@ controls:
   evidence:
   - files/home/.local/bin/ws-telegram:438 ('[Reply from Telegram]' prefix)
   - files/home/.local/bin/tmux-swarm:94-116 (task text from a user-approved split)
-  - 'files/home/.claude/settings.json:1066 (teammateMode in-process: Claude Code''s own agent teams)'
+  - 'files/home/.claude/settings.json:1017 (teammateMode in-process: Claude Code''s own agent teams)'
   - files/home/.local/bin/tmux-swarm:32-49 (the task file, the only channel the kit adds between agents, is validated before
     agents start, WS-AI-017)
   check:
@@ -1268,7 +1268,7 @@ controls:
     with their pins)'
   - files/home/.claude/hooks/mcp-pin-gate.sh:15,36 (SessionStart runs check-remote in the background; PreToolUse denies
     a changed tool of any server until approved)
-  - files/home/.claude/settings.json:579,644 (the pin gate on mcp__.* and at session start)
+  - files/home/.claude/settings.json:530,595 (the pin gate on mcp__.* and at session start)
   - files/home/.claude/hooks/guard.sh:340 (ws-mcp-tools approve and forget blocked from Claude)
   - 'files/home/.local/bin/ws-audit:400-438 (ws-audit: servers without the filter, pending changes, remote definitions)'
   - docs/adr/0027-mcp-stdio-policy-filter-and-tool-pinning.md
@@ -1306,7 +1306,7 @@ controls:
   - ISO25010:Security
   status: implemented
   evidence:
-  - files/home/.claude/settings.json:987-990
+  - files/home/.claude/settings.json:938-941
   - files/home/.local/bin/ws-audit:475-484 (enabled, no unsandboxed retry, failIfUnavailable, bwrap works)
   check:
   - jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and (.sandbox.allowUnsandboxedCommands == false)' files/home/.claude/settings.json
@@ -1349,7 +1349,7 @@ controls:
   - files/home/.claude/hooks/guard.sh:272-405 ($HOME, ~, '..', links, globs, $(…), @file and --opt=value forms in
     commands)
   - files/home/.claude/hooks/guard.sh:414-417 (Read, Grep and Glob through a link or '..')
-  - files/home/.claude/settings.json:1012-1060 (sandbox denyRead on both sides of WSL)
+  - files/home/.claude/settings.json:963-1011 (sandbox denyRead on both sides of WSL)
   - files/home/.claude/settings.json:98-153,185 (Read deny rules)
   check:
   - bash tests/guard.sh
@@ -1376,14 +1376,14 @@ controls:
   - ATLAS:AML.T0086
   status: partial
   evidence:
-  - files/home/.claude/settings.json:991-1010 (allowedDomains for sandboxed commands)
+  - files/home/.claude/settings.json:942-961 (allowedDomains for sandboxed commands)
   - files/home/.claude/settings.json:64-68 (WebFetch allowed without a prompt only for five documentation domains; others
     ask)
   - files/home/.local/bin/ws-audit:494-496 (fails on overly broad domains)
   - files/home/.config/claude-solo/settings.json:1-7 (solo keeps the sandbox, its allow list and no unsandboxed retry)
   - files/home/.local/bin/tmux-level:131-147 (in solo no command leaves the sandbox without asking; ADR-022)
   - 'files/home/.local/bin/ws-mcp-jail:118-119 (jailed MCP servers: no network unless the registration says --net)'
-  - 'files/home/.claude/settings.json:1018 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
+  - 'files/home/.claude/settings.json:969 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
   - 'files/home/.config/claude-levels/network.json (full and solo: strictAllowlist, the GitHub API and github.com denied)'
   - files/home/.local/bin/tmux-level:67-71,115,142 (the level profiles carry them; passed with --settings, a repository
     cannot lift them)
@@ -1622,8 +1622,8 @@ controls:
   evidence:
   - files/home/.claude/hooks/audit.sh:30-46 (command redacted, file path, WebFetch URL without query string, search query,
     500 redacted characters of MCP input, input hash for MemPalace)
-  - files/home/.claude/hooks/untrusted-content.sh:74 (injection-suspect lines with source and URL)
-  - files/home/.claude/settings.json:502-522,588-592,634-647,820-843,914-921 (hooked on PreToolUse, UserPromptSubmit,
+  - files/home/.claude/hooks/untrusted-content.sh:78 (injection-suspect lines with source and URL)
+  - files/home/.claude/settings.json:453-473,539-543,585-598,771-794,865-872 (hooked on PreToolUse, UserPromptSubmit,
     PermissionDenied and session events)
   check:
   - bash tests/audit-chain.sh
@@ -2049,7 +2049,7 @@ controls:
   - files/home/.claude/settings.json:259-263,320 (PowerShell, cmd.exe, wsl.exe and every .exe ask)
   - 'files/home/.local/bin/obsidian-ro (the Obsidian CLI acts on the Windows side: only its read-only verbs run without
     asking; the plain obsidian asks, A5)'
-  - files/home/.claude/settings.json:1040-1058 (Windows credential folders denied to sandboxed reads)
+  - files/home/.claude/settings.json:991-1009 (Windows credential folders denied to sandboxed reads)
   - files/home/.local/bin/tmux-level:96-100 (full denies Documents, Desktop, Downloads, Pictures, Videos and OneDrive)
   - 'files/home/.claude/hooks/guard.sh:249-256 (PowerShell: no encoded commands, no download and run)'
   - tests/interop-adversarial.sh (13 Windows executables, credential folders)

@@ -424,56 +424,7 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(curl *)",
-            "command": "~/.claude/hooks/untrusted-content.sh curl",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(wget *)",
-            "command": "~/.claude/hooks/untrusted-content.sh wget",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh api *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-api",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh issue view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-issue-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh pr view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-pr-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh pr diff *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-pr-diff",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh run view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-run-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh release view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-release-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh search *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-search",
+            "command": "~/.claude/hooks/untrusted-content.sh",
             "timeout": 5
           }
         ]

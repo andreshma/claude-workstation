@@ -130,6 +130,13 @@ All notable changes to this project are documented here. The format is based on
   `unshare -U` to regain capabilities and reach the kernel interfaces they open. `--probe` exits 2, and the server is
   not started (exit 125, fail closed), with a bubblewrap older than 0.8 (Ubuntu 22.04 ships 0.6); `ws-audit` says so.
 
+### Fixed
+
+- The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
+  gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
+  itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local
+  commands leave the hook before it starts jq.
+
 ## [4.1.0] - 2026-11-30
 
 This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and
