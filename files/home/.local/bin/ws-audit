@@ -262,7 +262,8 @@ MANAGED = Path(os.environ.get("WS_MANAGED_DIR") or "/etc/claude-code")
 def managed_settings(d: Path = MANAGED) -> None:
     """Managed policy (WS-AI-002): the organization's managed-settings.json and the drop-ins of managed-settings.d,
     including the kit's 50-ws-kit.json (install.sh --managed). Each must be valid JSON, root-owned and not writable by
-    you; the kit's drop-in must keep its floor (bypass mode off, the root-owned guard failing closed)."""
+    you; the kit's drop-in must keep its floor (bypass mode off, disableAllHooks false, the root-owned guard failing
+    closed)."""
     files = [d / "managed-settings.json", *sorted((d / "managed-settings.d").glob("*.json"))]
     present = [f for f in files if f.is_file()]
     if not present:
@@ -290,16 +291,21 @@ def managed_settings(d: Path = MANAGED) -> None:
     m = jload(kit)
     hooks = [h for g in m.get("hooks", {}).get("PreToolUse", []) for h in g.get("hooks", [])]
     guard = [h for h in hooks if h.get("command") == str(d / "hooks/guard.sh") and h.get("onFailure") == "block"]
-    floor = m.get("permissions", {}).get("disableBypassPermissionsMode") == "disable" and bool(guard)
+    # disableAllHooks false at the managed level outranks every other source, so no repository can turn the user
+    # hooks off either (Claude Code settings reference, disableAllHooks).
+    floor = (m.get("permissions", {}).get("disableBypassPermissionsMode") == "disable" and bool(guard)
+             and m.get("disableAllHooks") is False)
     res("ok" if floor else "fail", "the kit's managed drop-in keeps its floor",
-        "" if floor else "bypass mode not disabled, or the guard hook is missing or does not fail closed",
+        "" if floor else "bypass mode not disabled, disableAllHooks not false, or the guard hook is missing or does "
+        "not fail closed",
         "Reinstall it: sudo bash install.sh --managed.")
-    g = d / "hooks/guard.sh"
-    mine = H / ".claude/hooks/guard.sh"
-    same = g.is_file() and mine.is_file() and g.read_bytes() == mine.read_bytes()
-    res("ok" if same else "warn", "managed guard.sh matches the kit's",
-        "" if same else f"{g} is missing or older than {mine}",
-        "After a kit update that changes guard.sh: sudo bash install.sh --managed.")
+    for name in ("guard.sh", "ws-runtime-gate.sh"):
+        g = d / "hooks" / name
+        mine = H / ".claude/hooks" / name
+        same = g.is_file() and mine.is_file() and g.read_bytes() == mine.read_bytes()
+        res("ok" if same else "warn", f"managed {name} matches the kit's",
+            "" if same else f"{g} is missing or older than {mine}",
+            f"After a kit update that changes {name}: sudo bash install.sh --managed.")
 
 
 def mcp_registration() -> None:

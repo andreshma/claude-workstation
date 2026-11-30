@@ -86,7 +86,12 @@ controls:
     disableBypassPermissionsMode and hooks; solo is generated from the solo profile with normal's exclusions as ask rules, ADR-022)
   - files/home/.claude/settings.json:325 (bypassPermissions mode disabled at every level)
   - 'files/home/.claude/settings.json:512-522 (guard hook with onFailure block: a missing or crashing guard blocks)'
-  - 'files/etc/claude-code/managed-settings.json (managed drop-in: deny floor, guard as root, bypass disabled)'
+  - 'files/home/.claude/settings.json:555-584,904-912 (the runtime gate and the MCP pin gate also fail closed: onFailure
+    block on PreToolUse and UserPromptSubmit)'
+  - 'files/home/.local/bin/tmux-level:107-115 (every generated profile, each level, solo, agent identities and swarms, carries
+    disableAllHooks false: --settings outranks a repository that sets it true)'
+  - 'files/etc/claude-code/managed-settings.json (managed drop-in: deny floor, disableAllHooks false, guard and runtime
+    gate as root failing closed, bypass disabled)'
   - install.sh:237-275 (install.sh --managed installs it to /etc/claude-code/managed-settings.d/50-ws-kit.json)
   - files/home/.local/bin/ws-audit:260-303 (reads managed-settings.json and every drop-in of managed-settings.d, the
     kit's 50-ws-kit.json included; fails on invalid JSON, a file not owned by root or a drop-in that lost its floor)
@@ -1418,7 +1423,9 @@ controls:
   evidence:
   - files/home/.claude/hooks/guard.sh:183-270 (push, gate bypass, Co-authored-by, download and run, secrets, production,
     PowerShell, git hooks, agent identity)
-  - tests/guard.sh (302 cases)
+  - 'files/home/.claude/hooks/guard.sh:188-191 (the same checks for every tool that runs a shell command: Bash, Monitor,
+    PowerShell and any other non-MCP tool whose input carries a command)'
+  - tests/guard.sh (350 cases)
   check:
   - bash tests/guard.sh
   gap: 'Regular expressions over the command line: indirection (scripts, aliases, eval, bash -c with quoted payload) passes,

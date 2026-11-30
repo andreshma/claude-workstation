@@ -181,7 +181,7 @@ pipeline order is in [architecture.md](../architecture.md).
 | `guard.sh` | PreToolUse; onFailure `block` | - |
 | `intent-route.sh` | UserPromptSubmit | - |
 | `lint-on-edit.sh` | PostToolUse (`Edit\|Write\|MultiEdit`) | 30 |
-| `mcp-pin-gate.sh` | PreToolUse (`mcp__.*`); SessionStart | 5 |
+| `mcp-pin-gate.sh` | PreToolUse (`mcp__.*`); SessionStart; onFailure `block` | 5 |
 | `memory-filter.sh` → `win-hook.sh` → `mempalace.exe` | SessionEnd; SessionStart; Stop; PreCompact | 20, 30, 45 |
 | `memory-filter.sh` → `win-hook.sh` → `python.exe` → `recall_hook.py` | UserPromptSubmit | 5 |
 | `memory-gate.sh` | PreToolUse (`mcp__.*mempalace.*`); UserPromptSubmit | 5, 10 |
@@ -194,8 +194,8 @@ pipeline order is in [architecture.md](../architecture.md).
 | `ws-cache` → `pwsh.exe` → `mempalace-health.ps1` | SessionStart | 25 |
 | `ws-cache` → `pwsh.exe` → `start-recall.ps1` | SessionStart | 10 |
 | `ws-routing.sh` | UserPromptSubmit | 5 |
-| `ws-runtime-gate.sh` | PreToolUse; UserPromptSubmit | 5 |
-| `ws-sandbox-notice.sh` | PostToolUse (`Bash`); PostToolUseFailure (`Bash`) | 5 |
+| `ws-runtime-gate.sh` | PreToolUse; UserPromptSubmit; onFailure `block` | 5 |
+| `ws-sandbox-notice.sh` | PostToolUse (`Bash\|Monitor\|PowerShell`); PostToolUseFailure (`Bash\|Monitor\|PowerShell`) | 5 |
 | `ws-traces.sh` | Notification; PermissionDenied; PostToolUse; PostToolUseFailure; PreCompact; PreToolUse; SessionEnd; SessionStart; Stop; StopFailure; SubagentStart; SubagentStop; UserPromptSubmit | 5 |
 <!-- ai-bom:end hooks -->
 

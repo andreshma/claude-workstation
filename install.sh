@@ -19,8 +19,9 @@
 #   --mcp-accept NAME  re-pins a local MCP executable whose sha256 changed, after you reviewed the change
 #   --mcp-refresh      re-registers the kit's MCP servers whose registered definition differs from mcp-servers.json
 #   --managed          installs ONLY the managed policy (ADR-013, WS-AI-002) with sudo: the drop-in
-#                      /etc/claude-code/managed-settings.d/50-ws-kit.json (deny floor, guard failing closed, bypass
-#                      mode off), a root-owned copy of guard.sh in /etc/claude-code/hooks/ and the credential list;
+#                      /etc/claude-code/managed-settings.d/50-ws-kit.json (deny floor, guard and emergency-stop gate
+#                      failing closed, disableAllHooks false, bypass mode off), root-owned copies of guard.sh and
+#                      ws-runtime-gate.sh in /etc/claude-code/hooks/ and the credential list;
 #                      it prints every command first and asks; with --dry-run it only prints them. Never automatic.
 #   --mcp-allowlist    with --managed, also the drop-in 55-ws-mcp-allow.json (ADR-024, WS-AI-010): allowedMcpServers
 #                      generated from mcp-servers.json (each server by its exact command or URL) and
@@ -239,7 +240,10 @@ mcp_verify() {
 #######################################
 # --managed: the managed policy, installed as root so that neither the agent nor your own files can change it. It is
 # a drop-in in managed-settings.d (an organization's managed-settings.json, if there is one, is left alone: Claude
-# Code merges the drop-ins after it), the root-owned guard.sh that the policy runs and the credential list it reads.
+# Code merges the drop-ins after it), the root-owned guard.sh and ws-runtime-gate.sh that the policy runs and the
+# credential list the guard reads. audit.sh is not in it on purpose: a second copy would write every audit line twice
+# (ws-anomaly counts them), and the drop-in's «disableAllHooks: false» already keeps the user hooks, audit.sh
+# included, from being turned off by any repository or user file.
 # Every sudo command is printed first and runs only after you say yes; DRY only prints them.
 #######################################
 MANAGED_DIR=/etc/claude-code
@@ -248,6 +252,7 @@ managed_steps() {   # managed_steps <runner> — the commands, each passed to <r
   "$1" install -d -o root -g root -m 755 "$d" "$d/hooks" "$d/managed-settings.d"
   "$1" install -o root -g root -m 644 "$src" "$d/managed-settings.d/50-ws-kit.json"
   "$1" install -o root -g root -m 755 "$FILES/.claude/hooks/guard.sh" "$d/hooks/guard.sh"
+  "$1" install -o root -g root -m 755 "$FILES/.claude/hooks/ws-runtime-gate.sh" "$d/hooks/ws-runtime-gate.sh"
   "$1" install -o root -g root -m 644 "$FILES/.local/lib/ws-credential-paths.txt" "$d/ws-credential-paths.txt"
   if (( MCP_ALLOW )); then "$1" install -o root -g root -m 644 "$RENDER/55-ws-mcp-allow.json" "$d/managed-settings.d/55-ws-mcp-allow.json"; fi
 }
@@ -274,7 +279,7 @@ install_managed() {
   [[ "$r" =~ ^[yY]([eE][sS])?$ ]] || { log "Nothing changed."; return 0; }
   managed_steps run_cmd || die "a sudo command failed: check $MANAGED_DIR"
   log "Done. Restart Claude; /status shows the managed source and claude doctor lists anything it rejected."
-  log "After each kit update that changes guard.sh, run bash install.sh --managed again."
+  log "After each kit update that changes guard.sh or ws-runtime-gate.sh, run bash install.sh --managed again."
 }
 if (( MANAGED )); then install_managed; exit 0; fi
 
@@ -360,10 +365,12 @@ if (( ! DRY )) && [[ -x "$HOME/.local/bin/ws-profile" ]] && compgen -G "$HOME/.c
     "$HOME/.local/bin/ws-profile" setup "$n" | sed 's/^/  /' || warn "ws-profile setup $n did not finish: run it again"
   done
 fi
-# The managed copy of the guard is not updated by a normal install (it needs sudo): say so when it is stale.
-if [[ -f "$MANAGED_DIR/hooks/guard.sh" ]] && ! cmp -s "$MANAGED_DIR/hooks/guard.sh" "$FILES/.claude/hooks/guard.sh"; then
-  warn "$MANAGED_DIR/hooks/guard.sh is older than the kit's: run bash install.sh --managed"
-fi
+# The managed copies of the hooks are not updated by a normal install (it needs sudo): say so when one is stale.
+for h in guard.sh ws-runtime-gate.sh; do
+  if [[ -f "$MANAGED_DIR/hooks/guard.sh" ]] && ! cmp -s "$MANAGED_DIR/hooks/$h" "$FILES/.claude/hooks/$h"; then
+    warn "$MANAGED_DIR/hooks/$h is missing or older than the kit's: run bash install.sh --managed"
+  fi
+done
 if [[ -f "$KIT/files/windows/.wslconfig" ]]; then
   log "Windows: compare files/windows/.wslconfig with %UserProfile%\\.wslconfig by hand (it is not applied automatically)"
 fi

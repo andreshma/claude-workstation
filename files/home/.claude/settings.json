@@ -371,7 +371,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor|PowerShell",
         "hooks": [
           {
             "type": "command",
@@ -479,7 +479,7 @@
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor|PowerShell",
         "hooks": [
           {
             "type": "command",
@@ -557,7 +557,8 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/ws-runtime-gate.sh",
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },
@@ -577,7 +578,8 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/mcp-pin-gate.sh",
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       }
@@ -904,7 +906,8 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/ws-runtime-gate.sh",
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },

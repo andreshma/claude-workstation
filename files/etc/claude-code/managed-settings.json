@@ -141,6 +141,7 @@
     "disableBypassPermissionsMode": "disable"
   },
   "enableAllProjectMcpServers": false,
+  "disableAllHooks": false,
   "hooks": {
     "PreToolUse": [
       {
@@ -148,6 +149,28 @@
           {
             "type": "command",
             "command": "/etc/claude-code/hooks/guard.sh",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/etc/claude-code/hooks/ws-runtime-gate.sh",
+            "timeout": 5,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/etc/claude-code/hooks/ws-runtime-gate.sh",
+            "timeout": 5,
             "onFailure": "block"
           }
         ]

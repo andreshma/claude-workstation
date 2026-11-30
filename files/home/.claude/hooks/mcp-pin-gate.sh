@@ -8,7 +8,8 @@
 #   · PreToolUse: a call to a tool of a server with a pending, unapproved definition change is DENIED, with the
 #     review command, until the owner runs «ws-mcp-tools approve NAME» in a terminal (Menu → Settings)
 # The fast path (no pending change at all) starts no process. Fails open: without jq, or on anything it cannot read,
-# it lets the call through (the filter and the always-ask rules still apply).
+# it lets the call through (the filter and the always-ask rules still apply). The PreToolUse registration has
+# «onFailure: block»: a timeout or a crash of the hook itself denies the MCP call instead.
 # Usage: called by Claude Code (PreToolUse matcher mcp__.*; SessionStart with «start»).
 set -uo pipefail
 P="${XDG_STATE_HOME:-$HOME/.local/state}/ws-mcp/tools-pending"

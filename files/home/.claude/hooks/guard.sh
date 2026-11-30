@@ -44,6 +44,8 @@
 # RBAC, the sandbox and human review still rule.
 # Window for CLAUDE.md/commands/agents/skills (owner only, from a plain shell; the agent cannot write it):
 #   date -d '+30 min' +%s > ~/.config/ws-guard/allow-config-writes      (each allowed write is audited)
+# Shell commands are checked the same way whichever tool runs them: Bash, Monitor, PowerShell or any other non-MCP
+# tool whose input has a «command».
 # Usage: PreToolUse hook (hook JSON on stdin, exit 2 blocks). Tests: bash tests/guard.sh
 set -uo pipefail
 input="$(cat)"
@@ -183,6 +185,10 @@ prod_sub() {
   return 0
 }
 
+# Every tool that runs a shell command gets the same checks as Bash: Monitor (a background command, same permission
+# rules as Bash), PowerShell (tool_input.command, same fields as Bash) and any other built-in tool whose input carries a
+# command (code.claude.com/docs/en/tools-reference). MCP tools keep their own branch: a «command» there is a parameter.
+case "$tool" in Bash|mcp__*) ;; *) [[ -n "$cmd" ]] && tool=Bash ;; esac
 case "$tool" in
   Bash)
     # Without the quoted text: what remains are the words the shell executes.

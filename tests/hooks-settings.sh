@@ -4,7 +4,8 @@
 # managed policy template (files/etc/claude-code/managed-settings.json) and the hooks they register: valid JSON, the
 # deny rules for MCP/plugin registration and for the agent's own configuration, the credential list shared by the
 # sandbox and guard.sh, the hooks present and executable, the guard failing closed, the official security plugin
-# enabled, and the ConfigChange hook leaving an audit line. Temporary HOME, no tmux, no network.
+# enabled, the ConfigChange hook leaving an audit line, and disableAllHooks false in the managed template and in every
+# profile tmux-level generates. Temporary HOME, no tmux, no network.
 # Usage: bash tests/hooks-settings.sh
 set -uo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -68,6 +69,39 @@ check "the managed template carries the whole deny floor" \
 check "the managed template runs the root-owned guard and fails closed" \
   jq -e '.hooks.PreToolUse[0].hooks[0] == {type: "command", command: "/etc/claude-code/hooks/guard.sh", onFailure: "block"}' "$M"
 check "the managed template disables bypass mode" jq -e '.permissions.disableBypassPermissionsMode == "disable"' "$M"
+# Hooks cannot be switched off from a repository (A1): managed disableAllHooks false outranks every source, and the
+# emergency-stop gate runs from a root-owned copy too, failing closed on both events.
+check "the managed template sets disableAllHooks false" jq -e '.disableAllHooks == false' "$M"
+check "the managed template runs the root-owned runtime gate on tools and prompts, failing closed" \
+  jq -e '[.hooks.PreToolUse[], .hooks.UserPromptSubmit[] | .hooks[] | select(.command == "/etc/claude-code/hooks/ws-runtime-gate.sh" and .onFailure == "block")] | length == 2' "$M"
+check "the user runtime gate fails closed on tools and prompts (A13)" \
+  jq -e '[.hooks.PreToolUse[], .hooks.UserPromptSubmit[] | .hooks[] | select(.command == "~/.claude/hooks/ws-runtime-gate.sh") | .onFailure] == ["block", "block"]' "$S"
+check "the MCP pin gate fails closed on tool calls (A13)" \
+  jq -e '[.hooks.PreToolUse[] | select(.matcher == "mcp__.*") | .hooks[] | select(.command == "~/.claude/hooks/mcp-pin-gate.sh") | .onFailure] == ["block"]' "$S"
+check "the guard and the audit log run on every tool (no matcher: Monitor and PowerShell included)" \
+  jq -e '[.hooks.PreToolUse[] | select(.hooks[].command == "~/.claude/hooks/guard.sh") | has("matcher")] == [false] and
+         [.hooks.PreToolUse[] | select(.hooks[].command == "~/.claude/hooks/audit.sh tool") | has("matcher")] == [false]' "$S"
+check "the sandbox notice covers every shell tool (Bash, Monitor, PowerShell)" \
+  jq -e '[.hooks.PostToolUse[], .hooks.PostToolUseFailure[] | select(.hooks[].command == "~/.claude/hooks/ws-sandbox-notice.sh") | .matcher] == ["Bash|Monitor|PowerShell", "Bash|Monitor|PowerShell"]' "$S"
+# Every profile tmux-level generates (each level, solo variants, agent identities and swarms use the same ones)
+# carries disableAllHooks false; so does ws-memory's headless profile.
+mkdir -p "$H/lv/.config/claude-levels" "$H/lv/.config/claude-solo" "$H/lv/.claude" "$H/lv/bin"
+cp "$S" "$H/lv/.claude/settings.json"; cp "$root/files/home/.config/claude-levels/"*.json "$H/lv/.config/claude-levels/"
+cp "$root/files/home/.config/claude-solo/settings.json" "$H/lv/.config/claude-solo/"
+for l in full normal bare solo solo-net solo-unsandboxed; do
+  check "the $l profile sets disableAllHooks false" bash -c \
+    "HOME='$H/lv' bash '$root/files/home/.local/bin/tmux-level' --profile $l | jq -e '.disableAllHooks == false'"
+done
+check "a profile from a broken normal-adds.json still carries the floor" bash -c \
+  "HOME='$H/lv' WS_NORMAL_ADDS=/nonexistent bash '$root/files/home/.local/bin/tmux-level' --profile normal | jq -e '.disableAllHooks == false'"
+check "ws-memory's headless profile sets disableAllHooks false" python3 -I - "$root/files/home/.local/bin/ws-memory" "$H/lv" <<'EOF'
+import importlib.machinery, importlib.util, json, os, sys
+os.environ["HOME"] = sys.argv[2]; os.environ["WS_LEVELS_DIR"] = sys.argv[2] + "/levels"; os.environ.pop("CLAUDE_CONFIG_DIR", None)
+loader = importlib.machinery.SourceFileLoader("ws_memory", sys.argv[1])
+spec = importlib.util.spec_from_loader("ws_memory", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+short = next(iter(m.TOOLS))
+sys.exit(0 if json.loads(m.profile(short).read_text()).get("disableAllHooks") is False else 1)
+EOF
 check "the managed template sets no allow rules or excluded commands" jq -e '(.permissions.allow // []) == [] and (.sandbox.excludedCommands // []) == []' "$M"
 # ConfigChange: one audit line with the source and the file.
 mkdir -p "$H/.claude/hooks"
@@ -84,9 +118,10 @@ check "config-change never fails" test "$r" -eq 0
 mkdir -p "$H/mh/bin"; printf '#!/bin/sh\nexit 0\n' > "$H/mh/bin/reg.exe"; chmod +x "$H/mh/bin/reg.exe"
 printf '#!/bin/sh\necho "sudo was called" >> "%s/sudo.log"\n' "$H" > "$H/mh/bin/sudo"; chmod +x "$H/mh/bin/sudo"
 out="$(HOME="$H/mh" PATH="$H/mh/bin:$PATH" bash "$root/install.sh" --managed --dry-run --win-user tester 2>&1)"
-check "--managed --dry-run lists the drop-in, the root guard and the credential list" bash -c '
+check "--managed --dry-run lists the drop-in, the root guard and runtime gate and the credential list" bash -c '
   grep -q "sudo install -o root -g root -m 644 .*managed-settings.json /etc/claude-code/managed-settings.d/50-ws-kit.json" <<<"$1" &&
   grep -q "sudo install -o root -g root -m 755 .*/guard.sh /etc/claude-code/hooks/guard.sh" <<<"$1" &&
+  grep -q "sudo install -o root -g root -m 755 .*/ws-runtime-gate.sh /etc/claude-code/hooks/ws-runtime-gate.sh" <<<"$1" &&
   grep -q "/etc/claude-code/ws-credential-paths.txt" <<<"$1" && grep -q "Dry run: nothing was run" <<<"$1"' _ "$out"
 check "--managed --dry-run runs no sudo and installs nothing else" bash -c "[[ ! -e '$H/sudo.log' && ! -e '$H/mh/.claude' ]]"
 HOME="$H/mh" PATH="$H/mh/bin:$PATH" bash "$root/install.sh" --managed --win-user tester </dev/null >/dev/null 2>&1; r=$?

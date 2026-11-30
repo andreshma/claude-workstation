@@ -5,7 +5,8 @@
 #   registration  a user, local or approved project server that is not in files/mcp-servers.json fails, with the
 #                 command that removes it; the kit's servers pass; an unapproved project server only warns
 #   managed       no policy warns with the owner step; the kit's drop-in 50-ws-kit.json is read next to
-#                 managed-settings.json; a drop-in without its floor, invalid JSON or a file not owned by root fails
+#                 managed-settings.json; a drop-in without its floor (bypass off, guard failing closed, disableAllHooks
+#                 false), invalid JSON or a file not owned by root fails; stale root copies of the hooks warn
 #   mirrors       a Windows-side mirror last written in clear fails (WS-SEC-013)
 #   confinement   local servers jailed by ws-mcp-jail or opted out (Windows ones named), and the managed
 #                 allowedMcpServers list: present, not widenable, every registered server in it (ADR-024)
@@ -57,13 +58,19 @@ echo "2) the managed policy"
 check "no policy warns with the owner step" bash -c "$(declare -f run); ROOT='$ROOT'; run managed_settings | grep -q '^warn.*install.sh --managed'"
 mkdir -p "$T/etc/managed-settings.d" "$T/etc/hooks"
 cp "$ROOT/files/etc/claude-code/managed-settings.json" "$T/etc/managed-settings.d/50-ws-kit.json"
-cp "$ROOT/files/home/.claude/hooks/guard.sh" "$T/etc/hooks/guard.sh"; cp "$ROOT/files/home/.claude/hooks/guard.sh" "$HOME/.claude/hooks/"
-sed -i "s#/etc/claude-code/hooks/guard.sh#$T/etc/hooks/guard.sh#" "$T/etc/managed-settings.d/50-ws-kit.json"
+for h in guard.sh ws-runtime-gate.sh; do cp "$ROOT/files/home/.claude/hooks/$h" "$T/etc/hooks/$h"; cp "$ROOT/files/home/.claude/hooks/$h" "$HOME/.claude/hooks/"; done
+sed -i "s#/etc/claude-code/hooks/#$T/etc/hooks/#" "$T/etc/managed-settings.d/50-ws-kit.json"
 run managed_settings > "$T/out"
 check "the kit's drop-in in managed-settings.d is read" grep -q 'managed policy file 50-ws-kit.json' "$T/out"
 check "  its floor is recognised (bypass off, guard failing closed)" grep -q '^ok.*keeps its floor' "$T/out"
 check "  a file not owned by root fails (the agent or you could change it)" grep -q '^fail.*50-ws-kit.json.*not root-owned' "$T/out"
 check "  the managed guard.sh is compared with the kit's" grep -q '^ok.*managed guard.sh matches' "$T/out"
+check "  and so is the managed ws-runtime-gate.sh" grep -q '^ok.*managed ws-runtime-gate.sh matches' "$T/out"
+cp "$T/etc/managed-settings.d/50-ws-kit.json" "$T/kit.json"
+jq 'del(.disableAllHooks)' "$T/kit.json" > "$T/etc/managed-settings.d/50-ws-kit.json"
+check "a drop-in without disableAllHooks false loses its floor (a repository could turn the hooks off)" \
+  bash -c "$(declare -f run); ROOT='$ROOT'; run managed_settings | grep -q '^fail.*keeps its floor'"
+cp "$T/kit.json" "$T/etc/managed-settings.d/50-ws-kit.json"
 echo '{}' > "$T/etc/managed-settings.json"
 check "managed-settings.json is read as well" bash -c "$(declare -f run); ROOT='$ROOT'; run managed_settings | grep -q 'managed policy file managed-settings.json'"
 jq 'del(.permissions.disableBypassPermissionsMode)' "$T/etc/managed-settings.d/50-ws-kit.json" > "$T/x" && cat "$T/x" > "$T/etc/managed-settings.d/50-ws-kit.json"

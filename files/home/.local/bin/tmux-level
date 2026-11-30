@@ -104,7 +104,17 @@ isolate() {
      --arg n "${#deny[@]}" --args "${deny[@]}" "${allow[@]}"
 }
 
-profile() {   # level [settings] [project folder] → JSON
+# profile <level> [settings] [project folder] → JSON — the level's profile plus the floor every generated profile
+# carries, whatever the level (WS-AI-002): «disableAllHooks: false». The --settings flag outranks project and local
+# settings, so a repository's .claude/settings.json with «disableAllHooks: true» can no longer turn off the guard, the
+# audit log, the emergency stop or the memory and MCP pin gates (code.claude.com/docs/en/hooks, disableAllHooks).
+profile() {
+  local out
+  out="$(profile_body "$@")" || return $?
+  jq '. + {disableAllHooks: false}' <<<"$out"
+}
+
+profile_body() {   # level [settings] [project folder] → JSON, without the floor (profile adds it)
   local s="${2:-$USR}" reads='{"deny":[],"allow":[]}'; [[ -f "$s" ]] || s=/dev/null
   case "$1" in
     full)

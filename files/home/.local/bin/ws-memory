@@ -61,6 +61,9 @@ def profile(short: str) -> Path:
         sys.exit(f"✖ a deny rule in {SETTINGS} covers {tool}: nothing is saved")
     perms["ask"] = [r for r in perms.get("ask", []) if not fnmatch.fnmatchcase(tool, r)]
     perms["allow"] = sorted(set(perms.get("allow", [])) | {tool})
+    # The floor of every generated profile: --settings outranks the repository's settings, whose disableAllHooks
+    # would otherwise turn the memory gate off for this headless run (WS-AI-002).
+    s["disableAllHooks"] = False
     LEVELS.mkdir(parents=True, exist_ok=True); os.chmod(LEVELS, 0o700)
     f = LEVELS / f"memory-{short}.json"
     f.write_text(json.dumps(s, indent=1), encoding="utf-8"); os.chmod(f, 0o600)

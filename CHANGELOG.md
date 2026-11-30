@@ -68,6 +68,21 @@ All notable changes to this project are documented here. The format is based on
 - A menu flickered while the pane behind it was busy (Claude's spinner): tmux now uses synchronized output
   (`terminal-features xterm*:sync`), so Windows Terminal shows each redraw at once.
 
+### Security
+
+- Guard floor (WS-AI-002, WS-SEC-005). A repository's `.claude/settings.json` with `"disableAllHooks": true` turned off
+  the guard, the audit log, the emergency stop and the memory and MCP pin gates at every level. Every profile
+  `tmux-level` generates (full, normal, bare, the solo variants, so agent identities and swarms too) and `ws-memory`'s
+  headless profile now carry `"disableAllHooks": false`, which `--settings` makes outrank project and local settings;
+  the managed drop-in carries it too, which outranks every source, a hand-typed `claude` included. The guard now
+  checks `Monitor` and `PowerShell` commands, and any other non-MCP tool whose input has a `command`, exactly like
+  `Bash` (a forced push, `curl | sh` or a `~/.ssh` read through `Monitor` used to pass); the sandbox notice follows
+  them. `ws-runtime-gate` (both events) and `mcp-pin-gate` are registered with `onFailure: "block"`, so a timeout or a
+  crash holds the call instead of letting it through. `install.sh --managed` also installs a root-owned
+  `ws-runtime-gate.sh` (emergency stop and hard budgets); `audit.sh` stays out of the managed policy on purpose (a
+  second copy would write every audit line twice). Run `bash install.sh --managed` again if you use it, and restart
+  Claude in every tab (`tmux-claude-restart --all`).
+
 ## [4.0.0] - 2026-11-26
 
 This release hardens the agent against the gaps of the AI and security assessment in `docs/compliance/`. Several
