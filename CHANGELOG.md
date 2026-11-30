@@ -21,6 +21,90 @@ All notable changes to this project are documented here. The format is based on
   later so does the popup's title. `Ctrl+b f` and `Alt+s` keep the full 14-day view. `tmux-find --within 24h|7d|30d`
   (any 1 h to 90 d).
 
+### Changed
+
+- Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`
+  and `server\*\hub.log` under `%UserProfile%\.mempalace`. They are listed in the new
+  `~/.local/lib/ws-credential-exceptions.txt`, which `guard.sh` reads and `sandbox.filesystem.allowRead` mirrors, so
+  the exception is the same at every level. Only reads of exactly those files: the rest of the palace stays denied
+  (B-02), and so do writes to them, links to other files and recursive commands on their folders. After updating:
+  `bash install.sh`, and `bash install.sh --managed` again if you use the managed drop-in.
+
+- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0040).** In a tab with a custom profile
+  (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
+  kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
+  only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
+  daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
+  unchanged.
+
+- Compliance frameworks brought up to date (D-14): MITRE ATLAS release 2026.11 is recorded (the nine technique ids the
+  catalogue cites keep their names), the OWASP LLM `LLM07:2025` to `LLM08:2026` Hidden Context Exposure crosswalk is
+  confirmed, and `frameworks.md` states that CIS publishes no WSL benchmark. Two framework prefixes are added:
+  `ISO27001` (ISO/IEC 27001:2022 with Amd 1:2024, fifteen Annex A controls) and `CSA-AICM` (CSA AI Controls Matrix
+  v1.1, three controls inherited from the Cloud Controls Matrix). The monthly `framework_currency.py` check now also
+  alerts when MITRE ATLAS tags a newer release than the one recorded.
+
+
+- Pre-push gate: clippy is no longer run on push (A4): it builds the crate, and `build.rs` and procedural macros are
+  repository code. Run `cargo clippy` in the repository's CI; `ws.gate.skip=clippy` is no longer needed.
+
+
+- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0040).** In a tab with a custom profile
+  (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
+  kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
+  only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
+  daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
+  unchanged.
+
+### Fixed
+
+- The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
+  gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
+  itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local
+  commands leave the hook before it starts jq.
+
+- On tmux 3.7 and later, a folder or session name with a control character made `new-window` fail, and
+  `tmux-open`, `tmux-template`, `tmux-bring` and `tw`/`two`/`tp` then typed `claude-resume …` into the pane you were
+  in (E-03). They now replace control characters in names with `?`, double every `#` in `-c`, `-n` and `-s`
+  (`tmux-template` and `tmux-bring` did not), and type nothing unless tmux created the tab. `tests/find-work.sh`
+  passes on tmux 3.8 (`WS_TEST_TMUX=/path/to/tmux`).
+
+
+- Git gate (R42): a merge commit made with `git merge -m` (or `--no-edit`) from a Claude session got its
+  `Agent-Session:` trailer right under the subject, with no blank line, so the trailer became part of the subject.
+  git hands the hook that message without its final newline; the gate now adds it before `git interpret-trailers`.
+  Merge, `-m`, `-F`, amend and squash commits are covered by `tests/gate-commit-msg.sh`.
+- Guard (R44): the rules on `git commit -n`, `--no-verify`, `core.hooksPath` and the other command words no longer
+  fire on a heredoc body (a python script or a file being written that mentions them) or on a quoted message that spans
+  lines. A heredoc fed to a shell (`bash <<EOF`, `cat <<EOF | sh`) is still read as commands, and a real `-n` after a
+  heredoc is still blocked.
+- Settings (A16): the deny rule on `core.hooksPath` also blocked the read-only `git config --get core.hooksPath`. It
+  now names only the write forms (a value after the key, and `--unset`/`unset`), in `settings.json` and in the managed
+  template; the guard already let the reads through.
+- Prompt secret screen and `ws-redact` (false positives): a GitHub Actions permission such as `id-token: write`
+  quoted in backticks, `token: write-all`, `secret: [REDACTED]`, an empty `api_key=` in a markdown table, and
+  hand-back reports that describe the patterns in words (X-01: `://user:password@`, `?sig=<signature>`) were blocked
+  as secrets. `ws-redact` and the OTel collector now keep, for a known key, a reference (`$VAR`, `${{ … }}`), `***`
+  and a permission or boolean word, in sync; the screen also treats backticks as quotes and placeholder URL passwords
+  and signatures as mentions. Every pattern family still blocks (positive tests per family in
+  `tests/hooks-prompt-screen.sh`; parity of the negative cases in `tests/otel-collector.sh`).
+- Pre-push gate (R45): with nothing to push, or a ref the remote already had, the gate built the range `..` and read
+  gitleaks' error as a finding ("possible secrets"). It now reads only lines with two object names, peels a new tag
+  to its commit (a commit the remote already has is an empty range, nothing to scan), and tells a gitleaks error
+  (named as an error, with gitleaks' reason; still blocking) from a finding: gitleaks 8.16 exits 1 for both, so the
+  gate asks it for exit code 42 on findings.
+
+
+- The MemPalace logs of ADR 0035 were still unreadable after installing it: Claude Code applies the
+  `Read(%UserProfile%\.mempalace\**)` deny rule to Bash reads too, and a deny always wins. That rule is now one rule
+  per item of the palace (`palace\`, `daemon\`, `config.json`, the knowledge graph, the backups' copies, the Hub
+  token…), which leaves out only the three logs; the sandbox and the guard still deny the whole folder.
+  `tests/hooks-settings.sh` checks the palace's files are covered and the logs are not.
+- After an independent review of ADR 0035, `guard.sh` grants the log exception only to read-only commands (`cat`,
+  `head`, `tail`, `grep`, `wc`… and the Read, Grep and Glob tools), treats `<>` as a write, refuses a listed log that
+  is a link or has more than one hard link, and blocks Grep or Glob searches rooted at or above the palace. The
+  settings test now matches the Read rules with gitignore semantics.
+
 ### Security
 
 - A repository can no longer hand the guard and the MCP filter another level, profile or agent identity through the
@@ -45,15 +129,6 @@ All notable changes to this project are documented here. The format is based on
   documented way. Checked against Claude Code 2.1.332 through a local fake API: the subagent requests list exactly
   those tools, and `touch` or a Write outside the drafts folder is blocked.
 
-### Changed
-
-- Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`
-  and `server\*\hub.log` under `%UserProfile%\.mempalace`. They are listed in the new
-  `~/.local/lib/ws-credential-exceptions.txt`, which `guard.sh` reads and `sandbox.filesystem.allowRead` mirrors, so
-  the exception is the same at every level. Only reads of exactly those files: the rest of the palace stays denied
-  (B-02), and so do writes to them, links to other files and recursive commands on their folders. After updating:
-  `bash install.sh`, and `bash install.sh --managed` again if you use the managed drop-in.
-### Security
 
 - **Telegram: a button answers only its own dialog (T1).** A button code used to be bound to the dialog's options
   only, so the code of one edit or command could approve the next one with the same options in the same tab. The
@@ -86,26 +161,6 @@ All notable changes to this project are documented here. The format is based on
   forwarded `/start` is ignored. In use, a forwarded message or one sent through an inline bot (`via_bot`) is never
   taken as a PIN, an answer or a command.
 
-### Fixed
-
-- The MemPalace logs of ADR 0035 were still unreadable after installing it: Claude Code applies the
-  `Read(%UserProfile%\.mempalace\**)` deny rule to Bash reads too, and a deny always wins. That rule is now one rule
-  per item of the palace (`palace\`, `daemon\`, `config.json`, the knowledge graph, the backups' copies, the Hub
-  token…), which leaves out only the three logs; the sandbox and the guard still deny the whole folder.
-  `tests/hooks-settings.sh` checks the palace's files are covered and the logs are not.
-- After an independent review of ADR 0035, `guard.sh` grants the log exception only to read-only commands (`cat`,
-  `head`, `tail`, `grep`, `wc`… and the Read, Grep and Glob tools), treats `<>` as a write, refuses a listed log that
-  is a link or has more than one hard link, and blocks Grep or Glob searches rooted at or above the palace. The
-  settings test now matches the Read rules with gitignore semantics.
-### Changed
-
-- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0040).** In a tab with a custom profile
-  (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
-  kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
-  only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
-  daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
-  unchanged.
-### Security
 
 - `ws-tools` no longer hands sudo a file from a fixed `/tmp` name (review 360, D-03): another process of yours could
   swap it while sudo asked for the password and get root. Downloads go to `mktemp -d` folders; whatever root installs
@@ -161,22 +216,6 @@ All notable changes to this project are documented here. The format is based on
   `unshare -U` to regain capabilities and reach the kernel interfaces they open. `--probe` exits 2, and the server is
   not started (exit 125, fail closed), with a bubblewrap older than 0.8 (Ubuntu 22.04 ships 0.6); `ws-audit` says so.
 
-### Changed
-
-- Compliance frameworks brought up to date (D-14): MITRE ATLAS release 2026.11 is recorded (the nine technique ids the
-  catalogue cites keep their names), the OWASP LLM `LLM07:2025` to `LLM08:2026` Hidden Context Exposure crosswalk is
-  confirmed, and `frameworks.md` states that CIS publishes no WSL benchmark. Two framework prefixes are added:
-  `ISO27001` (ISO/IEC 27001:2022 with Amd 1:2024, fifteen Annex A controls) and `CSA-AICM` (CSA AI Controls Matrix
-  v1.1, three controls inherited from the Cloud Controls Matrix). The monthly `framework_currency.py` check now also
-  alerts when MITRE ATLAS tags a newer release than the one recorded.
-
-### Fixed
-
-- The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
-  gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
-  itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local
-  commands leave the hook before it starts jq.
-### Security
 
 - git credentials per profile (B-05): a custom profile's tabs get command-scope git config (`GIT_CONFIG_COUNT`,
   `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`) that clears every credential helper of your git config, Git Credential
@@ -268,56 +307,6 @@ All notable changes to this project are documented here. The format is based on
   `.tmux.conf`) instead of repeating the mapping, so the bar and the finder cannot disagree (R38). With a
   `.tmux.conf` older than 4.1.0 the column is blank until you `tmux source-file ~/.tmux.conf`.
 
-### Fixed
-
-- On tmux 3.7 and later, a folder or session name with a control character made `new-window` fail, and
-  `tmux-open`, `tmux-template`, `tmux-bring` and `tw`/`two`/`tp` then typed `claude-resume …` into the pane you were
-  in (E-03). They now replace control characters in names with `?`, double every `#` in `-c`, `-n` and `-s`
-  (`tmux-template` and `tmux-bring` did not), and type nothing unless tmux created the tab. `tests/find-work.sh`
-  passes on tmux 3.8 (`WS_TEST_TMUX=/path/to/tmux`).
-
-### Tests
-
-- `tests/mcp-filter.sh` checks that an MCP tool whose `annotations` change (`readOnlyHint`, `destructiveHint`) is
-  withheld and left pending review, like a changed description or schema (E-07). Before, removing `annotations` from
-  the pinned hash passed every test.
-- Pre-push gate (R46): a `v*` tag is refused unless `git verify-tag` passes, in a repository with `gpg.format=ssh` and
-  a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
-  does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
-  command to redo it, instead of CI rejecting the release later.
-
-### Changed
-
-- Pre-push gate: clippy is no longer run on push (A4): it builds the crate, and `build.rs` and procedural macros are
-  repository code. Run `cargo clippy` in the repository's CI; `ws.gate.skip=clippy` is no longer needed.
-
-### Fixed
-
-- Git gate (R42): a merge commit made with `git merge -m` (or `--no-edit`) from a Claude session got its
-  `Agent-Session:` trailer right under the subject, with no blank line, so the trailer became part of the subject.
-  git hands the hook that message without its final newline; the gate now adds it before `git interpret-trailers`.
-  Merge, `-m`, `-F`, amend and squash commits are covered by `tests/gate-commit-msg.sh`.
-- Guard (R44): the rules on `git commit -n`, `--no-verify`, `core.hooksPath` and the other command words no longer
-  fire on a heredoc body (a python script or a file being written that mentions them) or on a quoted message that spans
-  lines. A heredoc fed to a shell (`bash <<EOF`, `cat <<EOF | sh`) is still read as commands, and a real `-n` after a
-  heredoc is still blocked.
-- Settings (A16): the deny rule on `core.hooksPath` also blocked the read-only `git config --get core.hooksPath`. It
-  now names only the write forms (a value after the key, and `--unset`/`unset`), in `settings.json` and in the managed
-  template; the guard already let the reads through.
-- Prompt secret screen and `ws-redact` (false positives): a GitHub Actions permission such as `id-token: write`
-  quoted in backticks, `token: write-all`, `secret: [REDACTED]`, an empty `api_key=` in a markdown table, and
-  hand-back reports that describe the patterns in words (X-01: `://user:password@`, `?sig=<signature>`) were blocked
-  as secrets. `ws-redact` and the OTel collector now keep, for a known key, a reference (`$VAR`, `${{ … }}`), `***`
-  and a permission or boolean word, in sync; the screen also treats backticks as quotes and placeholder URL passwords
-  and signatures as mentions. Every pattern family still blocks (positive tests per family in
-  `tests/hooks-prompt-screen.sh`; parity of the negative cases in `tests/otel-collector.sh`).
-- Pre-push gate (R45): with nothing to push, or a ref the remote already had, the gate built the range `..` and read
-  gitleaks' error as a finding ("possible secrets"). It now reads only lines with two object names, peels a new tag
-  to its commit (a commit the remote already has is an empty range, nothing to scan), and tells a gitleaks error
-  (named as an error, with gitleaks' reason; still blocking) from a finding: gitleaks 8.16 exits 1 for both, so the
-  gate asks it for exit code 42 on findings.
-
-### Security
 
 - Redaction (D-01, D-02): the kit had at least seven secret lists (`ws-redact`, `ws_mcp_policy.py`,
   `ws-mcp-keepalive`, `ws-otel`, the copilot's `_ai_redact`, `ws-telegram`'s own sed and `audit.sh`), and `ws-redact`
@@ -352,6 +341,16 @@ All notable changes to this project are documented here. The format is based on
   default: `offsite=telegram` sends the daily head to your Telegram chat. `tests/audit-chain.sh` has one test per
   tamper case.
 - Guard: `ws-secret hmac` (the audit anchors' key, ADR 0036) is blocked from Claude, like reading a secret.
+
+### Tests
+
+- `tests/mcp-filter.sh` checks that an MCP tool whose `annotations` change (`readOnlyHint`, `destructiveHint`) is
+  withheld and left pending review, like a changed description or schema (E-07). Before, removing `annotations` from
+  the pinned hash passed every test.
+- Pre-push gate (R46): a `v*` tag is refused unless `git verify-tag` passes, in a repository with `gpg.format=ssh` and
+  a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
+  does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
+  command to redo it, instead of CI rejecting the release later.
 
 ## [4.1.0] - 2026-11-30
 
