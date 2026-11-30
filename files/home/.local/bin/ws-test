@@ -1105,7 +1105,8 @@ test_tab_resources() {
   [[ -n "$r" && "$r" == "$w2" ]] && ok "monitor: same width on consecutive refreshes ($r columns)" || fail "tmux-hud widths: $r vs $w2"
   r="$(E env TMUX="$sock,1,0" WS_WATCH_STATE="$T/res-watch" WS_WATCH_BURN="$T/res-burn" tmux-watch | E tmux-fit --width)"
   [[ "$r" == 24 ]] && ok "traffic light: always 24 columns" || fail "tmux-watch width: $r"
-  [[ "$(grep -c 'p14:#{=14:window_name}' "$TH/.tmux.conf")" -ge 1 ]] && ok "tab names cut and padded" || fail "window-status-format"
+  [[ "$(grep -c 'p14:#{=/13/…:window_name}' "$TH/.tmux.conf")" -ge 1 && "$(grep -c '#{E:@ws_lvl_ico} #I' "$TH/.tmux.conf")" -ge 2 ]] \
+    && ok "tab names cut with … and padded; the level icon starts every tab" || fail "window-status-format"
   tm kill-server 2>/dev/null
 }
 
