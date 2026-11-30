@@ -1837,9 +1837,14 @@ controls:
   - files/home/.local/bin/ws-plugins:29-103 (apply puts each plugin at its commit and moves out a changed one; verify)
   - install.sh:298-309 (plugins installed with ws-plugins, not TPM's install_plugins)
   - files/home/.local/bin/ws-audit:147-153 (fails when a plugin is off its pin or not in the lock)
+  - files/etc/claude-code/managed-settings.json (Claude Code updates from the stable channel, never below minimumVersion;
+    ADR-039)
+  - files/home/.local/bin/ws-audit:260-367 (the installed Claude Code binary against Anthropic's GPG-signed release
+    manifest, key fingerprint pinned in the kit, files/home/.local/lib/ws-keys/claude-code.asc)
   check:
   - bash tests/supply-chain.sh
   - bash tests/supply-tools.sh
+  - bash tests/supply-claude-release.sh
   gap: 'Upstream: osv-scanner, k9s, hadolint, starship and agg publish no signature the kit checks (pinned by sha256; osv-scanner''s
     SLSA provenance needs slsa-verifier, which the kit does not ship); the az, azd, fnm and rustup install scripts and the
     apt and pipx packages come from their vendors without a kit pin; TPM''s Ctrl+b I and U can still move a plugin (ws-audit

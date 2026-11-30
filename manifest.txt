@@ -174,5 +174,6 @@
 .config/claude-levels/normal-adds.json
 .local/lib/ws-mirror.sh
 .local/lib/ws-tools.lock
+.local/lib/ws-keys/
 .local/bin/ws-plugins
 .config/tmux-claude/plugins.lock

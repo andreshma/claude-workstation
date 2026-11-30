@@ -78,6 +78,13 @@ All notable changes to this project are documented here. The format is based on
   you, from a private folder. New installs of fnm keep their fallback runtime folder in `~/.cache/fnm-runtime`
   instead of `/tmp/fnm-$UID` (an existing `.bashrc` line is not rewritten). `tests/supply-tools.sh` rejects a fixed
   `/tmp/<name>` in the installers and replays the race: a `.deb` swapped during the sudo prompt is refused.
+- Claude Code updates from the `stable` channel, never below 2.1.332 (ADR 0039, review 360 D-04): the managed drop-in
+  sets `autoUpdatesChannel` and `minimumVersion`, so updates arrive about a week after release with the worst
+  regressions skipped. `ws-audit` downloads the GPG-signed release manifest of the installed version, verifies it
+  against Anthropic's release key shipped in `~/.local/lib/ws-keys/claude-code.asc` (fingerprint pinned in the kit)
+  and checks the binary's sha256 against it; it reports whether the drop-in has the stable channel.
+  `tests/supply-claude-release.sh` covers a good signature, a bad one, another key and a checksum mismatch offline.
+  Run `sudo bash install.sh --managed` again to apply the channel.
 
 ## [4.1.0] - 2026-11-30
 
