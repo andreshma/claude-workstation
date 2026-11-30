@@ -1734,10 +1734,10 @@ controls:
     audit folder; offsite=telegram sends the daily head off the machine, off by default)'
   - 'files/home/.local/bin/ws-secret (hmac NAME [--create]: the key never leaves Windows; the lines come on stdin)'
   - files/home/.claude/hooks/audit.sh:13,23 (395-day retention)
-  - 'files/home/.local/bin/ws-audit:716-873 (ws-audit --verify-log: chain, anchors and their MACs; fails on a forged,
+  - 'files/home/.local/bin/ws-audit:716-875 (ws-audit --verify-log: chain, anchors and their MACs; fails on a forged,
     dropped or hand-added anchor, a missing or redirected anchor file, anchors without logs, stripped prev; reports and
     never repairs)'
-  - files/home/.local/bin/ws-audit:886-890 (the Security pillar fails on a broken chain)
+  - files/home/.local/bin/ws-audit:889-892 (the Security pillar fails on a broken chain)
   - 'files/home/.local/bin/ws-telegram:60-83 (approvals, denials, PIN checks, refusals and ▶ Run commands go to the same
     chain through audit.sh as «telegram» events: metadata only, the command redacted by audit.sh, never message text)'
   - files/home/.local/bin/ws-backup-lite:128-135 (a copy of the anchors travels with the light backup, and so off the machine

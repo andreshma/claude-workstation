@@ -204,6 +204,8 @@ mkdir -p "$T/evil/ws-telemetry"; echo "$T/evil" > "$H2/.claude/audit/.winhome"; 
 check "a planted .winhome in the audit folder changes nothing" h2 python3 "$VERIFY" --verify-log
 printf 'anchors=%s\noffsite=off\n' "$H2/.claude/audit/anchors.txt" > "$H2/.config/ws-audit/audit.conf"
 check "a config that points into the audit folder fails (redirected)" bash -c "HOME='$H2' python3 '$VERIFY' --verify-log | grep -q 'is redirected'"
+printf 'anchors=\noffsite=off\n' > "$H2/.config/ws-audit/audit.conf"
+check "a chained log with no anchor file configured fails" bash -c "HOME='$H2' python3 '$VERIFY' --verify-log | grep -q 'no anchor file is configured'"
 printf 'anchors=%s\noffsite=telegram\n' "$T/win/ws-telemetry/audit-anchors.txt" > "$H2/.config/ws-audit/audit.conf"
 echo "2026-01-01 $(printf %064d 0) 7 2026-01-01T23:00:00+00:00 mac=$(printf %064d 1)" > "$T/win/ws-telemetry/audit-anchors.txt"
 rm -f "$T/telegram"; printf '{}' | HOME="$H2" CLAUDE_AUDIT_SYNC=1 "$AUDIT" end

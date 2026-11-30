@@ -965,7 +965,9 @@ def verify_log(d: Path = AUDIT_DIR, quiet: bool = False) -> tuple[int, list[str]
                 chained = True
             prev = h
             hs.append(h)
-    if a is None and chained:
+    if a is None and chained and _test_mode():
+        notes.append("a test folder without CLAUDE_AUDIT_ANCHORS: only the chain was checked")
+    elif a is None and chained:
         problems.append(f"no anchor file is configured ({AUDIT_CONF}): the chain cannot be checked against anything")
     elif a is not None and not a.is_file() and not a.is_symlink() and chained:
         problems.append(f"the anchor file {a} is missing (deleted or moved)")
