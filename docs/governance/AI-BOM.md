@@ -114,7 +114,10 @@ tab may see and call per protection level and profile (`~/.config/ws-mcp/filter.
 `filter.local.json`), argument and result caps, secrets masked both ways, provenance stamped on memory writes and the
 tool definitions pinned (`~/.local/share/ws-kit/mcp-tools.lock.json`; a changed one is withheld until
 `ws-mcp-tools approve`). azure reaches the network only through its egress allow list (`ws-egress-proxy`,
-`~/.config/ws-mcp/egress.json`, audit mode until the owner enforces it; ADR 0028).
+`~/.config/ws-mcp/egress.json`, audit mode until the owner enforces it; ADR 0028). Its usage telemetry, which goes
+to Microsoft's Application Insights by default, is off: `files/mcp-servers.json` sets `AZURE_MCP_COLLECT_TELEMETRY`
+and `AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT` to `false` (both documented in the Azure MCP server's README), and
+`ws-mcp-jail` passes them through (ADR 0008, local-first telemetry).
 
 <!-- ai-bom:begin mcp -->
 | Server | Transport | Command or URL | Pin | Opt-in | Confinement | Restart after an exit | Always-ask rules |

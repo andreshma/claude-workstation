@@ -940,6 +940,11 @@ command yourself with `!` or in a floating shell (`Ctrl+b g`).
 
 Telegram never offers to run commands in a `bare` or solo-mode tab.
 
+Your Obsidian vault is read-only for Claude: it runs `obsidian-ro`, which passes only the Obsidian CLI's read verbs
+(`read`, `search`, `tasks`, `daily:read`, `files`, `tags`, `backlinks`…) without asking and refuses the rest, and
+the plain `obsidian` asks you every time (`create`, `append`, `command`, `web`, `eval`, `plugins:restrict` act on the
+Windows side, outside the sandbox).
+
 ### Agent identities
 
 `tmux-level <level> --agent NAME` starts Claude with `WS_AGENT=NAME` and the `az`, `gh` and `kubectl` credentials of

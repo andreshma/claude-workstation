@@ -19,6 +19,7 @@
       "kubelogin *",
       "mysql *",
       "obsidian *",
+      "obsidian-ro *",
       "psql *",
       "pwsh.exe *",
       "sqlcmd *",

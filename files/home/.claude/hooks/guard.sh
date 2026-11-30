@@ -223,10 +223,35 @@ case "$tool" in
         [[ "$branch" == main || "$branch" == master ]] && block "push while on $branch: work on a branch and open a PR"
       fi
     fi
-    grep -Eq "${GIT}(commit|push|merge|rebase|am|cherry-pick)[^|;&]*[[:space:]]--no-verify([[:space:]]|\$)" <<<"$sc" &&
+    # --no-verify on any git verb, and the abbreviations git accepts for it (--no-v, --no-ver…).
+    grep -Eq "${GIT}[^|;&]*[[:space:]]--no-v[a-z-]*([[:space:]=]|\$)" <<<"$sc" &&
       block "--no-verify bypasses the git gate: fix what it flags"
-    grep -Eq '(^|[;&|[:space:]])git[[:space:]]' <<<"$sc" && grep -Eqi 'core\.hookspath|ws\.gate\.' <<<"$sc" &&
-      block "changing core.hooksPath or ws.gate.* disables the git gate: do it yourself if it is really needed"
+    # -n is --no-verify for commit and am (for merge it is --no-stat, blocked alike): alone or in a cluster of short
+    # options (-nm, -anm), before the first option that takes a value (-m msg, -F file, -C/-c commit, -t template,
+    # -u mode, -S key, -s/-X strategy, -p), whose value may contain an n (-uno).
+    if [[ "$sc" == *git* ]]; then   # cheap first: these spawn processes, and most commands are not git
+      while IFS= read -r cl; do
+        cl="${cl#-}"
+        for (( k = 0; k < ${#cl}; k++ )); do
+          case "${cl:k:1}" in
+            n) block "-n is --no-verify for git commit and am: it bypasses the git gate; fix what it flags" ;;
+            [mFcCtuSsXp]) break ;;
+          esac
+        done
+      done < <(grep -Eo "${GIT}(commit|merge|am)([[:space:]][^|;&]*)?" <<<"$sc" | grep -Eo '(^|[[:space:]])-[a-zA-Z0-9]+' | tr -d ' \t')
+    fi
+    # The gate's switches (core.hooksPath, ws.gate.*): setting, unsetting or overriding them (git -c) disables the gate.
+    # Reading them (git config --get, --get-all, --get-regexp, --list, get, list) is fine (A16).
+    if [[ "${sc,,}" == *hookspath* || "${sc,,}" == *ws.gate.* ]]; then   # git config keys ignore case
+      while IFS= read -r seg; do
+        grep -Eq '(^|[[:space:]])git[[:space:]]' <<<"$seg" && grep -Eqi 'core\.hookspath|ws\.gate\.' <<<"$seg" || continue
+        if grep -Eq "${GIT}config([[:space:]]+-[-[:alnum:]=]+)*[[:space:]]+(--get(-all|-regexp|-urlmatch)?|get|--list|-l|list)([[:space:]]|\$)" <<<"$seg" &&
+           ! grep -Eqi -- '-c[[:space:]]*[^[:space:]]*(core\.hookspath|ws\.gate\.)|(^|[[:space:]])(--(unset|unset-all|add|replace-all|rename-section|remove-section|edit)|-e|set|unset|edit|rename-section|remove-section)([[:space:]]|$)' <<<"$seg"; then
+          continue
+        fi
+        block "changing core.hooksPath or ws.gate.* disables the git gate: do it yourself if it is really needed"
+      done < <(tr ';&|' '\n\n\n' <<<"$sc")
+    fi
     grep -Eq '(^|[;&|[:space:](])(export[[:space:]]+)?WS_MEMORY_(APPROVED|GATE)=' <<<"$sc" &&
       block "WS_MEMORY_APPROVED and WS_MEMORY_GATE are set by you or ws-memory, never from Claude"
     grep -Eq '(^|[;&|[:space:](])(export[[:space:]]+)?WS_(TOOLS_ALLOW_UNVERIFIED|PLUGINS_ALLOW_UNPINNED)=' <<<"$sc" &&

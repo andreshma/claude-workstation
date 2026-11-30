@@ -117,5 +117,18 @@ check "without allowManagedMcpServersOnly it warns" grep -q '^warn.*cannot be wi
 check "lib.sh generates the drop-in from mcp-servers.json, by command and URL, never by name" \
   bash -c "source '$ROOT/lib.sh'; mcp_allowlist '$ROOT/files/mcp-servers.json' /home/u | jq -e '.allowManagedMcpServersOnly and (.allowedMcpServers | length) == 6 and all(.allowedMcpServers[]; has(\"serverName\") | not) and any(.allowedMcpServers[]; .serverCommand[0] == \"/home/u/.local/bin/ws-mcp-keepalive\" and .serverCommand[4] == \"/home/u/.local/bin/ws-mcp-filter\" and .serverCommand[8] == \"/home/u/.local/bin/ws-mcp-jail\")'"
 
+echo "5) the Azure MCP's telemetry stays home (G-1, ADR 0008)"
+check "mcp-servers.json turns the Azure MCP's telemetry off, Microsoft's included" \
+  jq -e '.azure.env.AZURE_MCP_COLLECT_TELEMETRY == "false" and .azure.env.AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT == "false"' "$ROOT/files/mcp-servers.json"
+check "  the registration install.sh builds keeps both variables" \
+  bash -c "source '$ROOT/lib.sh'; mcp_want '$ROOT/files/mcp-servers.json' azure /home/u | jq -e '.env.AZURE_MCP_COLLECT_TELEMETRY == \"false\" and .env.AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT == \"false\"'"
+FS="$HOME/.local/share/ws-kit/npm/fake/node_modules/.bin/fake"; mkdir -p "${FS%/*}" "$HOME/.local/lib"
+printf '#!/bin/sh\nexit 0\n' > "$FS"; chmod 755 "$FS"; cp "$ROOT/files/home/.local/lib/ws-credential-paths.txt" "$HOME/.local/lib/"
+out="$(AZURE_MCP_COLLECT_TELEMETRY=false AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT=false GH_TOKEN=x \
+  bash "$ROOT/files/home/.local/bin/ws-mcp-jail" --print --name fake --net -- "$FS" 2>&1)"
+check "  ws-mcp-jail passes them through (it removes only token-like names)" \
+  bash -c "grep -qF -- '--unsetenv GH_TOKEN' <<<'$out' && ! grep -q 'unsetenv AZURE_MCP_COLLECT' <<<'$out' && ! grep -qF -- '--clearenv' <<<'$out'"
+check "the AI-BOM records the opt-out" grep -q 'AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT' "$ROOT/docs/governance/AI-BOM.md"
+
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

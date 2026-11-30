@@ -142,7 +142,7 @@ DIRECT = [   # (command regex, description) for ~/.tmux.conf; the first match wi
     (r"switch-client -p", "Previous group"), (r"switch-client -n", "Next group"), (r"choose-tree", "Groups with their tabs"),
     (r"swap-window -d -t -1", "Move tab left"), (r"swap-window -d -t \+1", "Move tab right"),
     (r"previous-window", "Previous tab"), (r"next-window", "Next tab"), (r"last-window", "Last tab used"),
-    (r"capture-pane.*load-buffer", "Copy the last 200 lines to the clipboard"), (r"pipe-pane", "Log the pane output to ~/logs (on/off)"),
+    (r"capture-pane.*load-buffer", "Copy the last 200 lines to the clipboard"), (r"pipe-pane|tmux-logs --pane-log", "Log the pane output to ~/logs (on/off)"),
     (r"source-file ~/\.tmux\.conf", "Reload the configuration"), (r"new-window", "New tab in the same folder"),
     (r"split-window -v", "Split top/bottom"), (r"split-window -h", "Split side by side"),
     (r"main-vertical", "Main layout"), (r"tiled", "Tiled"), (r"begin-selection", "Start selection"),

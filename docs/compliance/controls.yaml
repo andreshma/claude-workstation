@@ -134,7 +134,7 @@ controls:
   evidence:
   - 'files/home/.claude/settings.json:987-1062 (the user settings carry the sandbox with no excludedCommands: a
     hand-typed claude runs strict)'
-  - files/home/.config/claude-levels/normal-adds.json:1-37 (the commands the normal level excludes from the sandbox, and
+  - files/home/.config/claude-levels/normal-adds.json:1-38 (the commands the normal level excludes from the sandbox, and
     the sandbox on, admin-required and failing closed, so a repository cannot turn it off or exclude more)
   - 'files/home/.local/bin/tmux-level:140-146 (the normal profile keeps the admin-required sandbox even from a broken
     normal-adds.json)'
@@ -477,6 +477,8 @@ controls:
   - files/home/.claude/settings.json:264-302 (always-ask rules for mutating and data-reading Azure and Microsoft 365 tools)
   - files/home/.claude/hooks/untrusted-content.sh:33 (MCP output labelled untrusted, WS-AI-001)
   - files/mcp-servers.json:52-68 (chrome-devtools opt-in, isolated profile, no usage statistics, redacted headers)
+  - 'files/mcp-servers.json:36-53 (the Azure MCP''s telemetry off, Microsoft''s included, G-1; ws-mcp-jail passes the
+    variables through)'
   - 'files/home/.local/bin/agent-browser:5-10,33-35 (agent-browser wrapper: localhost allow list, action policy, refuses
     flags that replace them)'
   - docs/THREAT_MODEL.md#sandbox
@@ -1046,6 +1048,10 @@ controls:
     and unsets the owner''s AWS keys and profile; going back to work drops every WSP_VARS entry another profile left)'
   - files/home/.local/bin/ws-profile:2-31,95-251,313-349 (ws-profile new with a login per CLI in its own folder, aws
     included, refused inside Claude; ws-profile tab restarts a tab with a profile, a new conversation when the store differs)
+  - 'files/home/.local/bin/ws-profile:44-66,80-129 (setup copies only the kit''s own MCP servers and the trust of the
+    profile''s pinned folders, and removes what earlier versions copied from work: servers with their env and headers,
+    other projects; B-03)'
+  - 'files/home/.local/bin/ws-profile:624-636 (ws-profile audit fails a profile with MCP servers that are not the kit''s)'
   - files/home/.config/tmux-claude/accounts.sh:1-38 (every new shell exports its tab's profile, so hand-typed az, gh,
     kubectl and aws use the same identity)
   - files/home/.claude/hooks/guard.sh:263-281 (in an agent or custom-profile tab, switching Claude, az, gh or kubectl to
@@ -1159,7 +1165,7 @@ controls:
   evidence:
   - files/home/.local/bin/ws-telegram:362 ('[Reply from Telegram]' prefix)
   - files/home/.local/bin/tmux-swarm:94-116 (task text from a user-approved split)
-  - 'files/home/.claude/settings.json:1071 (teammateMode in-process: Claude Code''s own agent teams)'
+  - 'files/home/.claude/settings.json:1067 (teammateMode in-process: Claude Code''s own agent teams)'
   - files/home/.local/bin/tmux-swarm:32-49 (the task file, the only channel the kit adds between agents, is validated before
     agents start, WS-AI-017)
   check:
@@ -1303,6 +1309,8 @@ controls:
   evidence:
   - files/home/.local/lib/ws-credential-paths.txt (one list, the same entries as sandbox.filesystem.denyRead; a glob
     line covers every profile's Claude login)
+  - 'files/home/.local/lib/ws-credential-paths.txt (the MemPalace palace on both sides of WSL, B-02: denied to sandboxed
+    reads, the Read tool and the guard; the MemPalace MCP server and hooks run outside both and keep working)'
   - files/home/.claude/hooks/guard.sh:85-100 (the list, its /etc copy and a built-in minimum; glob lines expanded per
     call)
   - files/home/.local/bin/tmux-level:191-213 (every profile's Claude login also denied as a literal path in the
@@ -1386,6 +1394,10 @@ controls:
   evidence:
   - files/home/.local/bin/ws-gate:212-225 (a missing gitleaks blocks the commit unless ws.gate.allowNoGitleaks, which is
     logged)
+  - 'files/home/.local/bin/ws-gate:275-304 (pre-push: gitleaks over every pushed commit range, so a commit made with -n or
+    --no-verify is still scanned; mandatory as at commit time)'
+  - 'files/home/.claude/hooks/guard.sh:226-256 (the guard blocks git commit, merge and am with -n in any short-option cluster,
+    --no-verify and its abbreviations on every git verb, and changing the gate''s switches, while reading them passes)'
   - 'files/home/.local/bin/ws-gate:132-154 (missing_tool: osv-scanner or checkov missing blocks the push unless
     ws.gate.allowNoOsv or allowNoCheckov, logged; applies_iac: Terraform, Bicep, Dockerfile, CI workflow, Kubernetes)'
   - 'files/home/.local/bin/ws-gate:291-325 (pre-push: osv-scanner on changed lock files and manifests, checkov on IaC,
@@ -1955,6 +1967,8 @@ controls:
   status: partial
   evidence:
   - files/home/.claude/settings.json:259-263,320 (PowerShell, cmd.exe, wsl.exe and every .exe ask)
+  - 'files/home/.local/bin/obsidian-ro (the Obsidian CLI acts on the Windows side: only its read-only verbs run without
+    asking; the plain obsidian asks, A5)'
   - files/home/.claude/settings.json:1040-1058 (Windows credential folders denied to sandboxed reads)
   - files/home/.local/bin/tmux-level:96-100 (full denies Documents, Desktop, Downloads, Pictures, Videos and OneDrive)
   - 'files/home/.claude/hooks/guard.sh:249-256 (PowerShell: no encoded commands, no download and run)'
@@ -2107,12 +2121,17 @@ controls:
     have every hash doubled; a folder named «#(cmd)» used to start cmd)
   - files/home/.local/bin/tmux-recent:166 (the same for the tab it opens to resume a conversation)
   - files/home/.local/bin/tmux-find:551-559 (the finder's work view passes paths to its actions only as arguments)
+  - 'files/home/.tmux.conf:110-111 (Ctrl+b H hands tmux-logs only the pane id; the log''s name is built from the session
+    and tab names in bash, reduced to [A-Za-z0-9._-]; E-01)'
+  - files/home/.local/bin/tmux-logs:15-33
+  - 'files/home/.tmux.conf:125-128 (the right-click tab menu passes the tab name as ##W, as menu-session.tmux does)'
   - docs/THREAT_MODEL.md#tampering
   check:
   - bash tests/menu-escaping.sh
   - bash tests/find-work.sh
-  gap: 'None known: titles and labels are rendered, never parsed; every command that carries a name is checked by tests/menu-escaping.sh,
-    which also runs a hostile tab and folder name on a private tmux server.'
+  gap: 'None known: titles and labels are rendered, never parsed; every menu command, key binding and #() job that carries
+    a name is checked by tests/menu-escaping.sh, which also runs a hostile tab, session and folder name on private tmux
+    servers.'
   risk: 'low: requires a crafted folder name opened by the user.'
   remediation: Keep; a new menu entry with a name in its command uses the escaped forms.
   effort: S

@@ -62,6 +62,8 @@ export FAKE_DIR="$T"
 unset TMUX TMUX_PANE CLAUDECODE CLAUDE_CONFIG_DIR WS_PROFILE WS_PROFILE_PANE WS_MEMORY WS_AGENT AZURE_CONFIG_DIR GH_CONFIG_DIR \
       KUBECONFIG AZURE_TOKEN_CREDENTIALS XDG_CONFIG_HOME XDG_CACHE_HOME AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_PROFILE \
       AWS_LOGIN_CACHE_DIRECTORY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE
+export WS_KIT="$ROOT"   # the kit's own MCP servers (files/mcp-servers.json): the only ones a profile gets (B-03)
+unset WS_KIT_MCP
 run() { env HOME="$H" PATH="$H/.local/bin:$F:/usr/bin:/bin" WS_LEVELS_DIR="$T/levels" "$@"; }
 WP() { run ws-profile "$@"; }
 TEN=00000000-0000-0000-0000-0000000000aa SUB=00000000-0000-0000-0000-0000000000bb   # placeholders, not real ids
@@ -376,6 +378,43 @@ check "the guard's credential list has the glob" grep -qxF '~/.claude-profiles/*
 for f in "$K/.local/bin/ws-profile" "$K/.local/lib/ws-profile.sh" "$K/.config/tmux-claude/accounts.sh"; do
   check "shellcheck and bash -n: ${f#"$ROOT"/}" bash -c "bash -n '$f' && { ! command -v shellcheck || shellcheck -S warning -x '$f'; }"
 done
+
+echo "14) A profile gets only the kit's MCP servers and the trust of its pinned folders (B-03, the review's lab case)"
+# Work's state as the review found it: a server added for work with a PAT in its env, a project with its own server
+# and a Bearer header, another client's folder, and the trust of acme's pinned repository and a worktree.
+jq --arg acme "$T/repos/acme-app" '.mcpServers["work-ado"] = {type: "stdio", command: "npx", args: ["ado-mcp"], env: {ADO_PAT: "FAKE-WORK-PAT-0001"}}
+  | .projects = {"/repos/work-app": {hasTrustDialogAccepted: true, lastSessionId: "sess-work-123",
+                   mcpServers: {"work-jira": {type: "http", url: "https://jira.work.example/mcp", headers: {Authorization: "Bearer FAKE-WORK-JIRA-TOKEN"}}}},
+                 "/repos/otherclient-x": {hasTrustDialogAccepted: true, lastSessionId: "sess-x-999"},
+                 ($acme): {hasTrustDialogAccepted: true, lastSessionId: "sess-acme-1", allowedTools: ["Bash(make *)"]},
+                 ($acme + ".wt/feature"): {hasTrustDialogAccepted: true}}' "$H/.claude.json" > "$T/cj" && cp "$T/cj" "$H/.claude.json"
+# acme's state as an earlier version left it: work's servers and projects copied as they were, plus acme's own.
+jq --slurpfile w "$H/.claude.json" '.mcpServers = ($w[0].mcpServers + {"acme-tracker": {type: "http", url: "https://tracker.acme.example/mcp"}})
+  | .projects = ($w[0].projects + {"/repos/acme-used": {hasTrustDialogAccepted: true, lastSessionId: "acme-own"}})' "$A/.claude.json" > "$T/aj" \
+  && cp "$T/aj" "$A/.claude.json"
+grep -qF "acme $T/repos/acme-app" "$H/.config/ws-profiles/projects.conf" 2>/dev/null || WP project acme "$T/repos/acme-app" >/dev/null 2>&1
+nk=$'^fail\tprofile acme: MCP servers not from the kit\t'
+check "before setup the audit flags the copied work server" grep -q "${nk}.*work-ado" <<<"$(WP audit)"
+WP setup acme > "$T/setup.out" 2>&1
+check "setup removes work-ado and its ADO_PAT" not grep -q 'work-ado\|FAKE-WORK-PAT' "$A/.claude.json"
+check "  and work's project server with its Bearer header, and the other client's folder" \
+  not grep -q 'work-jira\|FAKE-WORK-JIRA\|/repos/work-app\|otherclient-x\|sess-work' "$A/.claude.json"
+check "  keeps the kit's server and acme's own entries (not identical to work's)" \
+  jq -e '.mcpServers.azure and .mcpServers["acme-tracker"] and .projects["/repos/acme-used"].lastSessionId == "acme-own"' "$A/.claude.json"
+check "  trusts only the pinned repository and its worktrees, without work's state for them" \
+  jq -e --arg a "$T/repos/acme-app" '.projects[$a] == {hasTrustDialogAccepted: true} and .projects[$a + ".wt/feature"] == {hasTrustDialogAccepted: true}' "$A/.claude.json"
+check "  and still never the account or MemPalace (memory off)" jq -e '(.oauthAccount | not) and (.mcpServers.mempalace | not)' "$A/.claude.json"
+cp "$A/.claude.json" "$T/a1"; WP setup acme >/dev/null 2>&1
+check "a second setup changes nothing" cmp -s "$A/.claude.json" "$T/a1"
+out="$(WP audit)"
+check "the audit then names only acme's own server" grep -q "${nk}acme-tracker"$'\t' <<<"$out"
+jq 'del(.mcpServers["acme-tracker"])' "$A/.claude.json" > "$T/aj" && cp "$T/aj" "$A/.claude.json"
+check "  and passes once only the kit's remain" grep -q $'^ok\tprofile acme: only MCP servers from the kit' <<<"$(WP audit)"
+WS_KIT="$T/none" WP setup acme > "$T/setup2.out" 2>&1
+check "without the kit's list, setup leaves the servers alone and says so" \
+  bash -c "grep -q 'mcp-servers.json was not found' '$T/setup2.out' && jq -e '.mcpServers.azure' '$A/.claude.json'"
+# shellcheck disable=SC2016  # the literal line of install.sh
+check "install.sh hands ws-profile setup its rendered mcp-servers.json" grep -qF 'WS_KIT_MCP="$MCP_FILE" "$HOME/.local/bin/ws-profile" setup' "$ROOT/install.sh"
 
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

@@ -93,6 +93,24 @@ All notable changes to this project are documented here. The format is based on
   warning. The guard hard-protects the project's own `.claude/settings.json`, `.claude/settings.local.json`,
   `.claude/hooks`, agents, commands, skills and `.mcp.json`, from the session's folder and from the repository root,
   against file tools and shell writes alike: change them yourself, in a plain shell.
+- Leaks that cost nothing to close. The Azure MCP sent usage telemetry to Microsoft: `AZURE_MCP_COLLECT_TELEMETRY`
+  and `AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT` are now `false` (run `bash install.sh --mcp-refresh` to re-register it).
+  The MemPalace palace (`%UserProfile%\.mempalace`, `~/.mempalace`, `~/.local/share/mempalace`) is denied to sandboxed
+  reads, the Read tool and the guard; the MemPalace MCP server and hooks run outside them and keep working.
+  `ws-profile setup` (run by every install) copied all of work's MCP servers, with their tokens, and every project
+  entry into each profile: it now copies only the kit's own servers and the trust of the profile's pinned folders, and
+  removes what earlier versions copied (an entry still identical to work's); `ws-profile audit` (and `ws-audit`) fails
+  a profile with MCP servers that are not the kit's. Claude reads your Obsidian vault with the new `obsidian-ro`,
+  which runs only the CLI's read-only verbs without asking; the plain `obsidian` now asks every time (`command`,
+  `web`, `eval`, `create` or `plugins:restrict off` used to run unasked, on the Windows side). The guard blocks
+  `git commit|merge|am` with `-n` in any short-option cluster (`-n`, `-nm`, `-anm`) and `--no-verify` or any
+  abbreviation of it (`--no-v…`) on every git verb, and no longer blocks reading the gate's settings
+  (`git config --get core.hooksPath`; the `deny` rule on that key still refuses it at the permission layer). The
+  pre-push gate runs gitleaks over every pushed commit range, so a commit made with `-n` is scanned anyway; without
+  gitleaks the push is blocked as the commit is (`ws.gate.allowNoGitleaks` is the logged opt-out). `Ctrl+b H` put
+  the session and tab names into a shell command, so a tab named `x$(cmd)y` ran `cmd` when you turned the log on:
+  `tmux-logs --pane-log` now builds the file name from cleaned names, and the right-click tab menu passes the tab name
+  escaped (`##W`); `tests/menu-escaping.sh` now scans every tmux file and the long forms of the names.
 
 ## [4.0.0] - 2026-11-26
 

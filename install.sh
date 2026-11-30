@@ -356,13 +356,14 @@ if (( MCP )) && [[ -s "$MCP_FILE" ]]; then
   done < <(jq -r 'keys[]' "$MCP_FILE")
 fi
 
-# Custom profiles (ADR-021) keep their own .claude.json: give them the kit's setup links and MCP definitions again.
+# Custom profiles (ADR-021) keep their own .claude.json: give them the kit's setup links and the kit's own MCP
+# definitions again (only those: B-03), from the rendered mcp-servers.json.
 if (( ! DRY )) && [[ -x "$HOME/.local/bin/ws-profile" ]] && compgen -G "$HOME/.config/ws-profiles/*/profile.conf" >/dev/null; then
   log "Profiles (kit setup and MCP servers)"
   for f in "$HOME"/.config/ws-profiles/*/profile.conf; do
     n="${f%/profile.conf}"; n="${n##*/}"
     printf '  profile %s\n' "$n"
-    "$HOME/.local/bin/ws-profile" setup "$n" | sed 's/^/  /' || warn "ws-profile setup $n did not finish: run it again"
+    WS_KIT_MCP="$MCP_FILE" "$HOME/.local/bin/ws-profile" setup "$n" | sed 's/^/  /' || warn "ws-profile setup $n did not finish: run it again"
   done
 fi
 # The managed copies of the hooks are not updated by a normal install (it needs sudo): say so when one is stale.

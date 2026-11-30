@@ -34,11 +34,33 @@ PATH="$HOME/.local/bin:$PATH"   # tmux menus start it with a minimal PATH
 # shellcheck source=../lib/ws-profile.sh
 . "$HOME/.local/lib/ws-profile.sh" || { echo "✖ ~/.local/lib/ws-profile.sh is missing" >&2; exit 1; }
 
-# From the global state (~/.claude.json) only the finished start-up (onboarding, theme, trusted folders) and the MCP
-# servers are copied to a profile's Claude dir; never the account (oauthAccount, userID, keys).
+# From the global state (~/.claude.json) only the finished start-up (onboarding, theme) is copied to a profile's Claude
+# dir; never the account (oauthAccount, userID, keys). MCP servers and trusted folders are copied apart (B-03): only
+# the kit's own servers, and only the trust of the folders pinned to the profile, never work's other projects (their
+# paths, project MCP servers, headers and env) or a server you added for work, with its tokens.
 STATE_KEYS='["hasCompletedOnboarding","lastOnboardingVersion","lastReleaseNotesSeen","theme",
-  "projects","mcpServers","autoUpdates","editorMode","preferredNotifChannel","verbose",
+  "autoUpdates","editorMode","preferredNotifChannel","verbose",
   "bypassPermissionsModeAccepted","hasAcknowledgedCostThreshold","shiftEnterKeyBindingInstalled"]'
+
+# kit_mcp — prints the names of the kit's own MCP servers as a JSON array, from WS_KIT_MCP (install.sh passes its
+# rendered mcp-servers.json), else the kit checkout's files/mcp-servers.json ($WS_KIT, default ~/code/claude-workstation).
+# Fails when neither is readable: then no server is copied or judged (fail closed).
+kit_mcp() {
+  local f
+  for f in "${WS_KIT_MCP:-}" "${WS_KIT:-$HOME/code/claude-workstation}/files/mcp-servers.json"; do
+    [[ -n "$f" && -r "$f" ]] && jq -ce '(.mcpServers // .) | keys' "$f" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# pins_of NAME — the folders pinned to NAME in projects.conf, as a JSON array (no trailing slash).
+pins_of() {
+  local f="$WSP_CONF/projects.conf" n r
+  [[ -r "$f" ]] || f="$WSP_LEGACY/projects.conf"
+  { [[ -r "$f" ]] && while read -r n r || [[ -n "$n" ]]; do
+      [[ "$n" == "$1" && -n "$r" ]] && printf '%s\n' "${r%/}"
+    done < "$f"; } | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
 
 msg()  { if [[ -n "${TMUX:-}" && ! -t 1 ]]; then tmux display -d 5000 "$1"; else printf '%s\n' "$1"; fi; }
 die()  { msg "✖ $1"; exit "${2:-1}"; }
@@ -51,11 +73,12 @@ audit() { jq -nc --arg d "${AUDIT_CWD:-$PWD}" '{cwd: $d}' 2>/dev/null | "$HOME/.
 
 #######################################
 # setup NAME — the profile's Claude dir: the kit setup linked to ~/.claude, its conversations linked only when it
-# shares them (the others' links removed: removing a link never deletes data), and the start-up state and MCP
-# servers of ~/.claude.json (without MemPalace when its memory is off). ~/.claude itself is never touched.
+# shares them (the others' links removed: removing a link never deletes data), and from ~/.claude.json the start-up
+# state, the kit's own MCP servers (without MemPalace when its memory is off) and the trust of the profile's pinned
+# folders. ~/.claude itself is never touched.
 #######################################
 setup_profile() {
-  local n="$1" dir store share x src="$HOME/.claude.json" dst mem
+  local n="$1" dir store share x src="$HOME/.claude.json" dst mem kit kitok
   wsp_get "$n" claude_dir; dir="$REPLY"
   [[ "$dir" == "$HOME/.claude" ]] && return 0
   mkdir -p "$dir" && chmod 700 "$dir"
@@ -80,15 +103,28 @@ setup_profile() {
   if [[ -f "$src" ]]; then
     dst="$dir/.claude.json"; wsp_get "$n" memory; mem="$REPLY"
     [[ -f "$dst" ]] || ( umask 077; echo '{}' > "$dst" )
-    jq --slurpfile s "$src" --argjson k "$STATE_KEYS" --arg mem "$mem" '
-      . as $p | ($s[0] | with_entries(select(.key as $x | $k | index($x)))) as $base
+    kit="$(kit_mcp)" && kitok=true || { kit='[]'; kitok=false; }
+    # What earlier versions copied wholesale goes (an entry still identical to work's: never used in this profile):
+    # work's other servers and project entries. Then the kit's own servers (work's registration, pinned) and the
+    # trust of the profile's pinned folders (the folder, below it, its <repo>.wt/ worktrees). Without the kit's list
+    # the servers are left as they are.
+    jq --slurpfile s "$src" --argjson k "$STATE_KEYS" --arg mem "$mem" --argjson kit "$kit" --argjson kitok "$kitok" \
+       --argjson pins "$(pins_of "$n")" '
+      def pinned: . as $d | any($pins[] as $r | $d == $r or ($d | startswith($r + "/")) or ($d | startswith($r + ".wt/")); .);
+      . as $p | $s[0] as $w | ($w | with_entries(select(.key as $x | $k | index($x)))) as $base
       | $base * $p
       | .hasCompletedOnboarding = ($base.hasCompletedOnboarding // .hasCompletedOnboarding)
-      | .projects = (($base.projects // {}) * ($p.projects // {}))
-      | .mcpServers = (($p.mcpServers // {}) + ($base.mcpServers // {}))   # the kit definitions win (pinned)
+      | .projects = ((.projects // {}) | with_entries(select(.value != ($w.projects[.key] // null))))
+      | reduce (($w.projects // {}) | to_entries[] | select(.value.hasTrustDialogAccepted == true and (.key | pinned))) as $e
+          (.; .projects[$e.key] = ((.projects[$e.key] // {}) + {hasTrustDialogAccepted: true}))
+      | if $kitok then
+          .mcpServers = ((.mcpServers // {}) | with_entries(select((.key as $x | $kit | index($x)) or (.value != ($w.mcpServers[.key] // null)))))
+          | .mcpServers += (($w.mcpServers // {}) | with_entries(select(.key as $x | $kit | index($x))))   # pinned defs win
+        else . end
       | if $mem == "off" then del(.mcpServers.mempalace) else . end' "$dst" > "$dst.tmp" && mv "$dst.tmp" "$dst"
     chmod 600 "$dst"
-    echo "  state   start-up and trusted folders copied; MCP: $(jq -r '.mcpServers // {} | keys | join(", ")' "$dst")"
+    $kitok || echo "  warn    the kit's mcp-servers.json was not found (set WS_KIT to your checkout): MCP servers left as they are"
+    echo "  state   start-up copied; trusted: $(jq -r '[.projects // {} | to_entries[] | select(.value.hasTrustDialogAccepted == true)] | length' "$dst") pinned folder(s); MCP: $(jq -r '.mcpServers // {} | keys | join(", ")' "$dst")"
   fi
 }
 
@@ -521,7 +557,7 @@ covered() {   # covered <path> <pattern…> — the path is a pattern, under one
   return 1
 }
 audit_checks() {
-  local n m t s key dir f c line w p a r x own
+  local n m t s key dir f c line w p a r x own kit=""
   local -a deny=() cred=() custom=()
   local -A seen=() sso=()
   out() { printf '%s\t%s\t%s\t%s\n' "$@"; }
@@ -529,6 +565,7 @@ audit_checks() {
   for n in "${WSP_NAMES[@]}"; do wsp_builtin "$n" || custom+=("$n"); done
   out info "profiles: ${#WSP_NAMES[@]} (custom: ${#custom[@]})" "${custom[*]}" ""
   own="$(realpath -m "$HOME/.aws")"
+  kit="$(kit_mcp)" || kit=""
   # The SSO token cache is shared and named after the sso-session (ADR-030): your own sessions count too.
   while IFS= read -r s; do [[ -n "$s" ]] && sso[$s]="your ~/.aws"; done < <(aws_sections "$HOME/.aws/config" sso-session)
   mapfile -t deny < <(jq -r '(.sandbox.filesystem.denyRead // [])[]' "$HOME/.claude/settings.json" 2>/dev/null)
@@ -583,6 +620,19 @@ audit_checks() {
           "the SSO token cache (.aws/sso/cache) is keyed by the session name" "Rename the session of $n to one only it uses (e.g. ws-$n) in ${a/#"$HOME"/\~}/config, then ws-profile login $n aws"
         sso[$s]="${sso[$s]:+${sso[$s]}, }$n"
       done < <(aws_sections "$a/config" sso-session)
+    fi
+    # MCP servers in the profile's own state that are not the kit's (B-03): one copied from work brings work's tokens
+    # (env, headers) and organisation into this client's sessions.
+    if [[ -f "$dir/.claude.json" && "$dir" != "$HOME/.claude" ]]; then
+      if [[ -z "$kit" ]]; then
+        out warn "profile $n: its MCP servers were not checked" "the kit's mcp-servers.json was not found" "Set WS_KIT to your claude-workstation checkout"
+      else
+        line="$(jq -r --argjson kit "$kit" '[(.mcpServers // {} | keys[]), (.projects // {} | .[] | .mcpServers // {} | keys[])]
+          | unique | map(select(. as $x | $kit | index($x) | not)) | join(", ")' "$dir/.claude.json" 2>/dev/null)"
+        [[ -z "$line" ]] && out ok "profile $n: only MCP servers from the kit" "" "" \
+          || out fail "profile $n: MCP servers not from the kit" "$line" \
+               "ws-profile setup $n removes the copies of work's; remove the rest unless you added them for this client: CLAUDE_CONFIG_DIR=$dir claude mcp remove NAME -s user"
+      fi
     fi
     [[ -d "$dir" ]] || out warn "profile $n has no Claude dir yet" "$dir" "ws-profile login $n claude"
   done

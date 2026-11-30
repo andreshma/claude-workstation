@@ -7,9 +7,28 @@
 # Usage: tmux-logs                   picker (popup)
 #      tmux-logs --follow <name> <command…>     (internal: runs in the new tab)
 #      tmux-logs --filter <name>     (internal / tests: stdin → screen, with alarm)
+#      tmux-logs --pane-log <pane>   Ctrl+b H: turns logging that pane to ~/logs on or off
 # Error pattern: WS_LOGS_PATTERN (Python regex, case-insensitive). The notification texts are redacted.
 set -uo pipefail
 PATTERN="${WS_LOGS_PATTERN:-\\b(error|exception|fatal|panic|critical|unhandled|traceback)\\b|\\s5\\d\\d\\s}"
+
+# --pane-log PANE — the log of one pane (pipe-pane -o: on, or off when it is on). The file is named after the session
+# and the tab, which are untrusted text (a folder or branch name, or a title any program sets): they are reduced to
+# [A-Za-z0-9._-] here, and the shell command tmux runs carries only that path, quoted (WS-SEC-028). Ctrl+b H used to
+# put #{session_name} and #{window_name} straight into that command, so a tab named «x$(cmd)y» ran cmd (E-01).
+if [[ "${1:-}" == --pane-log ]]; then
+  p="${2:-}"
+  [[ "$p" =~ ^%[0-9]+$ ]] || { echo "usage: tmux-logs --pane-log %N" >&2; exit 2; }
+  name() { local v; v="$(tmux display -p -t "$p" "$1" 2>/dev/null)"; printf '%s' "$v" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-40; }
+  s="$(name '#{session_name}')"; w="$(name '#{window_name}')"
+  mkdir -p "$HOME/logs"
+  f="$HOME/logs/${s:-session}-${w:-tab}-$(date +%Y%m%d-%H%M%S).log"
+  # pipe-pane expands its command as a format: the path has no «#» (the names were reduced above; a «#» in HOME is
+  # doubled) and %q makes it one shell word.
+  q="$(printf '%q' "$f")"
+  tmux pipe-pane -o -t "$p" "cat >> ${q//#/##}" && tmux display -t "$p" "Tab log turned on/off (~/logs)"
+  exit 0
+fi
 
 if [[ "${1:-}" == --filter ]]; then
   exec python3 -u -c '

@@ -46,9 +46,10 @@ Pipeline Lint → SAST → Test → Build → DAST → Deploy → Smoke; rollbac
 Office or PDF → Markdown (MarkItDown or pandoc) before processing; if there is no tool, ask me for the converted file.
 
 ## Obsidian
-I have an Obsidian vault accessible through the `obsidian` CLI (search, read, tasks, daily:read…).
-Use it for my notes, tasks and daily notes; MemPalace is for decisions and project history.
-Write to the vault only if I ask you to. Never delete, publish or run code there.
+I have an Obsidian vault accessible through the `obsidian-ro` CLI (search, read, tasks, daily:read…): the read-only
+verbs of `obsidian`, which you can run without asking. Use it for my notes, tasks and daily notes; MemPalace is for
+decisions and project history. Write to the vault only if I ask you to, with `obsidian` (it asks me every time).
+Never delete, publish or run code there.
 
 ## Sandbox: cloud and network commands
 - Run `az`, `kubectl`, `gh`, `terraform` and `git push/pull/fetch/clone/ls-remote` alone in the call:
