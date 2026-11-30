@@ -496,13 +496,15 @@ controls:
   - 'files/home/.local/bin/agent-browser:5-10,33-35 (agent-browser wrapper: localhost allow list, action policy, refuses
     flags that replace them)'
   - docs/THREAT_MODEL.md#sandbox
-  - 'files/home/.local/bin/ws-mcp-jail:1-29 (ws-mcp-jail: bubblewrap view built from nothing, writable only the state dir,
+  - 'files/home/.local/bin/ws-mcp-jail:1-36 (ws-mcp-jail: bubblewrap view built from nothing, writable only the state dir,
     credential stores, Claude''s folders, the audit log, other profiles and the Windows drives never bound; tokens removed;
     network only with --net; a Windows executable refused; fail closed)'
+  - 'files/home/.local/bin/ws-mcp-jail:40-45,116-118,187-189 (no nested user namespaces inside the jail: --unshare-user
+    --disable-userns, so a server cannot unshare -U to regain capabilities; a bubblewrap older than 0.8 is refused)'
   - 'files/mcp-servers.json (jail policy per server: azure and chrome-devtools jailed, mempalace and recall opted out with
     the reason)'
   - lib.sh:111-123 (install.sh registers the jailed form)
-  - files/home/.local/bin/ws-audit:353-379 (warns about a local server neither jailed nor opted out, names the Windows ones,
+  - files/home/.local/bin/ws-audit:359-386 (warns about a local server neither jailed nor opted out, names the Windows ones,
     probes bubblewrap)
   - docs/adr/0024-mcp-server-confinement-and-allow-list.md
   - 'files/home/.local/bin/ws-mcp-filter:231-272 (every local server, the Windows ones included: tools per level and profile,
@@ -512,7 +514,7 @@ controls:
     solo)'
   - files/home/.local/bin/ws-egress-proxy:75-85,160-211 (egress allow list per jailed server through a proxy; enforce or
     audit)
-  - files/home/.local/bin/ws-mcp-jail:98,167,179 (with --egress the server has no network of its own, only the proxy)
+  - files/home/.local/bin/ws-mcp-jail:107,181,195 (with --egress the server has no network of its own, only the proxy)
   - 'files/home/.config/ws-mcp/egress.json (azure: its Azure hosts, audit mode)'
   check:
   - jq -e '.permissions.ask | index("mcp__azure__keyvault") and index("mcp__claude_ai_Microsoft_365__*send*")' files/home/.claude/settings.json
@@ -1380,13 +1382,13 @@ controls:
   - files/home/.local/bin/ws-audit:494-496 (fails on overly broad domains)
   - files/home/.config/claude-solo/settings.json:1-7 (solo keeps the sandbox, its allow list and no unsandboxed retry)
   - files/home/.local/bin/tmux-level:131-147 (in solo no command leaves the sandbox without asking; ADR-022)
-  - 'files/home/.local/bin/ws-mcp-jail:107-108 (jailed MCP servers: no network unless the registration says --net)'
+  - 'files/home/.local/bin/ws-mcp-jail:118-119 (jailed MCP servers: no network unless the registration says --net)'
   - 'files/home/.claude/settings.json:1018 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
   - 'files/home/.config/claude-levels/network.json (full and solo: strictAllowlist, the GitHub API and github.com denied)'
   - files/home/.local/bin/tmux-level:67-71,115,142 (the level profiles carry them; passed with --settings, a repository
     cannot lift them)
   - files/home/.local/bin/ws-egress-proxy:160-211 (jailed MCP servers with egress reach only their listed hosts)
-  - files/home/.local/bin/ws-mcp-jail:98,167,179
+  - files/home/.local/bin/ws-mcp-jail:107,181,195
   - 'files/home/.local/bin/ws-audit:920-944 (ws-audit: base denies, the full profile, Claude Code 2.1.219 or later)'
   check:
   - jq -e '.sandbox.network.allowedDomains | all(test("^[*][.]?(com|net|org|io)$") | not)' files/home/.claude/settings.json

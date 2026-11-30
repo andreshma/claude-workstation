@@ -14,6 +14,8 @@
 #     *ACCESS_KEY*) are removed unless --keep-env names them
 #   · --azure-config (the Azure MCP server): AZURE_CONFIG_DIR of the tab (its own profile's
 #     ~/.config/ws-agent/<name>/azure, or ~/.azure) is bound read-write, and nothing else of ws-agent
+#   · no nested user namespaces (--disable-userns): a server cannot unshare -U to regain capabilities in a new
+#     namespace, the usual first step of a kernel exploit from a sandbox (bubblewrap 0.8 or newer)
 #   · network: shared with --net (what the server needs to reach its API), none with --no-net (the default);
 #     --egress (ADR-028, with --net): the server gets NO network of its own, only a loopback, and reaches the hosts
 #     of its entry in ~/.config/ws-mcp/egress.json through ws-egress-proxy (serve outside the jail on a Unix socket
@@ -21,19 +23,26 @@
 # A Windows executable (a .exe reached through WSL interop, such as mempalace-mcp.exe) runs in Windows, outside every
 # Linux namespace: bubblewrap cannot confine it, so the wrapper refuses it (exit 126) instead of pretending. Register
 # such a server with "jail": false and a reason in files/mcp-servers.json; ws-audit reports it.
-# Fails closed: without a working bubblewrap the server does not start (exit 125) and says why.
+# Fails closed: without a working bubblewrap, or with one too old for --disable-userns, the server does not start
+# (exit 125) and says why.
 #
 # Usage:
 #   ws-mcp-jail [--name NAME] [--net|--no-net] [--egress] [--azure-config] [--ro PATH]... [--rw PATH]...
 #               [--keep-env VAR]... -- COMMAND [ARG]...
 #   ws-mcp-jail --print …same arguments…     prints the bubblewrap command instead of running it (tests, ws-audit)
-#   ws-mcp-jail --probe                       exit 0 if bubblewrap can create its namespaces on this machine
+#   ws-mcp-jail --probe                       exit 0 if bubblewrap can create its namespaces on this machine and
+#                                             forbid nested user namespaces (1: no namespaces, 2: too old)
 # install.sh builds these arguments from the "jail" object of each server in files/mcp-servers.json.
 set -uo pipefail
 H="$HOME"
 die() { printf 'ws-mcp-jail: %s\n' "$1" >&2; exit "${2:-2}"; }
 
-probe() { command -v bwrap >/dev/null 2>&1 && bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1; }
+# probe — bubblewrap creates its namespaces here (status 1 if not) and supports --disable-userns (status 2 if not:
+# bubblewrap older than 0.8, Ubuntu 22.04's 0.6). The jail needs both: it never starts a server without the second.
+probe() {
+  command -v bwrap >/dev/null 2>&1 && bwrap --unshare-all --ro-bind / / true >/dev/null 2>&1 || return 1
+  bwrap --unshare-all --unshare-user --disable-userns --ro-bind / / true >/dev/null 2>&1 || return 2
+}
 [[ "${1:-}" == --probe ]] && { probe; exit $?; }
 
 name="" net=0 egress=0 azure=0 print=0 ro=() rw=() keep=()
@@ -104,7 +113,9 @@ if (( net && egress )); then
             | if IN("enforce", "audit", "off") then . else "enforce" end' "${ec[@]}" 2>/dev/null)" || emode=enforce
   [[ -n "$emode" ]] || emode=enforce
 fi
-a=(bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL)
+# --unshare-user (implied by --unshare-all where possible, required by --disable-userns) and --disable-userns: no
+# user namespace can be created inside, so a server cannot regain capabilities through unshare -U.
+a=(bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL --unshare-user --disable-userns)
 (( net )) && [[ "$emode" == off ]] && a+=(--share-net)
 a+=(--proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm --tmpfs /run --tmpfs /mnt --tmpfs "${H%/*}" --tmpfs "$H")
 # The system, read-only, as the host lays it out (a merged /usr has /bin, /lib… as links).
@@ -173,7 +184,9 @@ else
 fi
 
 if (( print )); then printf '%q ' "${a[@]}"; printf '\n'; exit 0; fi
-probe || die "bubblewrap cannot create its namespaces here (sudo apt-get install bubblewrap; on Ubuntu 24.04 the AppArmor profile for unprivileged user namespaces). $name was NOT started: fail closed." 125
+probe; prc=$?
+(( prc == 2 )) && die "bubblewrap $(bwrap --version 2>/dev/null | cut -d" " -f2) cannot forbid nested user namespaces (--disable-userns needs bubblewrap 0.8 or newer). $name was NOT started: fail closed." 125
+(( prc == 0 )) || die "bubblewrap cannot create its namespaces here (sudo apt-get install bubblewrap; on Ubuntu 24.04 the AppArmor profile for unprivileged user namespaces). $name was NOT started: fail closed." 125
 mkdir -p "$state/config" "$state/cache" "$state/data" "$state/state" 2>/dev/null
 printf '%s\t%s\tnet=%s\tegress=%s\tazure=%s\t%s\n' "$(date -Is)" "$name" "$net" "$emode" "$azure" "$real" >> "${state%/*}/jail.log" 2>/dev/null || true
 if [[ "$emode" != off ]]; then

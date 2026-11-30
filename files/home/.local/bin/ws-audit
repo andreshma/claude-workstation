@@ -498,8 +498,9 @@ def mcp_confinement(kitdef: dict) -> None:
     if jailed:
         rc, _ = sh("ws-mcp-jail --probe")
         res("ok" if rc == 0 else "fail", "bubblewrap can confine the jailed MCP servers", "" if rc == 0 else
-            "ws-mcp-jail --probe failed: the jailed servers do not start (fail closed)",
-            "sudo apt-get install bubblewrap; on Ubuntu 24.04 check the AppArmor userns restriction.")
+            ("bubblewrap is older than 0.8 (no --disable-userns)" if rc == 2 else "ws-mcp-jail --probe failed")
+            + ": the jailed servers do not start (fail closed)",
+            "sudo apt-get install bubblewrap (0.8 or newer); on Ubuntu 24.04 check the AppArmor userns restriction.")
     mcp_keepalive(kitdef, servers)
     mcp_filter(kitdef, servers)
 

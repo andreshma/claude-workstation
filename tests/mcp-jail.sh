@@ -6,7 +6,8 @@
 #   2) refusals: a Windows executable (exit 126, it cannot be confined), --ro/--rw of a denied path, an
 #      AZURE_CONFIG_DIR that is not ~/.azure or a profile's, and fail-closed without a usable bubblewrap (exit 125)
 #   3) live, when bubblewrap can create namespaces here: a fake MCP server answers initialize and reports what it
-#      could read; it must see none of the denied files and be able to write only its state dir
+#      could read; it must see none of the denied files and be able to write only its state dir; unshare -U fails
+#      inside (--disable-userns), and a bubblewrap too old for that flag is refused (exit 125)
 #   4) install.sh's registration wraps the servers of files/mcp-servers.json that have a "jail" object, keeps the
 #      opted-out ones (with their reason) unwrapped, and every local stdio server is either jailed or opted out
 #
@@ -52,6 +53,8 @@ echo "1) the bubblewrap command"
 out="$(GH_TOKEN=secret AZURE_CONFIG_DIR="$HOME/.config/ws-agent/mine/azure" bash "$J" --print --name fake --net --azure-config -- "$S")"
 check "it runs the server under bwrap with every namespace unshared" grep -q '^bwrap --unshare-all --die-with-parent' <<<"$out"
 check "  and drops every capability" grep -qF -- '--cap-drop ALL' <<<"$out"
+check "  and forbids nested user namespaces (--unshare-user --disable-userns)" \
+  grep -qF -- '--unshare-user --disable-userns' <<<"$out"
 check "no bind of ~/.ssh" not grep -qF -- "$HOME/.ssh" <<<"$out"
 check "no bind of ~/.claude (conversations, logins, the audit log)" not grep -qF -- "$HOME/.claude" <<<"$out"
 check "no bind of another profile's logins" not grep -qF -- "ws-agent/other" <<<"$out"
@@ -85,6 +88,14 @@ mkdir -p "$T/nobwrap"; printf '#!/bin/sh\nexit 1\n' > "$T/nobwrap/bwrap"; chmod 
 PATH="$T/nobwrap:$PATH" bash "$J" -- "$S" </dev/null 2>"$T/err"; rc=$?
 check "without a usable bubblewrap the server is not started (exit 125, fail closed)" test "$rc" -eq 125
 check "  and the message says so" grep -q 'NOT started: fail closed' "$T/err"
+# A bubblewrap that creates namespaces but predates --disable-userns (0.6 on Ubuntu 22.04): refused, never weaker.
+mkdir -p "$T/oldbwrap"; printf '#!/bin/sh\ncase " $* " in *" --disable-userns "*) echo "bwrap: Unknown option --disable-userns" >&2; exit 1 ;; esac\n[ "$1" = --version ] && { echo "bubblewrap 0.6.1"; exit 0; }\nexit 0\n' > "$T/oldbwrap/bwrap"
+chmod 755 "$T/oldbwrap/bwrap"
+PATH="$T/oldbwrap:$PATH" bash "$J" --probe; rc=$?
+check "--probe exits 2 with a bubblewrap too old for --disable-userns" test "$rc" -eq 2
+PATH="$T/oldbwrap:$PATH" bash "$J" -- "$S" </dev/null 2>"$T/err"; rc=$?
+check "  and the server is not started (exit 125), the message names the version needed" \
+  bash -c "[[ $rc == 125 ]] && grep -q 'bubblewrap 0.8 or newer' '$T/err'"
 
 echo "3) live: a fake MCP server inside the jail"
 if bash "$J" --probe; then
@@ -97,6 +108,16 @@ if bash "$J" --probe; then
   check "  and a write to HOME stays inside the jail" bash -c "[[ ! -e '$HOME/escape' ]]"
   check "no token reaches it" not grep -q 'TOKEN' <<<"$rep"
   check "no WSL interop socket inside" not grep -q 'WSL-INTEROP' <<<"$rep"
+  # D-12: a nested user namespace is the usual way to regain capabilities (and kernel attack surface) from a sandbox.
+  U="$(command -v unshare)"
+  if [[ -n "$U" ]]; then
+    bash "$J" --name userns -- "$U" -U /bin/true </dev/null >/dev/null 2>"$T/err"; rc=$?
+    check "unshare -U fails inside the jail (no nested user namespaces)" test "$rc" -ne 0
+    check "  while unshare itself runs there (the failure is the namespace, not the binary)" \
+      bash "$J" --name userns -- "$U" --help
+  else
+    skip "unshare (util-linux) missing: the nested user namespace case"
+  fi
 else
   skip "bubblewrap cannot create namespaces here (nested sandbox?): run tests/mcp-jail.sh outside it"
 fi
