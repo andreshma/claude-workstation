@@ -415,9 +415,19 @@ The kit ships the maintainer's key since 4.0.0, the first signed release; a tag 
 2. Add one line to `files/home/.config/ws-kit/allowed_signers`, `<email> namespaces="git" <contents of
    kit_signing.pub>`, and commit it through a reviewed pull request.
 3. Release from `main`: `git tag -s vX.Y.Z -m vX.Y.Z`, then `git push origin vX.Y.Z`. The `release` workflow
-   (`.github/workflows/release.yml`, job "Signed tag") runs `git verify-tag` against the committed `allowed_signers`
-   and attaches the CycloneDX SBOM; an unsigned tag fails there and no release is published.
-4. Check locally: `git -c gpg.ssh.allowedSignersFile=files/home/.config/ws-kit/allowed_signers verify-tag vX.Y.Z`.
+   (`.github/workflows/release.yml`, job "Signed tag") runs `git verify-tag` against the committed `allowed_signers`;
+   an unsigned tag fails there and no release is published. The next job creates the release as a **draft**,
+   attaches the CycloneDX SBOM, attests it with `actions/attest` (build provenance signed with Sigstore) and only
+   then publishes it. A release that is already published is never changed: the job fails instead of replacing
+   its assets.
+4. Check locally: `git -c gpg.ssh.allowedSignersFile=files/home/.config/ws-kit/allowed_signers verify-tag vX.Y.Z`,
+   and the SBOM's provenance: `gh release download vX.Y.Z -p '*.cdx.json'`, then
+   `gh attestation verify claude-workstation-vX.Y.Z.cdx.json --repo andreshma/claude-workstation`.
+
+**Immutable releases (owner step, once).** Turn them on in the repository: Settings → General → Releases →
+**Enable release immutability**. From then on GitHub refuses to change the assets or move the tag of a published
+release, even with a token that has `contents: write`; the workflow already publishes only after the SBOM is attached
+and attested, so the order works with it. Releases published before the switch stay mutable.
 
 | Situation | Steps |
 |---|---|

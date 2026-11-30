@@ -110,6 +110,10 @@ All notable changes to this project are documented here. The format is based on
   (`multiple.intoto.jsonl`, source repository and tag). The WS-SEC-016 and WS-SEC-018 texts no longer describe the
   tmux plugins or slsa-verifier as unpinned. tflint publishes no cosign bundle, so the certificate and signature
   flags stay (deprecated in cosign v3, still accepted by the pinned 3.1.4).
+- Releases are created as drafts, get their SBOM attached and attested with `actions/attest` (Sigstore build
+  provenance, `gh attestation verify`), and are published only then; a published release is never changed again
+  (`--clobber` is gone). The runbook says how to turn on immutable releases. OpenSSF Scorecard runs weekly and on
+  pushes to main, with its SARIF in code scanning.
 
 ## [4.1.0] - 2026-11-30
 

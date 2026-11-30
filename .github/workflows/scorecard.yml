@@ -1,0 +1,43 @@
+# OpenSSF Scorecard: weekly and on every push to main, scores the repository's supply-chain practices (pinned
+# dependencies, branch protection, signed releases, token permissions, …) and uploads the result to code scanning
+# (Security → Code scanning) and to the public Scorecard API (publish_results, which needs the OIDC token).
+# Actions pinned by commit SHA with the version as a comment (Dependabot keeps them current).
+name: scorecard
+
+on:
+  schedule:
+    - cron: "29 5 * * 1"     # 05:29 UTC every Monday
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      security-events: write    # upload the SARIF to code scanning
+      id-token: write           # publish_results: the Scorecard API checks the workflow's OIDC token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: true
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: scorecard.sarif

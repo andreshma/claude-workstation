@@ -1795,6 +1795,8 @@ controls:
   - files/home/.config/ws-kit/allowed_signers (shipped public keys)
   - files/home/.local/bin/ws-telegram:1409-1415 (hourly check; never applies)
   - .github/workflows/release.yml:27-37 (CI verifies the tag signature)
+  - files/home/.local/bin/ws-telegram:1191-1199 (hourly check; never applies)
+  - .github/workflows/release.yml:30-40 (CI verifies the tag signature)
   - docs/adr/0018-supply-chain-pinning-and-signed-releases.md
   check:
   - bash tests/supply-kit-update.sh
@@ -1892,6 +1894,7 @@ controls:
   - '.github/workflows/ci.yml:171-194 (clean install and ws-test in an empty HOME, blocking: no continue-on-error)'
   - '.github/workflows/ci.yml:12-13 (contents: read)'
   - .github/workflows/compliance-monthly.yml (monthly compliance, AI-BOM and framework-currency checks)
+  - .github/workflows/scorecard.yml (OpenSSF Scorecard weekly and on push to main, SARIF to code scanning)
   check:
   - bash tests/compliance.sh
   - 'live: gh api repos/andreshma/claude-workstation/actions/workflows'
@@ -1917,7 +1920,9 @@ controls:
   - .github/scripts/sbom.py (CycloneDX 1.5 from the MCP lock, the npm locks, ws-tools, the tmux plugins, the pinned actions
     and the CI tool versions)
   - '.github/workflows/ci.yml:113-126 (job ''SBOM (CycloneDX)'': generate and validate)'
-  - .github/workflows/release.yml:39-61 (attached to each release)
+  - .github/workflows/release.yml:42-87 (draft release, SBOM attached, attested with actions/attest, then published; a
+    published release is never changed, no --clobber)
+  - docs/runbook.md#signing-a-release (immutable releases and gh attestation verify)
   - docs/governance/AI-BOM.md (the AI components)
   check:
   - bash tests/supply-chain.sh
@@ -2491,7 +2496,7 @@ controls:
   - GOVERNANCE.md (merging, roles)
   - .github/CODEOWNERS:1-2
   - .github/PULL_REQUEST_TEMPLATE.md
-  - .github/workflows/release.yml:27-37 (release tags must be signed)
+  - .github/workflows/release.yml:30-40 (release tags must be signed)
   check:
   - test -f .github/CODEOWNERS
   - 'live: gh api repos/andreshma/claude-workstation/branches/main/protection'

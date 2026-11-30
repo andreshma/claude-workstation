@@ -1,6 +1,9 @@
 # Release: on a vX.Y.Z tag, verifies that the tag is signed by a key in files/home/.config/ws-kit/allowed_signers
-# (the check ws-kit-update makes on every workstation, WS-SEC-015) and attaches the SBOM to the GitHub release
-# (WS-SEC-018). GitHub's own actions only, pinned by commit SHA.
+# (the check ws-kit-update makes on every workstation, WS-SEC-015), then creates the GitHub release as a draft,
+# attaches the SBOM, attests it (build provenance signed by Sigstore, WS-SEC-018) and only then publishes it.
+# A release that is already published is never touched again (no --clobber): with immutable releases on, GitHub
+# refuses the change anyway, and without them an asset swapped after publication is the attack this prevents.
+# GitHub's own actions only, pinned by commit SHA.
 name: release
 
 on:
@@ -37,26 +40,48 @@ jobs:
           git -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/signers" verify-tag "refs/tags/${TAG}"
 
   sbom:
-    name: Attach SBOM
+    name: Draft, attach and attest the SBOM, publish
     needs: [verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write          # upload the SBOM to the release; nothing else
+      contents: write          # create the draft release, upload the SBOM and publish; nothing else
+      id-token: write          # the OIDC token Sigstore signs the attestation with
+      attestations: write      # store the attestation in the repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Generate, validate and upload
+      - name: Generate and validate the SBOM
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 .github/scripts/sbom.py -o "claude-workstation-${TAG}.cdx.json"
+          python3 .github/scripts/sbom.py --check "claude-workstation-${TAG}.cdx.json"
+      # A published release is final: nothing here replaces its assets. A draft left by a failed run is reused (its
+      # SBOM replaced by deleting it first, never by --clobber on a published release).
+      - name: Create the release as a draft
         env:
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          python3 .github/scripts/sbom.py -o "claude-workstation-${TAG}.cdx.json"
-          python3 .github/scripts/sbom.py --check "claude-workstation-${TAG}.cdx.json"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "claude-workstation-${TAG}.cdx.json" --clobber
+          if draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            [[ "$draft" == true ]] || { echo "::error::${TAG} is already published: a release is never changed after publication"; exit 1; }
+            gh release delete-asset "$TAG" "claude-workstation-${TAG}.cdx.json" --yes 2>/dev/null || true
           else
-            gh release create "$TAG" --verify-tag --notes-from-tag "claude-workstation-${TAG}.cdx.json"
+            gh release create "$TAG" --draft --verify-tag --notes-from-tag
           fi
+          gh release upload "$TAG" "claude-workstation-${TAG}.cdx.json"
+      # Build provenance for the SBOM (the workflow, the commit and the tag that produced it), signed with Sigstore
+      # and stored by GitHub. Check it with: gh attestation verify <sbom> --repo <owner>/claude-workstation
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: claude-workstation-${{ github.ref_name }}.cdx.json
+      - name: Publish the release
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$TAG" --draft=false --verify-tag
