@@ -76,10 +76,33 @@ check "every read exception is one file inside a credential store" bash -c '
     in=0; while IFS= read -r d; do [[ "$x" == "$d"/* ]] && in=1; done < <(entries "$2")
     (( in )) || exit 1
   done < <(entries "$1")' _ "$XL" "$LIST"
+# A denyRead path with a read exception inside (ADR-035) cannot have a «/**» Read deny rule: it would also stop Bash
+# reads of the exception, and a deny always wins. It needs per-item rules instead, checked below.
 check "every denyRead path also has a Read deny rule" bash -c '
   for p in $(jq -r ".sandbox.filesystem.denyRead[] | gsub(\" \"; \"%20\")" "$1"); do
-    p="${p//%20/ }"; jq -e --arg a "Read($p)" --arg b "Read($p/**)" ".permissions.deny | index(\$a) != null or index(\$b) != null" "$1" >/dev/null || { echo "$p"; exit 1; }
+    p="${p//%20/ }"
+    if jq -e --arg p "$p/" "[.sandbox.filesystem.allowRead[]? | startswith(\$p)] | any" "$1" >/dev/null; then
+      jq -e --arg p "Read($p/" "[.permissions.deny[] | startswith(\$p)] | any" "$1" >/dev/null || { echo "$p"; exit 1; }
+      jq -e --arg b "Read($p/**)" ".permissions.deny | index(\$b) == null" "$1" >/dev/null || { echo "$p"; exit 1; }
+    else
+      jq -e --arg a "Read($p)" --arg b "Read($p/**)" ".permissions.deny | index(\$a) != null or index(\$b) != null" "$1" >/dev/null || { echo "$p"; exit 1; }
+    fi
   done' _ "$S"
+# The Windows palace's per-item rules: every file MemPalace keeps there today is denied, the three logs are not.
+check "the palace's Read deny rules cover its files and spare only the logs" bash -c '
+  mapfile -t rules < <(jq -r ".permissions.deny[] | select(startswith(\"Read(/@WINHOME@/.mempalace/\")) | .[5:-1]" "$1")
+  denied() { local r; for r in "${rules[@]}"; do [[ "$1" == $r ]] && return 0; done; return 1; }
+  m=/@WINHOME@/.mempalace
+  for f in palace/chroma.sqlite3 palace/x/data_level0.bin daemon/h/token daemon/h/queue.sqlite3 inbox/w/plan.md \
+           locks/x.lock wal/write_log.jsonl config.json config.json.bak hallways.sqlite3 knowledge_graph.sqlite3-wal \
+           known_entities.json tunnels.json .palace.mempalace.lock backups/palace-full-20261130-1230/chroma.sqlite3 \
+           backups/chroma-model-backup/onnx_models/m.onnx backups/config-pre-cuda.json hook_state/mine_pids/m.pid \
+           hook_state/x_last_save hook_state/last_checkpoint hook_state/diary_checkpoint_x.json server/h/token \
+           server/h/serverinfo.json server/h/mesh_state.json server/h/hub.timed.log; do
+    denied "$m/$f" || { echo "not denied: $f"; exit 1; }
+  done
+  for f in backups/backup.log hook_state/hook.log server/h/hub.log; do denied "$m/$f" && { echo "denied: $f"; exit 1; }; done
+  exit 0' _ "$S"
 # The managed floor: the same deny rules as the user file, the guard from a root-owned copy, failing closed.
 check "the managed template carries the whole deny floor" \
   diff <(jq -r '.permissions.deny[]' "$M" | sort) <(jq -r '.permissions.deny[]' "$S" | sort)

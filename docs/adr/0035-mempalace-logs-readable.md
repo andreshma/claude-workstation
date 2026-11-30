@@ -50,7 +50,16 @@ Option A. `~/.local/lib/ws-credential-exceptions.txt` lists three files (a glob 
 - **Managed install:** `install.sh --managed` also copies the list to `/etc/claude-code`; the root-owned guard reads
   both, like the credential list.
 - The list is a protected path for the guard, so Claude cannot add to it.
-- The Read tool keeps its deny rule for the palace: Claude reads these logs with `tail` or `grep`.
+- **Read deny rules (amended 2026-11-30, after the first install):** Claude Code applies a `Read(…)` deny rule to
+  Bash reads of that path too (`tail`, `cat`), and a deny always wins over an allow. So the broad
+  `Read(/@WINHOME@/.mempalace/**)` kept the logs unreadable after the guard and the sandbox let them through. It is
+  replaced, in `settings.json` and in the managed template, by one rule per item that MemPalace keeps in the palace
+  today: `palace/`, `daemon/` (with its token), `inbox/`, `locks/`, `wal/`, `config.json*`, the knowledge graph,
+  hallways, entities and tunnels files, the backups' `palace-*` and model copies and `*.json`, the hook state files
+  and the Hub's `token`, `*.json` and `hub.timed.log`. `~/.mempalace` and `~/.local/share/mempalace` keep their
+  `/**` rules: they have no exception.
+- In a command, write a log's path exactly (`server/<id>/hub.log`): the guard compares the word as written, so a glob
+  in the command does not match the listed glob and is blocked.
 
 ## Consequences
 
@@ -61,4 +70,8 @@ Option A. `~/.local/lib/ws-credential-exceptions.txt` lists three files (a glob 
 - Negative: the logs reach the model provider and the transcript when Claude reads them. They name wings and source
   paths, so client names can appear; the owner accepted that, since the same sessions already see those names.
 - Negative: one more list to maintain. A log that later starts carrying drawer text or a secret must leave the list.
+- Negative: for the Windows palace the Read deny rules no longer cover a file MemPalace adds there in the future.
+  The sandbox's `denyRead` and `guard.sh` still cover the whole folder (the guard also checks Read, Grep and Glob), so
+  such a file is behind two layers instead of three until it gets its own rule. `tests/hooks-settings.sh` checks that
+  every file MemPalace keeps there today is denied and that the three logs are not.
 - Review: when MemPalace changes its log format, and in the next 360 review.

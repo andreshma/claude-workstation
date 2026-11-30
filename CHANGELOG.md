@@ -15,6 +15,14 @@ All notable changes to this project are documented here. The format is based on
   (B-02), and so do writes to them, links to other files and recursive commands on their folders. After updating:
   `bash install.sh`, and `bash install.sh --managed` again if you use the managed drop-in.
 
+### Fixed
+
+- The MemPalace logs of ADR 0035 were still unreadable after installing it: Claude Code applies the
+  `Read(%UserProfile%\.mempalace\**)` deny rule to Bash reads too, and a deny always wins. That rule is now one rule
+  per item of the palace (`palace\`, `daemon\`, `config.json`, the knowledge graph, the backups' copies, the Hub
+  token…), which leaves out only the three logs; the sandbox and the guard still deny the whole folder.
+  `tests/hooks-settings.sh` checks the palace's files are covered and the logs are not.
+
 ## [4.1.0] - 2026-11-30
 
 This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and
