@@ -1,11 +1,11 @@
-# 0035. Telegram: a PIN lockout that turns the channel off, and minimal messages for client tabs
+# 0040. Telegram: a PIN lockout that turns the channel off, and minimal messages for client tabs
 
 - Status: Accepted
 - Date: 2026-11-30
 
 ## Context and problem statement
 
-Referred to in code and changelog as ADR-035. It amends [0010](0010-telegram-remote-control.md) (remote control) and
+Referred to in code and changelog as ADR-040. It amends [0010](0010-telegram-remote-control.md) (remote control) and
 [0026](0026-telegram-notification-policy-and-pin-input.md) (PIN input).
 
 The 360 review's red team of the sandbox (finding T2, confirmed) entered 12 wrong PINs and then the right one, which

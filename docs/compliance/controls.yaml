@@ -307,7 +307,7 @@ controls:
   - 'files/home/.local/bin/ws-telegram:295-353 (handle_pin, ADR 0026: a bare PIN for the live request only, deleted
     from the chat, 5 min, single use, three failures cancel; never counted as a wrong text reply)'
   - files/home/.local/bin/ws-telegram:117-147 (the PIN read lazily from the Credential Manager, with the reason)
-  - 'files/home/.local/bin/ws-telegram:149-177 (T2, ADR 0035: 5 wrong PINs in 24 h, not reset by a right PIN, turn
+  - 'files/home/.local/bin/ws-telegram:149-177 (T2, ADR 0040: 5 wrong PINs in 24 h, not reset by a right PIN, turn
     Telegram off until ws-telegram on at the PC; new PINs have 6 digits)'
   - 'files/home/.local/bin/ws-telegram:355-444 (text replies with the PIN, three failures; T3: only within 10 min, into
     the same tab, with Claude still running and idle in it; control characters stripped before the paste)'
@@ -315,7 +315,7 @@ controls:
   - 'files/home/.local/bin/ws-telegram:285,1717-1744 (T9: forwarded and via_bot messages never count; setup confirms
     the numeric id and stops on /start from two accounts)'
   - docs/adr/0010-telegram-remote-control.md
-  - docs/adr/0035-telegram-pin-lockout-reply-window-and-client-tabs.md
+  - docs/adr/0040-telegram-pin-lockout-reply-window-and-client-tabs.md
   check:
   - bash tests/telegram-approvals.sh
   - bash tests/telegram-quiet.sh
@@ -1577,7 +1577,7 @@ controls:
   - files/home/.local/bin/ws-handoff:40
   - docs/THREAT_MODEL.md#secrets
   - files/home/.claude/hooks/win-notify.sh:94 (the toast title and text go through ws-redact)
-  - 'files/home/.local/bin/ws-telegram:740-769 (D6, ADR 0035: a tab with a custom (client) profile sends Telegram only
+  - 'files/home/.local/bin/ws-telegram:740-769 (D6, ADR 0040: a tab with a custom (client) profile sends Telegram only
     the tab''s name and the tool kind, never screen, answer, command or option text)'
   - files/home/.local/bin/tmux-record:36-67,78 (a recording is redacted in place when it stops; the raw copy only with WS_RECORD_KEEP_RAW=1)
   check:

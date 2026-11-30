@@ -39,7 +39,7 @@
 #     dangerous command) asks for the PIN the same way; `ws-telegram approve pin` asks it for every approval.
 #     "Yes, and don't ask again" (and other persistent allows) is never offered as a button: only on the PC.
 #   · The PIN has 6 digits (an older 4- or 5-digit one still works, with a warning). 3 wrong PINs in 1 h cancel the
-#     pending requests; 5 in 24 h, whatever came between, turn Telegram off until you turn it on on the PC (ADR 0035).
+#     pending requests; 5 in 24 h, whatever came between, turn Telegram off until you turn it on on the PC (ADR 0040).
 #   · Everything is logged in ~/.local/share/ws-telemetry/telegram/ (without the screen text); approvals, denials,
 #     PIN checks and ▶ Run commands (redacted) also go to the audit hash chain (~/.claude/audit, WS-SEC-011).
 set -uo pipefail
@@ -147,7 +147,7 @@ load_pin() {
 }
 
 #######################################
-# PIN lockout (T2, ADR 0035). Every wrong PIN (an approval, ▶ Run or a text reply) is also written to
+# PIN lockout (T2, ADR 0040). Every wrong PIN (an approval, ▶ Run or a text reply) is also written to
 # $ST/pin-fails-24h, which neither a right PIN nor the 3-in-1-h cancel clears: the 5th wrong PIN in 24 h turns
 # Telegram off with the marker $CFG/locked (a file Claude cannot write or delete), drops every pending code and PIN
 # request and tells you so. Only you turn it on again, on the PC: `ws-telegram on` (or the menu), which also clears
@@ -737,7 +737,7 @@ run_paths_ok() {
 }
 
 #######################################
-# Client tabs (owner decision D6, ADR 0035). A tab with a custom profile (WS_PROFILE other than work or personal,
+# Client tabs (owner decision D6, ADR 0040). A tab with a custom profile (WS_PROFILE other than work or personal,
 # see ws-profile.sh: a client's organisation, tenant and credentials) gets minimal Telegram messages: the tab's name
 # and the kind of tool, never the screen, Claude's answer, the commands it proposes or the dialog's option texts.
 # Approving works the same, with the PIN when the dialog is risky (judged on the PC, from the screen). A custom

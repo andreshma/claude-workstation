@@ -21,7 +21,7 @@ All notable changes to this project are documented here. The format is based on
   code is now bound to the whole redacted dialog, command, file and diff included, and a new dialog in a tab drops
   the button codes and approval PIN requests of its earlier ones (the old buttons answer "replaced by a newer
   dialog").
-- **Telegram: 5 wrong PINs in 24 h turn Telegram off (T2, ADR 0035).** The old limit (3 in 1 h) only cancelled the
+- **Telegram: 5 wrong PINs in 24 h turn Telegram off (T2, ADR 0040).** The old limit (3 in 1 h) only cancelled the
   pending requests and was reset by a right PIN, so guessing could go on: 12 wrong PINs and then the right one were
   accepted. Now every wrong PIN also counts toward a 24 h limit that nothing on the phone resets; the 5th turns
   Telegram off (`~/.config/ws-telegram/locked`), drops every pending button and PIN request and says so. Only
@@ -60,7 +60,7 @@ All notable changes to this project are documented here. The format is based on
   settings test now matches the Read rules with gitignore semantics.
 ### Changed
 
-- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0035).** In a tab with a custom profile
+- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0040).** In a tab with a custom profile
   (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
   kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
   only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the

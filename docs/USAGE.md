@@ -1155,7 +1155,7 @@ minutes.
 | From the phone | How |
 |---|---|
 | Answer a permission or question dialog | Tap one of the buttons (the dialog's options, or "⎋ Cancel"). Codes are single-use and expire in 10 minutes. Approving a risky dialog (an MCP tool, an ask rule, a command that runs outside the sandbox; marked 🔐) asks for your PIN, and the key is sent only if the same dialog is still on screen. "Don't ask again" and other persistent allows are never offered |
-| Send the PIN (🔐) | Send only the digits (`123456`, or `pin 123456`). With one PIN request pending, any way works: a Reply to the 🔐 message, a Reply to the dialog's notification, or a new message. With several pending, Reply to the 🔐 message you mean (the bot says so). The message is deleted at once; the 🔐 message then shows the outcome. 5 minutes, single use; 3 wrong PINs in 1 h cancel every request, and **5 wrong PINs in 24 h turn Telegram off** until you run `ws-telegram on` on the PC (a right PIN in between does not reset the count; ADR 0035) |
+| Send the PIN (🔐) | Send only the digits (`123456`, or `pin 123456`). With one PIN request pending, any way works: a Reply to the 🔐 message, a Reply to the dialog's notification, or a new message. With several pending, Reply to the 🔐 message you mean (the bot says so). The message is deleted at once; the 🔐 message then shows the outcome. 5 minutes, single use; 3 wrong PINs in 1 h cancel every request, and **5 wrong PINs in 24 h turn Telegram off** until you run `ws-telegram on` on the PC (a right PIN in between does not reset the count; ADR 0040) |
 | Reply with text to an open question | Reply to the notification starting with your PIN, then a space and the answer (`123456 use the opaque cursor`). Requires `ws-telegram text on`. Accepted for 10 minutes, and only if the tab is the same one, Claude still runs in it and is not working again; otherwise nothing is pasted and the bot says why |
 | Run a command Claude proposed | Tap "▶ Run" under the command, then send your PIN. Only read-only commands of an allow list (`git status`, `git log`, `ls`, `kubectl get`, `az account show`…, without shell syntax, control characters or `.exe`) get the button; `cat`, `head` and `tail` only for files inside the tab's folder; never `ps`, `tree`, credential files (`.env`, keys, `*.tfstate`…), Kubernetes secrets, `git diff --ext-diff`/`--textconv` or `tail -f`. Everything else arrives as text only, to be run at the PC |
 | Stop a tab that an anomaly alert names | Tap "⛔ Stop this tab" (runs `ws-stop-all --pane` for it) |
@@ -1165,7 +1165,7 @@ While the emergency stop is on, buttons, ▶ Run, PINs and text replies do nothi
 from the phone are refused and the answer says why. Other switches in `~/.config/ws-telegram/settings`: `anomaly`,
 `anomaly_n`, `anomaly_min`, `prompts`, `prompts_rate`, `context_pct`, `limit_pct`, `dedup_hours`, `remind_min`.
 
-**Client tabs (ADR 0035).** In a tab with a custom profile (anything but `work` and `personal`, see
+**Client tabs (ADR 0040).** In a tab with a custom profile (anything but `work` and `personal`, see
 [Accounts and profiles](#10-accounts-and-profiles)), Telegram gets only the tab's name and the kind of tool
 ("🔒 Approval needed: Bash", "an MCP tool"): no screen text, no answer, no proposed command, and the buttons say only
 "Yes" or "No". Approving works as in other tabs, with the PIN for risky dialogs. Work and personal tabs are unchanged.

@@ -635,7 +635,7 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   4. "Wrong PIN (n of 3 in 1 h, m of 5 in 24 h)": 3 in 1 h cancel every request (and, for text replies, turn text
      replies off: `ws-telegram text on`). Change the PIN: `ws-telegram text pin` (6 digits; or Menu → Workstation →
      Telegram). A 4- or 5-digit PIN set before still works; `ws-telegram status` and the digest ask you to change it.
-  5. **"I turned Telegram off" after 5 wrong PINs in 24 h (ADR 0035):** nothing is sent or answered from the phone
+  5. **"I turned Telegram off" after 5 wrong PINs in 24 h (ADR 0040):** nothing is sent or answered from the phone
      and every pending button and PIN request was dropped. A right PIN in between does not reset this count. If the
      wrong PINs were not yours, change the PIN first (`ws-telegram text pin`); then `ws-telegram on` (or the menu's
      on/off), which clears the lockout and the count. `ws-telegram status` shows «Locked: …» with the time.
@@ -680,7 +680,7 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   `ws-telegram digest now`). Buttons: `/compact` and switch account; a digest has a 🔎 button per tab.
 - **Turn off:** Menu → "Workstation" → "Telegram" → "Notifications", or `ws-telegram off` (security alerts stop too;
   `ws-telegram notify off` keeps only the security alerts).
-- **A notification says "🔒 … (client profile)" and shows nothing:** that tab runs a custom profile (ADR 0035, the
+- **A notification says "🔒 … (client profile)" and shows nothing:** that tab runs a custom profile (ADR 0040, the
   owner's decision D6): only the tab's name and the tool kind leave the PC. Approve with the buttons (the PIN for
   risky dialogs) or look at the tab on the PC. `ws-profile` shows the tab's profile.
 - **Lost phone or compromised Telegram account:** `ws-telegram forget` and, in @BotFather, `/revoke` the bot. Without
