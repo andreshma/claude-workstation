@@ -1281,13 +1281,19 @@ test_level() {
   [[ "$r" == "WS_LEVEL=normal claude-resume --settings '$T/levels/normal.json'" && "$(stat -c %a "$T/levels/normal.json")" == 600 ]] \
     && jq -e '.sandbox.excludedCommands | index("az *") and index("git push *")' "$T/levels/normal.json" >/dev/null \
     && ok "normal starts through claude-resume with the profile that adds the sandbox exclusions (0600)" || fail "normal command: $r"
-  # ADR-022: solo excludes nothing and every excluded command of normal asks; solo-net brings them back, asking.
+  # ADR-022: solo excludes nothing and normal's excluded commands ask; solo-net brings them back, asking. ADR 0038 (A19):
+  # for az and gh only the subcommands that change something, reveal a secret or call an arbitrary API ask (a read like
+  # gh pr view runs), the read-only commands do not ask, and solo does not get the level asks (rm -r of a build folder).
   r="$(E env WS_LEVELS_DIR="$T/levels" tmux-level --settings-file solo 2>&1)"
-  jq -e '(.sandbox | has("excludedCommands") | not) and (.permissions.ask | index("Bash(gh *)") and index("Bash(git push *)"))' "$r" >/dev/null 2>&1 \
-    && ok "the solo profile excludes no command and makes normal's excluded commands ask" || fail "solo profile: $r"
+  jq -e '(.sandbox | has("excludedCommands") | not) and .sandbox.autoAllowBashIfSandboxed
+         and (.permissions.ask | index("Bash(gh api*)") and index("Bash(gh * merge*)") and index("Bash(az * create*)")
+              and index("Bash(git push *)") and index("Bash(kubectl *)")
+              and (index("Bash(gh *)") | not) and (index("Bash(docker ps *)") | not) and (index("Bash(rm -r*)") | not))' "$r" >/dev/null 2>&1 \
+    && ok "the solo profile excludes no command and makes normal's excluded commands ask (az and gh: only what changes)" || fail "solo profile: $r"
   r="$(E env WS_LEVELS_DIR="$T/levels" tmux-level --settings-file solo-net 2>&1)"
-  jq -e '(.sandbox.excludedCommands | index("az *")) and (.permissions.ask | index("Bash(az *)"))' "$r" >/dev/null 2>&1 \
-    && ok "solo --with-network-tools excludes them again, each one asking" || fail "solo-net profile: $r"
+  jq -e '(.sandbox.excludedCommands | index("az *") and index("gh *"))
+         and (.permissions.ask | index("Bash(az * create*)") and index("Bash(az rest*)") and index("Bash(gh api*)") and (index("Bash(az *)") | not))' "$r" >/dev/null 2>&1 \
+    && ok "solo --with-network-tools excludes them again, what changes something still asking" || fail "solo-net profile: $r"
   # ADR-024: a jailed MCP server sees neither ~/.ssh nor another profile's logins.
   if have ws-mcp-jail && E ws-mcp-jail --probe; then
     mkdir -p "$TH/.ssh" "$TH/.config/ws-agent/other" "$TH/.local/share/ws-kit/npm/fake/node_modules/.bin"
