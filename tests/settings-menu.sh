@@ -30,7 +30,8 @@ mkdir -p "$HOME/.claude/hooks" "$HOME/.local/bin" "$HOME/.config/ws-mcp" "$T/fak
 cp "$ROOT/files/home/.claude/hooks/audit.sh" "$HOME/.claude/hooks/"; chmod 755 "$HOME/.claude/hooks/audit.sh"
 for f in ws-settings tmux-level ws-lang ws-mcp-tools ws-egress-proxy ws-mcp-jail; do cp "$B/$f" "$HOME/.local/bin/"; done
 mkdir -p "$HOME/.local/lib"; cp -a "$ROOT/files/home/.local/lib/ws-lang.sh" "$ROOT/files/home/.local/lib/ws-lang" \
-  "$ROOT/files/home/.local/lib/ws_mcp_policy.py" "$HOME/.local/lib/"
+  "$ROOT/files/home/.local/lib/ws_mcp_policy.py" "$ROOT/files/home/.local/lib/ws_secrets.py" \
+  "$ROOT/files/home/.local/lib/ws-secret-patterns.txt" "$HOME/.local/lib/"
 cp "$ROOT/files/home/.config/ws-mcp/egress.json" "$HOME/.config/ws-mcp/"
 # A fake claude: logs «mcp» calls, knows nothing else.
 printf '#!/bin/sh\necho "$*" >> "%s/claude.log"\n' "$T" > "$T/fake/claude"; chmod 755 "$T/fake/claude"

@@ -22,7 +22,7 @@ H="$T/home" F="$T/fake" L="$T/log"
 mkdir -p "$H/.local/bin" "$H/.local/lib" "$H/.claude/hooks" "$H/.claude/projects/-repo" "$H/.config/tmux-claude" \
          "$H/.config/claude-levels" "$F" "$T/repos/acme-app/src" "$T/repos/acme-app.wt/feature" "$T/repos/other"
 for b in ws-profile claude-account tmux-level claude-resume; do cp "$K/.local/bin/$b" "$H/.local/bin/"; done
-cp "$K/.local/lib/ws-profile.sh" "$K/.local/lib/ws-credential-paths.txt" "$H/.local/lib/"
+cp "$K/.local/lib/ws-profile.sh" "$K/.local/lib/ws-credential-paths.txt" "$K/.local/lib/ws_secrets.py" "$K/.local/lib/ws-secret-patterns.txt" "$H/.local/lib/"
 cp "$K/.claude/settings.json" "$H/.claude/settings.json"
 cp "$K/.claude/hooks/"{memory-filter.sh,memory-gate.sh,guard.sh} "$H/.claude/hooks/"
 cp "$K/.config/tmux-claude/accounts.sh" "$H/.config/tmux-claude/"
