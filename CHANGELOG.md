@@ -199,6 +199,8 @@ All notable changes to this project are documented here. The format is based on
 - `ws-profile new` gives each profile a random `aws_sso_session` name (`ws-NAME-xxxxxxxx`), and the AWS login asks you
   to use it, so a profile removed and created again, or another profile, never meets its token in the shared SSO
   cache (B-04).
+- docs/USAGE.md: convert a profile's kubeconfig with `kubelogin convert-kubeconfig -l azurecli`, so the token comes
+  from the profile's az login and not from kubelogin's shared cache (B-19).
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30

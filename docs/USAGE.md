@@ -898,6 +898,9 @@ Rules:
     metrics, error reports, `/feedback` or auto-update there. Your OTel export keeps working.
   - **Unix sockets.** Install the sandbox's seccomp helper with `ws-tools install sandbox-seccomp`, then check it
     with `ws-sandbox-probe`. Without it, a sandboxed command can reach the tmux server and WSL interop.
+  - **AKS.** Convert a profile's kubeconfig with `kubelogin convert-kubeconfig -l azurecli`, so its token comes from
+    the profile's az login and not from kubelogin's cache, which every profile shares (`~/.kube/cache`). In a custom
+    profile's tab, Claude cannot run `kubectl config set-*`.
   - **Accepted risk B-08.** `personal` (a consumer account) still shares work's conversations and memory (owner
     decision D5). Keep it out of client repositories.
 
