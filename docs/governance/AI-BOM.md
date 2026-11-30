@@ -83,9 +83,9 @@ inherits the session's tools minus `disallowedTools`.
 <!-- ai-bom:begin agents -->
 | Agent | Model | Effort | Tool limits |
 |---|---|---|---|
-| `architect` | `claude-fable-5-2` | high | `disallowedTools: Edit, Write, NotebookEdit` |
+| `architect` | `claude-fable-5-2` | high | `tools: Read, Grep, Glob, Bash, WebFetch, WebSearch, Write`; `disallowedTools: Edit, NotebookEdit, mcp__*` |
 | `debugger` | `claude-opus-5-5` | medium | `disallowedTools: WebFetch, WebSearch` |
-| `explorer` | `claude-haiku-5-5` | low | `disallowedTools: Edit, Write, NotebookEdit` |
+| `explorer` | `claude-haiku-5-5` | low | `tools: Read, Grep, Glob, Bash`; `disallowedTools: Edit, Write, NotebookEdit, mcp__*` |
 | `sql-quick` | `claude-sonnet-5-5` | low | `tools: Read, Grep, Glob, Edit, Write, Bash` |
 <!-- ai-bom:end agents -->
 

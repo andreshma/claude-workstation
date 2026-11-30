@@ -14,6 +14,18 @@ All notable changes to this project are documented here. The format is based on
   later so does the popup's title. `Ctrl+b f` and `Alt+s` keep the full 14-day view. `tmux-find --within 24h|7d|30d`
   (any 1 h to 90 d).
 
+### Security
+
+- The `explorer` and `architect` subagents are read-only for real (owner decision D7, AG-11). Before, they only lacked
+  Edit, Write and NotebookEdit and kept Bash, every MCP tool and Agent. Now each one has an explicit tool list
+  (`explorer`: Read, Grep, Glob, Bash; `architect`: the same plus WebFetch, WebSearch and Write), withholds every MCP
+  tool (`disallowedTools: mcp__*`) and cannot start subagents. A PreToolUse hook in their frontmatter
+  (`~/.claude/hooks/agent-readonly.sh`) lets Bash run only reads (ls, cat, grep, rg, find, `sed -n`, `git log`, `git
+  show`, `git diff`, `git status`…) and lets the architect write only `docs/adr/drafts/*.md`. The sub-agents docs offer
+  no per-agent permission rules, and a `Bash(…)` entry in `disallowedTools` removes the whole tool, so the hook is the
+  documented way. Checked against Claude Code 2.1.332 through a local fake API: the subagent requests list exactly
+  those tools, and `touch` or a Write outside the drafts folder is blocked.
+
 ### Changed
 
 - Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`

@@ -718,8 +718,12 @@ controls:
   - MCSB:PA-7
   status: implemented
   evidence:
-  - files/home/.claude/agents/architect.md:5 (disallowedTools Edit, Write, NotebookEdit)
-  - files/home/.claude/agents/explorer.md:5 (same)
+  - 'files/home/.claude/agents/explorer.md:5-13 (D7, AG-11: an explicit tool list Read, Grep, Glob, Bash; every MCP tool
+    withheld; no Agent, so it cannot nest; a frontmatter PreToolUse hook narrows Bash to reads)'
+  - 'files/home/.claude/agents/architect.md:5-13 (the same plus WebFetch and WebSearch, and Write only for an ADR draft
+    under docs/adr/drafts)'
+  - 'files/home/.claude/hooks/agent-readonly.sh:29-98 (the hook: a list of read commands, no redirection to a file, no
+    substitution, no assignment in front, no writing options; the drafts folder resolved before the check; fails closed)'
   - 'files/home/.claude/agents/debugger.md:5 (disallowedTools WebFetch, WebSearch: it reads logs that can carry injected
     text)'
   - 'files/home/.claude/agents/sql-quick.md:5 (an explicit tool list: no MCP, no web)'
@@ -727,9 +731,13 @@ controls:
     not prompt-only)
   check:
   - bash tests/agents-identity.sh
-  gap: 'None in the kit: a subagent never has more than its parent session, which the protection level bounds.'
-  risk: 'low: subagents inherit the parent''s permission rules and sandbox, so the gap adds little beyond the parent.'
-  remediation: Keep; give any new agent file a tools or disallowedTools line (tests/agents-identity.sh fails without one).
+  gap: 'The read-only hook is a list of commands, not a parser: a read command whose repository configuration runs a program
+    (a git textconv or fsmonitor set by the repository) still runs, bounded by the session''s sandbox. debugger and
+    sql-quick keep Bash and Agent.'
+  risk: 'low: subagents inherit the parent''s permission rules, guard and sandbox; the hook removes the writes and the prompts
+    a read-only agent never needed.'
+  remediation: Keep; give any new agent file a tools or disallowedTools line (tests/agents-identity.sh fails without one), and
+    a read-only one the agent-readonly.sh hook.
   effort: S
 - id: WS-AI-017
   title: Validation of model output consumed by kit scripts
