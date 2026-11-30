@@ -131,7 +131,10 @@ inv() { local f="$1"; shift; timeout 60 "$@" > "$INV/$f" 2>/dev/null || rm -f "$
 anchors="${CLAUDE_AUDIT_ANCHORS:-}"
 if [[ -z "$anchors" && -n "${WS_BACKUP_WINHOME:-}" ]]; then anchors="$WS_BACKUP_WINHOME/ws-telemetry/audit-anchors.txt"
 elif [[ -z "$anchors" ]]; then
-  anchors="$(sed -n 's/^anchors=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/ws-audit/audit.conf" 2>/dev/null | tail -1)"
+  # A HOME where the audit hook never ran has no audit.conf: under set -e and pipefail sed's exit 2 would end the
+  # backup here, so a missing config only means no anchors to copy.
+  aconf="${XDG_CONFIG_HOME:-$HOME/.config}/ws-audit/audit.conf"
+  [[ -r "$aconf" ]] && anchors="$(sed -n 's/^anchors=//p' "$aconf" | tail -1)"
 fi
 if [[ -n "$anchors" && -s "$anchors" ]]; then cp "$anchors" "$INV/audit-anchors.txt"; fi
 inv apt-manual.txt     apt-mark showmanual

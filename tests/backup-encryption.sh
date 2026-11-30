@@ -36,6 +36,15 @@ check "  in clear (no .age)" bash -c "[[ \$(find '$WS_BACKUP_DEST' -name 'claude
 check "  with a loud warning" grep -q 'UNENCRYPTED backup' "$T/err"
 check "  and logged as UNENCRYPTED" grep -q 'UNENCRYPTED' "$HOME/.local/state/ws-backup-lite.log"
 rm -f "$WS_BACKUP_DEST"/claude-lite-*
+# Without WS_BACKUP_WINHOME the anchors come from the kit's audit config; a HOME where the audit hook never ran has
+# none, and that must not end the backup under set -e and pipefail (the fresh-install ws-test caught it).
+check "with no audit config and no WS_BACKUP_WINHOME the backup is still made" \
+  bash -c "env -u WS_BACKUP_WINHOME bash '$B/ws-backup-lite' --now 2>/dev/null && ls '$WS_BACKUP_DEST'/claude-lite-* >/dev/null"
+rm -f "$WS_BACKUP_DEST"/claude-lite-*
+mkdir -p "$HOME/.config/ws-audit"; echo "anchors=$T/win/ws-telemetry/audit-anchors.txt" > "$HOME/.config/ws-audit/audit.conf"
+env -u WS_BACKUP_WINHOME bash "$B/ws-backup-lite" --now >/dev/null 2>&1
+check "  with an audit config, the anchors it names travel with the backup" bash -c "f=\$(find '$WS_BACKUP_DEST' -name 'claude-lite-*' ! -name '*.sha256' | head -1); { zstd -dc \"\$f\" 2>/dev/null || gzip -dc \"\$f\"; } | tar -xOf - inventory/audit-anchors.txt | grep -q '2026-01-01 abc'"
+rm -rf "$WS_BACKUP_DEST"/claude-lite-* "$HOME/.config/ws-audit"
 
 echo "2) the cloud key only (ws-backup-cloud setup)"
 if command -v age-keygen >/dev/null && command -v age >/dev/null; then
