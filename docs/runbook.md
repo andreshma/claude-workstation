@@ -613,7 +613,9 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
 ## 13. Telegram
 
 - **Set up (once):** `ws-telegram setup`. Create the bot in @BotFather, paste the token (it is stored in Windows
-  Credential Manager as `ws/telegram-bot-token`) and send `/start` to your bot.
+  Credential Manager as `ws/telegram-bot-token`) and send `/start` to your bot. The bot sends you your numeric
+  Telegram id; type it on the PC to confirm (a name proves nothing). "2 Telegram accounts sent /start" means someone
+  else knows your bot: `/revoke` it in @BotFather and run setup again. A forwarded `/start` is ignored.
 - **Notifications do not arrive:** `ws-telegram status` (configured, turned on, service running) and
   `ws-telegram test`. tmux starts the service every minute; by hand: `ws-telegram ensure`. With `notify approvals`
   (the default) only what needs you goes out at once; finished turns and most alerts wait for the digest (see "Too

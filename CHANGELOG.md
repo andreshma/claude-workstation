@@ -41,6 +41,11 @@ All notable changes to this project are documented here. The format is based on
 - **Telegram: every message that starts like a PIN is deleted first (T6, ADR 0026).** Some paths returned before
   deleting it (text replies off, no tab to send to, a dialog on screen), so the PIN stayed in the chat. A message that
   starts with 4 to 6 digits (or `pin` and digits) is now deleted before anything else is decided.
+- **Telegram: setup confirms the account by its numeric id, and forwarded messages never count (T9).** Setup used to
+  ask "Are you @name?", and a name proves nothing. The bot now sends the id of the account that sent `/start` to that
+  chat and you type it on the PC; `/start` from two accounts stops the setup (someone else knows the bot), and a
+  forwarded `/start` is ignored. In use, a forwarded message or one sent through an inline bot (`via_bot`) is never
+  taken as a PIN, an answer or a command.
 
 ### Fixed
 

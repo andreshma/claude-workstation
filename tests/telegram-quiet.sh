@@ -240,6 +240,33 @@ check "a longer run of digits that starts like a PIN: deleted" deleted 901
 reset; msg 42 - "hello"; msg 42 - "/help"; svc
 check "plain text and /help are not deleted" not grep -q '^deleteMessage' "$G/calls"
 
+echo "1e) only what you type yourself counts (T9)"
+fwd() {   # fwd <from> <text> <field>: a message forwarded (forward_origin) or sent through a bot (via_bot)
+  UMID=$((UMID + 1))
+  jq -nc --argjson f "$1" --arg t "$2" --arg k "$3" --argjson id "$UMID" \
+    '{message: ({message_id: $id, from: {id: $f}, chat: {id: $f}, text: $t}
+               + (if $k == "via_bot" then {via_bot: {id: 7, is_bot: true}} else {forward_origin: {type: "user", sender_user: {id: 5}}} end))}' >> "$G/updates"
+}
+reset; risky_pressed; fwd 42 "4821" forward_origin; svc
+check "a forwarded PIN approves nothing, and is deleted" bash -c "! test -s '$G/keys' && grep -q 'forwarded messages' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+reset; risky_pressed; fwd 42 "4821" via_bot; svc
+check "a PIN sent through an inline bot approves nothing" bash -c "! test -s '$G/keys' && grep -q 'forwarded messages' '$G/calls'"
+# Setup: /start from the phone; the id is confirmed on the PC (stdin: the bot token, then the id typed).
+start() {   # start <from> [forwarded]
+  jq -nc --argjson f "$1" --arg w "${2:-}" '{message: ({message_id: 1, from: {id: $f, first_name: "Me\u001b[2J"}, chat: {id: $f, type: "private"}, text: "/start"}
+     + (if $w == "" then {} else {forward_origin: {type: "user", sender_user: {id: 42}}} end))}' >> "$G/updates"
+}
+setup() { rm -rf "$G/cfg-setup"; printf 'token\n%s\n' "$1" | WS_TELEGRAM_CFG="$G/cfg-setup" bash "$W" setup > "$G/setup.out" 2>&1; }
+reset; start 42; setup 42
+check "setup: one /start, its numeric id typed on the PC: linked to that id" bash -c "grep -qx chat_id=42 '$G/cfg-setup/config' && grep -q 'Your Telegram id is 42' '$G/calls'"
+check "  the name shown is stripped of control characters" bash -c "grep -q 'shown as «Me\\[2J»' '$G/setup.out' && ! grep -q \$'\\e' '$G/setup.out'"
+reset; start 42; setup 41
+check "setup: a different id typed: cancelled, nothing linked" bash -c "! test -f '$G/cfg-setup/config' && grep -q 'does not match' '$G/setup.out'"
+reset; start 42; start 99; setup 42
+check "setup: /start from two accounts: refused (someone else knows the bot)" bash -c "! test -f '$G/cfg-setup/config' && grep -q '2 Telegram accounts sent /start' '$G/setup.out'"
+reset; start 99 forwarded; start 42; setup 42
+check "setup: a forwarded /start is ignored, not counted as a second account" bash -c "grep -qx chat_id=42 '$G/cfg-setup/config' && grep -q 'forwarded /start was ignored' '$G/setup.out'"
+
 echo "2) never silent"
 reset; sticker; svc
 check "a message without text gets an answer" grep -q 'I only read text' "$G/calls"

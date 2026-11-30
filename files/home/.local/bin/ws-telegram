@@ -230,7 +230,8 @@ pin_request_for() {   # <message id> → the request whose prompt or notificatio
 
 #######################################
 # A message from you. In this order:
-#   0. a message that starts like a PIN is deleted from the chat, whatever happens next (T6);
+#   0. a message that starts like a PIN is deleted from the chat, whatever happens next (T6); a forwarded message,
+#      or one sent through a bot (via_bot), is then ignored (T9): only what you type yourself counts;
 #   1. the emergency stop is on → nothing is done (the message is also deleted if it holds 4 digits anywhere);
 #   2. a bare PIN (or a PIN followed by words, as a Reply to a PIN request) → handle_pin: it never goes to the text
 #      path and is never counted as a wrong text reply;
@@ -251,6 +252,11 @@ handle_message() {
   log_event message "from=$from reply_to=${a:-none} length=${#txt}"
   local gone=0
   if [[ "$txt" =~ $PIN_SHAPED_RE ]]; then del_msg "$mid"; gone=1; fi
+  if is_forwarded "$m"; then
+    log_event message_ignored "forwarded or via a bot"
+    say forwarded "Nothing was done: forwarded messages and messages sent through a bot are ignored. Type it yourself." "$mid"
+    return
+  fi
   if [[ -e "$STOPMARK" ]]; then
     (( gone )) || { [[ "$txt" =~ [0-9]{4} ]] && del_msg "$mid"; }
     log_event command_blocked "stop-all message"
@@ -273,6 +279,10 @@ handle_message() {
   fi
   text_reply "$a" "$mid" "$txt"
 }
+
+# A forwarded message (forward_origin, or the older forward_* fields) or one sent through an inline bot (via_bot):
+# never an answer, a PIN or a /start of yours (T9). Input: the message JSON.
+is_forwarded() { jq -e '.forward_origin or .forward_from or .forward_from_chat or .forward_sender_name or .forward_date or .via_bot' <<<"$1" >/dev/null 2>&1; }
 
 help_text() {
   printf '%s\n' "How to answer from Telegram:" \
@@ -1654,24 +1664,37 @@ setup() {
   bot="$(jq -r .result.username <<<"$r")"
   tg deleteWebhook '{}' >/dev/null
   echo "2) Open https://t.me/$bot and send it /start (waiting 2 min)…"
-  local deadline=$(( $(date +%s) + 120 )) offset=0 u chat user
+  # T9: the account is identified by its numeric id, never by its name (anyone can call themselves anything); a
+  # forwarded /start does not count; if two accounts send /start, someone else knows the bot and setup stops. After
+  # the first /start one more short poll looks for a second account. The bot then sends the id to that chat and you
+  # type it here: that proves the chat is yours.
+  local deadline=$(( $(date +%s) + 120 )) offset=0 u m chat="" user="" fid extra=0
+  local -A starts=()
   while (( $(date +%s) < deadline )); do
-    r="$(tg getUpdates "$(jq -nc --argjson o "$offset" '{offset: $o, timeout: 10, allowed_updates: ["message"]}')")"
+    r="$(tg getUpdates "$(jq -nc --argjson o "$offset" --argjson t "$([[ -n "$chat" ]] && echo 2 || echo 10)" '{offset: $o, timeout: $t, allowed_updates: ["message"]}')")"
     while IFS= read -r u; do
       [[ -n "$u" ]] || continue
       offset=$(( $(jq -r .update_id <<<"$u") + 1 ))
-      if [[ "$(jq -r '.message.text // ""' <<<"$u")" == /start* && "$(jq -r '.message.chat.type // ""' <<<"$u")" == private ]]; then
-        chat="$(jq -r .message.chat.id <<<"$u")"; user="$(jq -r '.message.from.username // .message.from.first_name' <<<"$u")"
-      fi
+      m="$(jq -c '.message // {}' <<<"$u")"
+      [[ "$(jq -r '.text // ""' <<<"$m")" == /start* && "$(jq -r '.chat.type // ""' <<<"$m")" == private ]] || continue
+      if is_forwarded "$m"; then echo "   (a forwarded /start was ignored)"; continue; fi
+      fid="$(jq -r '.from.id // ""' <<<"$m")"
+      [[ "$fid" =~ ^[0-9]+$ && "$fid" == "$(jq -r '.chat.id // ""' <<<"$m")" ]] || continue
+      starts[$fid]="$(jq -r '.from.username // .from.first_name // ""' <<<"$m" | tr -d '[:cntrl:]' | cut -c1-40)"
+      [[ -n "$chat" ]] || chat="$fid"
     done < <(jq -c '.result[]?' <<<"$r")
-    [[ -n "${chat:-}" ]] && break
+    if [[ -n "$chat" ]]; then (( extra++ >= 1 )) && break; fi
   done
-  [[ -n "${chat:-}" ]] || die "/start did not arrive; run again: ws-telegram setup"
-  read -rp "Are you @$user? [y/N] " ok; [[ "$ok" =~ ^([yY]|[yY][eE][sS]|[sS]|[sS][iIíÍ])$ ]] || die "cancelled"
+  [[ -n "$chat" ]] || die "/start did not arrive; run again: ws-telegram setup"
+  (( ${#starts[@]} == 1 )) || die "${#starts[@]} Telegram accounts sent /start (ids ${!starts[*]}): someone else knows your bot. In @BotFather: /revoke, then ws-telegram setup again."
+  user="${starts[$chat]}"
+  CHAT="$chat"
+  tg sendMessage "$(jq -nc --arg c "$chat" '{chat_id: $c, text: "Your Telegram id is \($c). To finish the setup, type it on the PC."}')" >/dev/null
+  echo "   /start came from Telegram id $chat${user:+ (shown as «$user»)}; the bot just sent you that id."
+  read -rp "Type the id the bot sent you, to confirm it is your chat: " ok; [[ "$ok" == "$chat" ]] || die "the id does not match: cancelled"
   tg getUpdates "$(jq -nc --argjson o "$offset" '{offset: $o, timeout: 0}')" >/dev/null   # discards what was read
   mkdir -p "$CFG" && chmod 700 "$CFG"; printf 'chat_id=%s\nbot=%s\n' "$chat" "$bot" > "$CFG/config"
   mkdir -p "$ST" && chmod 700 "$ST"; echo "$offset" > "$ST/offset"
-  CHAT="$chat"
   tg sendMessage "$(jq -nc --arg c "$chat" '{chat_id: $c, text: "✔ Workstation connected. I will notify you when Claude needs your decision or finishes; you can answer with the buttons."}')" >/dev/null
   log_event configured "@$bot"
   rm -f "$CFG/off" "$CFG/apagado"; ensure

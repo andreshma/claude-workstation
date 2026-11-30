@@ -354,7 +354,7 @@ Optional (`ws-telegram setup`). A local service polls the Bot API, sends notific
 
 | Threat | Mitigation in the code |
 |---|---|
-| Someone else talks to the bot | Buttons and messages are accepted only from the chat id fixed at setup; anything else is answered "Not authorized", logged, and the owner is alerted (rate-limited). |
+| Someone else talks to the bot | Buttons and messages are accepted only from the chat id fixed at setup; anything else is answered "Not authorized", logged, and the owner is alerted (rate-limited). Setup fixes that id by its number, which the owner types on the PC after the bot sends it to the chat, and stops if two accounts send `/start`. A forwarded message or one sent through an inline bot is never taken as a PIN, an answer or a `/start`. |
 | Replay or late tap | Each notification carries a random one-time code that expires in 10 minutes and is deleted on first use. |
 | The dialog changed since the notification | Before sending a key, the pane is read again; if the dialog is different, nothing is sent. After a PIN the screen is checked again. |
 | An approval given from a stolen or unlocked phone | Approving a risky dialog (an MCP tool, a dialog matching an ask rule or an excluded command, also after `&&`, `;` or `\|`, or a match of the block lists) needs the PIN in a reply; `ws-telegram approve pin` asks it for every approval. "Yes, and don't ask again" and other persistent allows are never offered as buttons, and a forged press for one is refused. |
