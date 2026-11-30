@@ -1653,7 +1653,8 @@ controls:
   evidence:
   - files/home/.local/lib/ws-secret-patterns.txt (the one list of secret shapes, D-01/D-02, read through ws_secrets.py and by audit.sh)
   - files/home/.local/bin/ws-handoff:45-47,158-167 (the package, the clipboard and the --conversation copy without private spans or secrets, D-10)
-  - files/home/.local/lib/ws_secrets.py (strip_private, the one <private> rule: ws-otel, memory-filter.sh, ws-handoff, tmux-summary, ws-redact --private for the copilot)
+  - 'files/home/.local/lib/ws_secrets.py (strip_private, the one <private> rule: ws-otel, memory-filter.sh, ws-handoff,
+    tmux-summary, ws-redact --private for the copilot)'
   - docs/THREAT_MODEL.md#secrets
   - files/home/.claude/hooks/win-notify.sh:94 (the toast title and text go through ws-redact)
   - 'files/home/.local/bin/ws-telegram:740-769 (D6, ADR 0040: a tab with a custom (client) profile sends Telegram only
@@ -1731,7 +1732,7 @@ controls:
     and every 50 lines or 15 minutes, each anchor with an HMAC keyed in Windows Credential Manager through
     ws-secret hmac, chained to the anchor before; T8: the path comes from ~/.config/ws-audit/audit.conf, never the
     audit folder; offsite=telegram sends the daily head off the machine, off by default)'
-  - files/home/.local/bin/ws-secret (hmac NAME [--create]: the key never leaves Windows; the lines come on stdin)
+  - 'files/home/.local/bin/ws-secret (hmac NAME [--create]: the key never leaves Windows; the lines come on stdin)'
   - files/home/.claude/hooks/audit.sh:13,23 (395-day retention)
   - 'files/home/.local/bin/ws-audit:716-873 (ws-audit --verify-log: chain, anchors and their MACs; fails on a forged,
     dropped or hand-added anchor, a missing or redirected anchor file, anchors without logs, stripped prev; reports and
