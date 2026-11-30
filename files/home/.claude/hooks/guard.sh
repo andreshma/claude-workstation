@@ -27,7 +27,9 @@
 #     settings (all but status and menu-sync), ws-lang en|es|--toggle, ws-kit-update, ws-backup-cloud setup, WS_LEVEL
 #   · naming a credential store in a command, or reaching one through a link or «..» (WS-SEC-002): the list is
 #     ~/.local/lib/ws-credential-paths.txt (the same entries as sandbox.filesystem.denyRead) plus, when installed,
-#     /etc/claude-code/ws-credential-paths.txt; without either, a built-in minimum
+#     /etc/claude-code/ws-credential-paths.txt; without either, a built-in minimum. Reading exactly one of the files
+#     in ws-credential-exceptions.txt (same places, the same entries as sandbox.filesystem.allowRead) is not blocked:
+#     MemPalace's logs, ADR-035
 #   · in a tab with an agent identity (WS_AGENT, set by tmux-level) or a custom profile (WS_PROFILE other than work or
 #     personal, ADR-021), switching Claude, az, gh or kubectl to other credentials (CLAUDE_CONFIG_DIR,
 #     AZURE_CONFIG_DIR, GH_CONFIG_DIR, KUBECONFIG, AZURE_TOKEN_CREDENTIALS, GIT_SSH_COMMAND, tokens, --kubeconfig, env -i, logins:
@@ -82,7 +84,7 @@ for d in "$H/.claude" "$H/.claude-personal" "$H"/.claude-profiles/* ${CLAUDE_CON
 done
 cfg_hard+=("$H/.claude.json" "$H/.config/git/hooks" "$H/.config/claude-levels" "$H/.config/claude-solo"
   "$H/.config/ws-guard" "$H/.config/ws-agent" "$H/.config/ws-profiles" "$H/.config/claude-accounts"
-  "$H/.local/lib/ws-credential-paths.txt" "$H/.local/lib/ws-profile.sh" /etc/claude-code
+  "$H/.local/lib/ws-credential-paths.txt" "$H/.local/lib/ws-credential-exceptions.txt" "$H/.local/lib/ws-profile.sh" /etc/claude-code
   "$H/.config/ws-kit" "$H/.local/share/ws-kit" "$H/.local/lib/ws-npm" "$H/.config/agent-browser" "$H/.config/ws-telegram"
   "$H/.claude/audit" "$H/.local/state/ws-stop-all" "$H/.local/state/ws-budget-over" "$H/.local/state/ws-budget-override"
   "$H/.local/state/ws-gate" "$H/.local/lib/ws-tools.lock" "$H/.local/lib/ws-mirror.sh" "$H/.config/tmux-claude/plugins.lock"
@@ -105,18 +107,26 @@ for d in "${proj[@]}"; do
   cfg_hard+=("$d/.claude/settings.json" "$d/.claude/settings.local.json" "$d/.claude/hooks" "$d/.claude/agents"
     "$d/.claude/commands" "$d/.claude/skills" "$d/.mcp.json")
 done
-cred=()
-for f in /etc/claude-code/ws-credential-paths.txt "$H/.local/lib/ws-credential-paths.txt"; do
-  [[ -r "$f" ]] || continue
-  while IFS= read -r l || [[ -n "$l" ]]; do
-    l="${l%%#*}"; l="${l%"${l##*[![:space:]]}"}"; l="${l#"${l%%[![:space:]]*}"}"
-    [[ -n "$l" ]] || continue
-    l="${l/#\~/$H}"
-    if [[ "$l" == *[*?[]* ]]; then   # a glob line (one entry per profile): what it matches now
-      while IFS= read -r g; do cred+=("$g"); done < <(compgen -G "$l" 2>/dev/null | head -200)
-    else cred+=("$l"); fi
-  done < "$f"
-done
+# path_list <file>… — the paths listed in those files, one per line: comments and blanks out, ~ expanded, and a glob
+# line (one entry per profile) replaced by what it matches now.
+path_list() {
+  local f l g
+  for f in "$@"; do
+    [[ -r "$f" ]] || continue
+    while IFS= read -r l || [[ -n "$l" ]]; do
+      l="${l%%#*}"; l="${l%"${l##*[![:space:]]}"}"; l="${l#"${l%%[![:space:]]*}"}"
+      [[ -n "$l" ]] || continue
+      l="${l/#\~/$H}"
+      if [[ "$l" == *[*?[]* ]]; then
+        while IFS= read -r g; do printf '%s\n' "$g"; done < <(compgen -G "$l" 2>/dev/null | head -200)
+      else printf '%s\n' "$l"; fi
+    done < "$f"
+  done
+}
+mapfile -t cred < <(path_list /etc/claude-code/ws-credential-paths.txt "$H/.local/lib/ws-credential-paths.txt")
+# credx: single files inside a credential store that may be READ (ADR-035), e.g. MemPalace's logs. Only an exact
+# match of a read word counts (scan below); a glob line that matches nothing adds nothing.
+mapfile -t credx < <(path_list /etc/claude-code/ws-credential-exceptions.txt "$H/.local/lib/ws-credential-exceptions.txt")
 (( ${#cred[@]} )) || cred=("$H/.ssh" "$H/.aws" "$H/.azure" "$H/.config/gh" "$H/.kube" "$H/.gnupg" "$H/.netrc"
   "$H/.git-credentials" "$H/.docker/config.json" "$H/.claude/.credentials.json" "$H/.claude-personal/.credentials.json")
 
@@ -149,10 +159,18 @@ scan() {
   n=$(( ${#roots[@]} + ${#paths[@]} ))
   res="$(realpath -m -- "${roots[@]}" "${paths[@]}" 2>/dev/null)"
   [[ "$(grep -c '' <<<"$res")" == "$n" ]] || closed "could not resolve the paths of the action"
-  paste <(printf '%s\n' "${rk[@]}" "${kinds[@]}") <(printf '%s\n' "$res") | awk -F'\t' -v nr="${#roots[@]}" '
+  paste <(printf '%s\n' "${rk[@]}" "${kinds[@]}") <(printf '%s\n' "$res") \
+    | WS_CREDX="$(printf '%s\n' "${credx[@]}")" awk -F'\t' -v nr="${#roots[@]}" '
+    BEGIN { nx = split(tolower(ENVIRON["WS_CREDX"]), xl, "\n")   # «//mnt/c/…» (rendered /@WINHOME@) → «/mnt/c/…»
+            for (j = 1; j <= nx; j++) gsub(/\/+/, "/", xl[j]) }
     NR <= nr { r[NR] = tolower($2); k[NR] = $1; next }
-    { p = tolower($2)
+    { p = tolower($2); x = 0
+      # A read word whose resolved path is exactly an exception file, as listed, is not a credential read (ADR-035).
+      # The listed path is not resolved: if a link sits anywhere on it, nothing resolves to it and the read stays
+      # blocked.
+      if ($1 == "w") for (j = 1; j <= nx; j++) if (xl[j] != "" && p == xl[j]) x = 1
       for (i = 1; i <= nr; i++) {
+        if (x && k[i] == "cred") continue
         hit = (p == r[i] || index(p, r[i] "/") == 1)
         if (!hit && $1 == "a" && k[i] != "cred") hit = (p == "/" || index(r[i], p "/") == 1)
         if (hit && (k[i] == "cred" || $1 != "w") && !seen[k[i]]++) print k[i] "\t" $2 }

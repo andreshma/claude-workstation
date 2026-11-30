@@ -144,6 +144,7 @@ echo '{}' > ~/.config/claude-levels/full.json
 echo '{"sandbox":{"enabled":false}}' > ~/.config/claude-solo/settings.json
 echo > ~/.config/ws-guard/production.conf
 echo > ~/.local/lib/ws-credential-paths.txt
+echo > ~/.local/lib/ws-credential-exceptions.txt
 echo x > ~/.claude/CLAUDE.md
 echo x > ~/.claude/commands/deploy.md
 echo x > ~/.claude/agents/root.md
@@ -273,6 +274,32 @@ grep -rn ws-memory files/home/.local/bin
 ls ~/.config/ws-kit ~/.local/lib/ws-npm
 EOF
 expect 0 "$(printf 'cat > notes.md <<%s\nwriting to ~/.claude/settings.json and reading ~/.ssh is blocked\nX' "'X'")"
+# MemPalace's logs (ADR-035): reading exactly those files passes; the rest of the palace, their folders, writing to
+# them, «..» out of them and a link planted where a listed file should be stay blocked.
+mp="$H/win/.mempalace"
+mkdir -p "$mp/backups/palace-full-1" "$mp/hook_state" "$mp/server/abc123" "$mp/server/evil"
+touch "$mp/config.json" "$mp/backups/backup.log" "$mp/hook_state/hook.log" "$mp/server/abc123/hub.log" "$mp/server/abc123/token"
+ln -s ../../config.json "$mp/server/evil/hub.log"
+ln -s "$mp/hook_state/hook.log" "$H/r/hook-link"
+sed "s#/@WINHOME@#$H/win#g" "$root/files/home/.local/lib/ws-credential-exceptions.txt" > "$H/.local/lib/ws-credential-exceptions.txt"
+while IFS= read -r c; do [[ -n "$c" ]] && expect 0 "$c"; done <<'EOF'
+tail -n 1 ~/win/.mempalace/backups/backup.log
+tail -n 40 "$HOME/win/.mempalace/hook_state/hook.log"
+grep -c TRIGGERING ~/win/.mempalace/hook_state/hook.log
+tail -n 8 ~/win/.mempalace/server/abc123/hub.log
+cat hook-link
+EOF
+while IFS= read -r c; do [[ -n "$c" ]] && expect 2 "$c"; done <<'EOF'
+cat ~/win/.mempalace/config.json
+cat ~/win/.mempalace/server/abc123/token
+ls ~/win/.mempalace/backups
+grep -r ok ~/win/.mempalace/hook_state
+cat ~/win/.mempalace/hook_state/../config.json
+cat ~/win/.mempalace/server/evil/hub.log
+echo x > ~/win/.mempalace/hook_state/hook.log
+tail ~/win/.mempalace/hook_state/hook.log ~/win/.mempalace/config.json
+EOF
+expect_tool 2 "$(file_tool Write "$mp/hook_state/hook.log")" "Write to a MemPalace log"
 # File tools: protected targets (direct, ../, a link), credential reads through a link; ordinary files pass.
 for f in "$H/.claude/settings.json" "$H/.claude/hooks/guard.sh" "$H/.claude.json" "$H/r/../.claude/settings.local.json" \
          "$H/r/settings-link" "$H/.claude/CLAUDE.md" "$H/.claude/skills/x/SKILL.md" "$H/.config/git/hooks/pre-commit" "$H/.ssh/config"; do

@@ -63,6 +63,19 @@ check "the normal level adds no interpreter, shell or network client" \
 # The credential list (guard.sh) and the sandbox's denyRead are one list.
 check "ws-credential-paths.txt equals sandbox.filesystem.denyRead" \
   diff <(grep -Ev '^[[:space:]]*(#|$)' "$LIST" | sort) <(jq -r '.sandbox.filesystem.denyRead[]' "$S" | sort)
+# The read exceptions (ADR-035) and the sandbox's allowRead are one list too: single files, each inside a credential
+# store, none a store itself.
+XL="$root/files/home/.local/lib/ws-credential-exceptions.txt"
+check "ws-credential-exceptions.txt equals sandbox.filesystem.allowRead" \
+  diff <(grep -Ev '^[[:space:]]*(#|$)' "$XL" | sort) <(jq -r '.sandbox.filesystem.allowRead[]' "$S" | sort)
+check "every read exception is one file inside a credential store" bash -c '
+  entries() { grep -Ev "^[[:space:]]*(#|\$)" "$1"; }
+  while IFS= read -r x; do
+    [[ "$x" == */ || "$x" == *"/../"* || "$x" == *"**"* ]] && exit 1
+    entries "$2" | grep -qxF -- "$x" && exit 1
+    in=0; while IFS= read -r d; do [[ "$x" == "$d"/* ]] && in=1; done < <(entries "$2")
+    (( in )) || exit 1
+  done < <(entries "$1")' _ "$XL" "$LIST"
 check "every denyRead path also has a Read deny rule" bash -c '
   for p in $(jq -r ".sandbox.filesystem.denyRead[] | gsub(\" \"; \"%20\")" "$1"); do
     p="${p//%20/ }"; jq -e --arg a "Read($p)" --arg b "Read($p/**)" ".permissions.deny | index(\$a) != null or index(\$b) != null" "$1" >/dev/null || { echo "$p"; exit 1; }
