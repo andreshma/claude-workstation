@@ -381,10 +381,12 @@ tab() {
   fi
   # Another conversation store: a new conversation, never a resume of what the other profile cannot see.
   (( resume )) || cmd="${cmd/claude-resume/claude-resume --new}"   # after the WS_LEVEL=… prefix
+  wsp_pin "$path"; pin="$REPLY"; [[ "$pin" == "$n" ]] && pin=""   # only a pin to ANOTHER profile is worth saying
+  # You chose NAME for this tab over the project's pin: claude-resume would refuse it otherwise (B-07).
+  [[ -n "$pin" ]] && cmd="${cmd/claude-resume/claude-resume --pin-override}"
   restart_pane "$pane" "eval \"\$(ws-profile --export $n)\" && $cmd"
   mark_tab "$win" "$n"
-  AUDIT_CWD="$path" audit profile-tab "$cur → $n ($([[ $resume == 1 ]] && echo same conversation || echo new conversation))"
-  wsp_pin "$path"; pin="$REPLY"; [[ "$pin" == "$n" ]] && pin=""   # only a pin to ANOTHER profile is worth saying
+  AUDIT_CWD="$path" audit profile-tab "$cur → $n ($([[ $resume == 1 ]] && echo same conversation || echo new conversation))${pin:+, over the pin to $pin}"
   (( quiet )) && return 0
   if (( resume )); then msg "$(tmux display -p -t "$win" '#W'): profile $n, same conversation${pin:+ · project pinned to $pin}"
   else msg "$(tmux display -p -t "$win" '#W'): profile $n, NEW conversation ($n does not share conversations with $cur; its earlier ones: claude-resume -r)${pin:+ · project pinned to $pin}"; fi

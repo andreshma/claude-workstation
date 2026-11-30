@@ -467,5 +467,48 @@ out="$(run env GIT_CONFIG_NOSYSTEM=1 ws-profile audit)"
 check "the audit warns about a global helper every profile shares (GCM)" \
   grep -q $'^warn\tyour global git config has a credential helper shared by every profile\t.*git-credential-gcm' <<<"$out"
 rm -f "$H/.gitconfig"
+
+echo "16) Project pins at use time (B-07): after a cd into a project pinned to another profile"
+grep -qF "acme $T/repos/acme-app" "$H/.config/ws-profiles/projects.conf" 2>/dev/null || WP project acme "$T/repos/acme-app" >/dev/null 2>&1
+# in_shell <start folder> <commands> — an interactive-like shell that sourced accounts.sh in <start folder>.
+in_shell() { ( cd "$1" && env -u WS_PROFILE -u CLAUDE_CONFIG_DIR HOME="$H" PATH="$H/.local/bin:$F:/usr/bin:/bin" FAKE_DIR="$T" \
+               bash -c ". '$H/.config/tmux-claude/accounts.sh'; $2" 2>&1 ); }
+: > "$L"
+out="$(in_shell "$T/repos/other" "cd '$T/repos/acme-app/src'; az account show; echo rc=\$?")"
+check "a work shell that cd's into acme's project: az refuses and says how to get acme" \
+  bash -c "[[ '$out' == *'pinned to profile «acme»'*'runs as «work»'* && '$out' == *rc=1* ]] && ! grep -q '^az ' '$L'"
+out="$(in_shell "$T/repos/other" "cd '$T/repos/acme-app'; claude -p hi; echo rc=\$?; gh repo list; aws s3 ls; echo rc=\$?")"
+check "  claude, gh and aws refuse too, and none of them runs" bash -c "[[ '$out' == *rc=1*rc=1* ]] && ! grep -qE '^(claude|gh|aws) ' '$L'"
+in_shell "$T/repos/other" "cd '$T/repos/acme-app'; command az account show" >/dev/null
+check "  «command az» runs the real one (your decision)" grep -q '^az account show' "$L"
+: > "$L"; in_shell "$T/repos/acme-app" "az group list; cd '$T/repos/other'; cd '$T/repos/acme-app'; eval \"\$(ws-profile --export acme)\"; gh repo list" >/dev/null
+check "a shell with the pinned profile runs them" bash -c "grep -q '^az group list' '$L' && grep -q '^gh repo list' '$L'"
+: > "$L"; in_shell "$T/repos/other" "az group list" >/dev/null
+check "  and so does a folder with no pin" grep -q '^az group list' "$L"
+out="$(in_shell "$T/repos/other" "_wsp_pin_prompt; cd '$T/repos/acme-app'; _wsp_pin_prompt; _wsp_pin_prompt; cd '$T/repos/other'; _wsp_pin_prompt")"
+check "the prompt warns once after the cd into the pinned project, and not elsewhere" \
+  test "$(grep -c 'pinned to profile «acme»; this shell runs as «work»' <<<"$out")" == 1
+check "accounts.sh adds the prompt warning to PROMPT_COMMAND in an interactive shell" \
+  bash -c "cd '$T/repos/other' && HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' bash --norc -i -c '. $H/.config/tmux-claude/accounts.sh; [[ \$PROMPT_COMMAND == _wsp_pin_prompt* ]]' </dev/null 2>/dev/null"
+: > "$L"
+( cd "$T/repos/acme-app" && run env WS_PROFILE=work claude-resume --settings "$T/levels/normal.json" ) </dev/null 2>"$T/cr2.err"
+check "claude-resume in acme's project with work's environment: Claude is not started" \
+  bash -c "! grep -q '^claude ' '$L' && grep -q 'pinned to profile «acme»' '$T/cr2.err'"
+( cd "$T/repos/acme-app" && run env WS_PROFILE=work claude-resume --pin-override --settings "$T/levels/normal.json" ) </dev/null 2>/dev/null
+check "  with --pin-override (ws-profile tab: you chose it) it starts, without passing the flag to Claude" \
+  bash -c "grep -q '^claude ' '$L' && ! grep -q -- '--pin-override' '$L'"
+: > "$T/tmux.log"
+run env FAKE_PATH="$T/repos/acme-app" ws-profile tab work %1 >/dev/null 2>&1
+check "ws-profile tab work in acme's project: the typed claude-resume carries --pin-override, audited" \
+  bash -c "grep -q -- 'send-keys -t %1 -l eval .*--export work).* claude-resume .*--pin-override' '$T/tmux.log' && grep -q 'profile-tab|.*over the pin to acme' '$T/audit.log'"
+: > "$T/tmux.log"
+run env FAKE_PATH="$T/repos/acme-app" ws-profile tab acme %1 >/dev/null 2>&1
+check "  and ws-profile tab acme there does not need it" bash -c "grep -q 'send-keys -t %1 -l eval' '$T/tmux.log' && ! grep -q -- '--pin-override' '$T/tmux.log'"
+gp() { jq -nc --arg c "$2" --arg d "$3" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | env HOME="$H" WS_PROFILE="$1" bash "$H/.claude/hooks/guard.sh" >/dev/null 2>&1; echo $?; }
+check "the guard: in acme's project a work tab's Claude cannot run gh, az, git push or claude" \
+  bash -c "[[ $(gp work 'gh pr list' "$T/repos/acme-app/src")$(gp work 'az group list' "$T/repos/acme-app")$(gp work 'git push origin feat' "$T/repos/acme-app")$(gp work 'claude -p x' "$T/repos/acme-app.wt/feature") == 2222 ]]"
+check "  acme's tab can, work can elsewhere, and reading files there is not affected" \
+  bash -c "[[ $(gp acme 'gh pr list' "$T/repos/acme-app")$(gp work 'gh pr list' "$T/repos/other")$(gp work 'git status' "$T/repos/acme-app") == 000 ]]"
+check "  claude-resume --pin-override is yours, not Claude's" test "$(gp acme 'claude-resume --pin-override' "$T/repos/acme-app")" == 2
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

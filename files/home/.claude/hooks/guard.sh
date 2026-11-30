@@ -433,6 +433,18 @@ case "$tool" in
         fi
       fi
     fi
+    # Project pins at use time (B-07): in a folder pinned to another profile, this tab's credentials are another
+    # organisation's; the commands that use them wait for a tab with the pinned profile.
+    if [[ "$sx" == *--pin-override* ]] && grep -Eq '(^|[;&|[:space:](])claude-resume([[:space:]]+[^;&|]*)?[[:space:]]--pin-override' <<<"$sx"; then
+      block "claude-resume --pin-override starts Claude over a project's pinned profile: that is yours (ws-profile tab)"
+    fi
+    if [[ -s "$H/.config/ws-profiles/projects.conf" && "$cwd" == /* ]] && [[ "$sx" =~ (az|gh|aws|kubectl|helm|terraform|claude|git) ]] \
+       && grep -Eq '(^|[;&|[:space:](])(az|gh|aws|kubectl|kubelogin|helm|terraform|claude|claude-resume|git([[:space:]]+-[cC][[:space:]]*[^[:space:]]+)*[[:space:]]+(push|pull|fetch|clone|ls-remote))([[:space:]]|$)' <<<"$sx" \
+       && . "$H/.local/lib/ws-profile.sh" 2>/dev/null && declare -F wsp_pin >/dev/null; then
+      wsp_pin "$cwd"
+      [[ -n "$REPLY" && "$REPLY" != "${WS_PROFILE:-work}" ]] &&
+        block "this folder is pinned to profile «$REPLY» and this tab runs as «${WS_PROFILE:-work}»: its credentials are another organisation's; open the project in a tab of $REPLY"
+    fi
     # --- end of per-tab isolation -----------------------------------------------------------------------------------
 
     # Paths: the words the shell will use, split into simple commands. Heredoc bodies are data (dropped); quoted

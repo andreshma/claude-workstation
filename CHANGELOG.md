@@ -159,6 +159,12 @@ All notable changes to this project are documented here. The format is based on
   `aws configure set|import` (a profile or sso-session written there could use another profile's token from the
   shared SSO cache), and it **asks** before a Windows program (`*.exe`, `*.cmd`, `*.bat`, `*.ps1`), which runs as your
   Windows identity, not the profile's (blocked in solo).
+- Project pins hold at use time, not only when a shell starts (B-07). After a `cd` into a project pinned to another
+  profile, `claude`, `az`, `gh` and `aws` (shell functions from `accounts.sh`) refuse and say how to get the pinned
+  profile (`command az …` runs the real one), the prompt warns once, `claude-resume` does not start Claude, and the
+  guard blocks Claude's `az`, `gh`, `aws`, `kubectl`, `helm`, `terraform`, `claude` and `git push|pull|fetch|clone`
+  there. `ws-profile tab NAME` over a pin passes `claude-resume --pin-override` (yours only; the guard blocks it from
+  Claude) and audits the override.
 
 ## [4.1.0] - 2026-11-30
 

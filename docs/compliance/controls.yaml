@@ -1103,6 +1103,9 @@ controls:
   - 'files/home/.claude/hooks/guard.sh:337-410,545-549 (per-tab isolation block: switches hidden in quotes, env --unset=,
     bash -c and eval; ws-profile --export and claude-as; tmux beyond reading; in a custom profile''s tab GIT_CONFIG_*,
     git -c credential.*, kubectl config set-*, aws configure set|import, and an ask before a Windows program)'
+  - 'files/home/.config/tmux-claude/accounts.sh:35-62, files/home/.local/bin/claude-resume:15-33 and
+    files/home/.claude/hooks/guard.sh:410-421 (project pins at use time, B-07: claude, az, gh, aws, claude-resume and
+    Claude''s cloud and git commands refuse in a folder pinned to another profile)'
   check:
   - bash tests/guard.sh
   - bash tests/profiles.sh
