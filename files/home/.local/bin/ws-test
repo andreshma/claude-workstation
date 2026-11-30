@@ -643,8 +643,12 @@ EOF
   tg_env "$W" notify "done" "$pc" 'Finished in 0m 4s: again, run `! git status`'
   [[ "$(grep -ls '"git status"' "$g"/st/outbox/*_c*.json | wc -l)" == 1 ]] && ok "a repeated command arrives only once" || fail "the command was repeated"
   # Text reply with the PIN to an open question: only as a Reply, single use; a wrong PIN sends nothing.
+  # T3 (ADR 0040): a reply is typed only into the tab of the notification (same pane id, shell pid and window) with
+  # Claude alive and idle in it. The tab is a fake Claude: a reader whose argv[0] is a version number, which tmux
+  # reports as the pane's command like the native binary; nothing on screen says it is working.
+  fake_claude() { printf '%s' "exec -a 2.1.999 bash -c 'read -r l; echo \"$1:\$l\"; sleep 60'"; }
   rm -f "$g"/st/outbox/*.json "$g"/st/pending/*.json; : > "$g/cfg/text"
-  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt "bash -c 'read -r l; echo \"ARRIVED:\$l\"; sleep 60'"
+  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt "$(fake_claude ARRIVED)"
   local pt; pt="$(TMUX_TMPDIR="$tt" tmux display -p -t tg:txt '#{pane_id}')"
   # Spanish on purpose: the open-question detector must also match a question opened with «¿».
   WS_TELEGRAM_PIN=4821 tg_env "$W" notify "done" "$pt" "Finished in 0m 4s: ¿Uso cursor opaco o el id?"
@@ -658,13 +662,39 @@ EOF
   [[ ! -f "$g/st/open/7.json" ]] && ok "the open question is single-use" || fail "the question is still open"
   # Replying to a notification that did NOT say ↩ (e.g. «finished») also reaches that tab.
   rm -f "$g"/st/outbox/*.json "$g"/st/open/*.json; : > "$g/cfg/text"
-  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt2 "bash -c 'read -r l; echo \"ARRIVED2:\$l\"; sleep 60'"
+  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt2 "$(fake_claude ARRIVED2)"
   local pt2; pt2="$(TMUX_TMPDIR="$tt" tmux display -p -t tg:txt2 '#{pane_id}')"
   WS_TELEGRAM_PIN=4821 tg_env "$W" notify "done" "$pt2" "Finished in 2m 0s: done, all set."
   WS_TELEGRAM_PIN=4821 tg_env "$W" service --once
   echo "42 7 4821 now add tests" > "$g/msg"; WS_TELEGRAM_PIN=4821 tg_env "$W" service --once; sleep 0.8
   grep -q 'ARRIVED2:.*now add tests' <<<"$(TMUX_TMPDIR="$tt" tmux capture-pane -p -J -t "$pt2")" \
     && ok "a Reply to any notification of the tab reaches Claude" || fail "a Reply to a notification without ↩ did not arrive"
+  # T3, refused. Each tab is a shell with the fake Claude as its foreground job, like a real tab; after the
+  # notification the tab changes, and the reply must type nothing and tell you why.
+  #   restarted: the same pane id, another shell (respawn), Claude running again in it;
+  #   no-claude: Claude exited and left the shell (the text would go to the shell);
+  #   working:   Claude still runs but is busy again (the reply would land in the middle of a turn).
+  tg_cmd() { local i; for i in $(seq 1 20); do [[ "$(TMUX_TMPDIR="$tt" tmux display -p -t "$1" '#{pane_current_command}')" == "$2" ]] && return; sleep 0.2; done; }
+  tg_start_claude() { TMUX_TMPDIR="$tt" tmux send-keys -t "$1" -l "($(fake_claude "$2"))"; TMUX_TMPDIR="$tt" tmux send-keys -t "$1" Enter; tg_cmd "$1" 2.1.999; }
+  tg_refused() {   # <change> <description> <text of the refusal>
+    local ch="$1" d="$2" why="$3" pr
+    TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n "t3$ch" "env HISTFILE=/dev/null bash --norc --noprofile -i"
+    pr="$(TMUX_TMPDIR="$tt" tmux display -p -t "tg:t3$ch" '#{pane_id}')"; tg_cmd "$pr" bash; tg_start_claude "$pr" "ARRIVED_$ch"
+    rm -f "$g"/st/outbox/*.json "$g"/st/open/*.json
+    WS_TELEGRAM_PIN=4821 tg_env "$W" notify "done" "$pr" "Finished in 1m 0s: done, all set."
+    WS_TELEGRAM_PIN=4821 tg_env "$W" service --once
+    case "$ch" in
+      restarted) TMUX_TMPDIR="$tt" tmux respawn-pane -k -t "$pr" "env HISTFILE=/dev/null bash --norc --noprofile -i"; tg_cmd "$pr" bash; tg_start_claude "$pr" "ARRIVED_$ch" ;;
+      no-claude) TMUX_TMPDIR="$tt" tmux send-keys -t "$pr" C-c; tg_cmd "$pr" bash ;;
+      working)   TMUX_TMPDIR="$tt" tmux send-keys -t "$pr" -l "esc to interrupt"; sleep 0.3 ;;
+    esac
+    : > "$g/calls"; echo "42 7 4821 carry on" > "$g/msg"; WS_TELEGRAM_PIN=4821 tg_env "$W" service --once; sleep 0.8
+    ! grep -q 'carry on' <<<"$(TMUX_TMPDIR="$tt" tmux capture-pane -p -J -t "$pr")" && grep -q "$why" "$g/calls" \
+      && ok "$d" || fail "$d: $(grep -o 'Nothing was sent[^"]*\|Sent to Claude[^"]*' "$g/calls" | head -1)"
+  }
+  tg_refused restarted "a Reply to a tab restarted since its notification is refused (T3)" "closed, restarted or replaced"
+  tg_refused no-claude "a Reply to a tab where Claude no longer runs is refused (T3)" "Claude no longer runs"
+  tg_refused working "a Reply to a tab where Claude is working again is refused (T3)" "Claude is working"
   rm -f "$g/cfg/text"
   # Quiet policy (ADR 0026), the default: a finished turn with no question waits for the digest, no message.
   printf 'alerts=on\nsummary_hour=99\n' > "$g/cfg/settings"; rm -f "$g"/st/outbox/*.json
