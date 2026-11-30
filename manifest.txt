@@ -9,6 +9,7 @@
 .local/bin/claude-report
 .local/bin/claude-resume
 .local/bin/obsidian
+.local/bin/obsidian-ro
 .local/bin/ws-check
 .local/bin/ws-update
 .claude/CLAUDE.md

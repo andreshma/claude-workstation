@@ -114,7 +114,11 @@ tab may see and call per protection level and profile (`~/.config/ws-mcp/filter.
 `filter.local.json`), argument and result caps, secrets masked both ways, provenance stamped on memory writes and the
 tool definitions pinned (`~/.local/share/ws-kit/mcp-tools.lock.json`; a changed one is withheld until
 `ws-mcp-tools approve`). azure reaches the network only through its egress allow list (`ws-egress-proxy`,
-`~/.config/ws-mcp/egress.json`, audit mode until the owner enforces it; ADR 0028).
+`~/.config/ws-mcp/egress.json`, audit mode until the owner enforces it; ADR 0028). Its usage telemetry, which goes
+to Microsoft's Application Insights by default, is off: `files/mcp-servers.json` sets `AZURE_MCP_COLLECT_TELEMETRY`
+and `AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT` to `false` (both documented in the Azure MCP server's README), and
+`ws-mcp-jail` passes them through (ADR 0008, local-first telemetry). It starts read-only (`--read-only`, ADR 0034):
+only the owner's `ws-settings azure-mcp write` lets it change Azure.
 
 <!-- ai-bom:begin mcp -->
 | Server | Transport | Command or URL | Pin | Opt-in | Confinement | Restart after an exit | Always-ask rules |
@@ -122,7 +126,7 @@ tool definitions pinned (`~/.local/share/ws-kit/mcp-tools.lock.json`; a changed 
 | `mempalace` | stdio | `@WINHOME@/.local/bin/mempalace-mcp.exe` | sha256 pinned on first registration (`~/.local/share/ws-kit/mcp-trust.tsv`) | No | not confined (Windows executable reached through WSL interop); ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 15 |
 | `recall` | stdio | `@WINHOME@/source/repos/recall/.venv/Scripts/python.exe -I -m recall mcp` | sha256 pinned on first registration (`~/.local/share/ws-kit/mcp-trust.tsv`) | No | not confined (Windows Python (.venv/Scripts/python.exe) reached through WSL interop); ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 0 |
 | `microsoft-learn` | http | `https://learn.microsoft.com/api/mcp` | URL only (server side) | No | remote (runs at the provider) | Claude Code reconnects it | 0 |
-| `azure` | stdio | `@HOME@/.local/share/ws-kit/npm/azure-mcp/node_modules/.bin/azmcp server start` | `@azure/mcp@4.0.0-beta.9`, npm sha512 in the lock (prerelease) | No | ws-mcp-jail, network through the egress allow list, own Azure config; ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 31 |
+| `azure` | stdio | `@HOME@/.local/share/ws-kit/npm/azure-mcp/node_modules/.bin/azmcp server start --read-only` | `@azure/mcp@4.0.0-beta.9`, npm sha512 in the lock (prerelease) | No | ws-mcp-jail, network through the egress allow list, own Azure config; ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 31 |
 | `ms-release-comms` | http | `https://www.microsoft.com/releasecommunications/mcp` | URL only (server side) | No | remote (runs at the provider) | Claude Code reconnects it | 0 |
 | `chrome-devtools` | stdio | `@HOME@/.local/share/ws-kit/npm/chrome-devtools-mcp/node_modules/.bin/chrome-devtools-mcp --isolated --no-usage-statistics --no-performance-crux --redact-network-headers` | `chrome-devtools-mcp@1.14.0`, npm sha512 in the lock | Yes | ws-mcp-jail, network; ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 0 |
 <!-- ai-bom:end mcp -->
@@ -181,7 +185,7 @@ pipeline order is in [architecture.md](../architecture.md).
 | `guard.sh` | PreToolUse; onFailure `block` | - |
 | `intent-route.sh` | UserPromptSubmit | - |
 | `lint-on-edit.sh` | PostToolUse (`Edit\|Write\|MultiEdit`) | 30 |
-| `mcp-pin-gate.sh` | PreToolUse (`mcp__.*`); SessionStart | 5 |
+| `mcp-pin-gate.sh` | PreToolUse (`mcp__.*`); SessionStart; onFailure `block` | 5 |
 | `memory-filter.sh` → `win-hook.sh` → `mempalace.exe` | SessionEnd; SessionStart; Stop; PreCompact | 20, 30, 45 |
 | `memory-filter.sh` → `win-hook.sh` → `python.exe` → `recall_hook.py` | UserPromptSubmit | 5 |
 | `memory-gate.sh` | PreToolUse (`mcp__.*mempalace.*`); UserPromptSubmit | 5, 10 |
@@ -194,8 +198,8 @@ pipeline order is in [architecture.md](../architecture.md).
 | `ws-cache` → `pwsh.exe` → `mempalace-health.ps1` | SessionStart | 25 |
 | `ws-cache` → `pwsh.exe` → `start-recall.ps1` | SessionStart | 10 |
 | `ws-routing.sh` | UserPromptSubmit | 5 |
-| `ws-runtime-gate.sh` | PreToolUse; UserPromptSubmit | 5 |
-| `ws-sandbox-notice.sh` | PostToolUse (`Bash`); PostToolUseFailure (`Bash`) | 5 |
+| `ws-runtime-gate.sh` | PreToolUse; UserPromptSubmit; onFailure `block` | 5 |
+| `ws-sandbox-notice.sh` | PostToolUse (`Bash\|Monitor\|PowerShell`); PostToolUseFailure (`Bash\|Monitor\|PowerShell`) | 5 |
 | `ws-traces.sh` | Notification; PermissionDenied; PostToolUse; PostToolUseFailure; PreCompact; PreToolUse; SessionEnd; SessionStart; Stop; StopFailure; SubagentStart; SubagentStop; UserPromptSubmit | 5 |
 <!-- ai-bom:end hooks -->
 

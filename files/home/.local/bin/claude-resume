@@ -10,7 +10,8 @@
 # sandbox); the user settings stay strict, so a «claude» typed by hand runs with no exclusions.
 # Profile fence (ADR-021): the --settings file is swapped for its copy with the tab's profile fence (tmux-level
 # --fenced: other profiles' conversations and Claude logins denied to sandboxed reads and the Read tool) when there
-# is one; with a single conversation store and no custom profile, the file is used as it is.
+# is one; with a single conversation store and no custom profile, the file is used as it is. In a custom profile's
+# tab the copy also refuses messages from your other sessions (ADR-033); if it cannot be built, Claude is not started.
 # Usage: claude-resume [--new] [claude arguments...]
 new=0 args=()
 for a in "$@"; do [[ "$a" == --new ]] && new=1 || args+=("$a"); done
@@ -22,7 +23,10 @@ if command -v tmux-level >/dev/null; then
   args=("$@")
   for (( i = 0; i < ${#args[@]} - 1; i++ )); do
     [[ "${args[i]}" == --settings ]] || continue
-    g="$(tmux-level --fenced "${args[i+1]}" 2>/dev/null)" && [[ -s "$g" ]] && args[i+1]="$g"
+    # A custom profile's tab is not started without its fence and its refusal of other sessions' messages (ADR-033).
+    g="$(tmux-level --fenced "${args[i+1]}" 2>/dev/null)" \
+      || { echo "✖ claude-resume: could not build this profile's settings (tmux-level --fenced): Claude not started" >&2; exit 1; }
+    [[ -s "$g" ]] && args[i+1]="$g"
     break
   done
   set -- "${args[@]}"

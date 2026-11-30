@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# ws-sandbox-notice.sh — PostToolUse / PostToolUseFailure hook (Bash): tells you when the sandbox stopped something.
+# ws-sandbox-notice.sh — PostToolUse / PostToolUseFailure hook (Bash, Monitor, PowerShell): tells you when the
+# sandbox stopped something.
 # The sandbox blocks silently: the command just «fails». This hook makes it visible: it records the hit and shows
 # a message in tmux, to tell a legitimate block (a missing domain, another level is needed) from an odd attempt
 # (reading credentials, reaching a site nobody asked for).
@@ -26,7 +27,7 @@ fi
 
 command -v jq >/dev/null || exit 0
 input="$(cat)"
-[[ "$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null)" == Bash ]] || exit 0
+[[ "$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null)" =~ ^(Bash|Monitor|PowerShell)$ ]] || exit 0   # every tool that runs a shell command
 cmd="$(jq -r '.tool_input.command // ""' <<<"$input")"
 # Everything that is not the command: the tool response or the error, whichever field it comes in.
 rest="$(jq -r 'del(.tool_input) | tostring' <<<"$input" 2>/dev/null)"

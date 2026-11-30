@@ -304,7 +304,7 @@ Protection levels are applied by restarting Claude with different arguments, not
 | Level | Command `tmux-level` / `tmux-solo` types into the pane |
 |---|---|
 | `normal` | `claude-resume --settings ~/.config/claude-levels/normal.json` (on top of every settings source) |
-| `full` | `claude-resume --setting-sources project,local --settings ~/.config/claude-levels/full-<hash>.json` (one profile per project folder; `full.json` when no folder is given) |
+| `full` | `claude-resume --setting-sources local --strict-mcp-config --settings ~/.config/claude-levels/full-<hash>.json` (one profile per project folder; `full.json` when no folder is given; no project settings and no MCP server, ADR 0032) |
 | `bare` | `claude-resume --setting-sources project,local --settings ~/.config/claude-levels/bare.json` |
 | solo mode | `claude-resume --permission-mode auto --settings ~/.config/claude-levels/solo.json`; with `--with-network-tools`, `solo-net.json`; with `--unsandboxed`, `solo-unsandboxed.json` |
 | any level with `--agent NAME` | The same command prefixed with `WS_AGENT=NAME AZURE_CONFIG_DIR=… GH_CONFIG_DIR=… KUBECONFIG=…` under `~/.config/ws-agent/NAME/` ([ADR 0020](adr/0020-agent-scoped-identities.md)) |

@@ -2,8 +2,9 @@
 #
 # tests/gate-secret-scan.sh — the git gate's secret scan is mandatory (WS-SEC-004), in a temporary HOME and repo:
 # without gitleaks a commit is blocked with the install command, ws.gate.allowNoGitleaks lets it through and logs it,
-# a gitleaks finding blocks, a clean scan passes, and `ws-gate bypasses` lists repositories where the gate does not
-# run in full (local core.hooksPath, ws.gate.skip, ws.gate.allowNoGitleaks).
+# a gitleaks finding blocks, a clean scan passes, a push re-scans every pushed commit (one made with -n included) and
+# is blocked without gitleaks unless the same opt-out, and `ws-gate bypasses` lists repositories where the gate does
+# not run in full (local core.hooksPath, ws.gate.skip, ws.gate.allowNoGitleaks).
 #
 # Usage: bash tests/gate-secret-scan.sh      (exit 0 = all OK)
 set -uo pipefail
@@ -51,7 +52,26 @@ check "  with the details command" grep -q 'gitleaks protect --staged' "$T/err"
 git -C "$R" reset -q; echo 0 > "$GL_RESULT"
 check "a clean scan passes" commit "$WB"
 
-echo "3) ws-gate bypasses"
+echo "3) the secrets of every pushed commit (A7: a commit made with -n or --no-verify skipped the commit-time scan)"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/gl-args"\n[ -f "$GL_RESULT" ] && exit "$(cat "$GL_RESULT")"; exit 0\n' "$T" > "$WB/gitleaks"
+B0="$(git -C "$R" rev-parse HEAD)"
+echo "$RANDOM" >> "$R/f.txt"; git -C "$R" add f.txt; git -C "$R" commit -qnm "chore: skipped the gate"
+B1="$(git -C "$R" rev-parse HEAD)"
+# prepush <PATH> — the pre-push hook for main..B1 as git would call it.
+prepush() { (cd "$R" && printf 'refs/heads/feat %s refs/heads/feat %s\n' "$B1" "$B0" | PATH="$1" bash "$HOME/.local/bin/ws-gate" pre-push origin) 2>"$T/err"; }
+: > "$T/gl-args"; echo 1 > "$GL_RESULT"
+check "a pushed commit with a finding blocks the push" not prepush "$WB"
+check "  the scan covers exactly the pushed range" grep -qF -- "--log-opts=$B0..$B1" "$T/gl-args"
+check "  and the message gives the details command" grep -q 'gitleaks detect --log-opts' "$T/err"
+echo 0 > "$GL_RESULT"
+check "a clean range passes" prepush "$WB"
+check "without gitleaks the push is blocked" not prepush "$NB"
+check "  and names the per-repo opt-out" grep -q 'ws.gate.allowNoGitleaks' "$T/err"
+git -C "$R" config ws.gate.allowNoGitleaks true
+check "ws.gate.allowNoGitleaks lets it through, logged" bash -c "$(declare -f prepush); R='$R' T='$T' B0='$B0' B1='$B1' HOME='$HOME' prepush '$NB' && grep -q 'NOT checked' '$T/err'"
+git -C "$R" config --unset ws.gate.allowNoGitleaks
+
+echo "4) ws-gate bypasses"
 mkdir -p "$T/code"; for n in clean husky skipper nogl; do git init -q "$T/code/$n"; done
 git -C "$T/code/husky" config core.hooksPath .husky
 git -C "$T/code/skipper" config ws.gate.skip osv

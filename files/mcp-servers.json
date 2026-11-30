@@ -38,9 +38,13 @@
     "command": "@HOME@/.local/share/ws-kit/npm/azure-mcp/node_modules/.bin/azmcp",
     "args": [
       "server",
-      "start"
+      "start",
+      "--read-only"
     ],
-    "env": {},
+    "env": {
+      "AZURE_MCP_COLLECT_TELEMETRY": "false",
+      "AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT": "false"
+    },
     "jail": {
       "net": true,
       "azureConfig": true,

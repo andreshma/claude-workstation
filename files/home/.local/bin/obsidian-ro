@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#
+# obsidian-ro — the Obsidian CLI with its read-only verbs only (A5). Claude may run it without asking
+# («Bash(obsidian-ro *)»); the plain «obsidian» asks you every time. The vault is read-only unless you ask, and the
+# CLI acts on the Windows side, outside the sandbox: «command» runs any Obsidian command or plugin, «eval» runs
+# JavaScript, «web» opens a URL, «plugins:restrict off» turns restricted mode off, «create», «append», «move» and
+# «delete» change notes. Anything that is not on the list below is refused, and so are the flags that open the
+# app's UI or touch the clipboard (open, newtab, overwrite, --copy).
+# Verbs from the Obsidian CLI reference (obsidian.md/help/cli, read 2026-11-30): its read-only group, without the
+# developer, publish and sync commands. A new verb stays refused until it is added here.
+# Usage: obsidian-ro [vault=NAME] VERB [param=value | flag]...      Exit 2: refused (nothing ran).
+set -uo pipefail
+READ=(help version bases base:views base:query bookmarks commands hotkeys hotkey daily:path daily:read diff history
+  history:list history:read file files folder folders read backlinks links unresolved orphans deadends outline
+  plugins plugins:enabled plugin aliases properties property:read random:read search search:context tags tag tasks
+  templates template:read theme themes snippets snippets:enabled vault vaults workspaces workspace tabs recents
+  wordcount)
+refuse() { printf 'obsidian-ro: %s (read-only verbs only; run «obsidian …» yourself, or let Claude ask you)\n' "$1" >&2; exit 2; }
+
+args=("$@")
+for a in "${args[@]}"; do [[ "$a" != *[[:cntrl:]]* ]] || refuse "an argument has a control character"; done
+i=0
+[[ "${args[0]:-}" == vault=?* ]] && i=1
+verb="${args[i]:-}"
+[[ -n "$verb" ]] || refuse "no verb"
+ok=0; for v in "${READ[@]}"; do [[ "$verb" == "$v" ]] && { ok=1; break; }; done
+(( ok )) || refuse "«$verb» is not a read-only verb"
+for a in "${args[@]:i+1}"; do
+  case "$a" in
+    vault=*) refuse "vault= goes first, before the verb" ;;
+    open=*|newtab=*|overwrite=*|copy=*) refuse "«$a» opens the app, writes or copies" ;;
+    [A-Za-z]*=*) ;;                                          # a parameter: name=value
+    open|newtab|overwrite|-*) refuse "«$a» opens the app, writes or copies" ;;
+    [a-z]*) [[ "$a" =~ ^[a-z][a-z-]*$ ]] || refuse "«$a» is not a parameter or a flag" ;;
+    *) refuse "«$a» is not a parameter or a flag" ;;
+  esac
+done
+# The kit's own wrapper next to this one (never another «obsidian» from PATH).
+exec "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/obsidian" "$@"

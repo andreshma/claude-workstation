@@ -17,7 +17,9 @@
 #     level and solo profiles, the guard's own lists, ~/.config/git/hooks, /etc/claude-code, the kit's update keys and
 #     pinned packages (~/.config/ws-kit, ~/.local/share/ws-kit, ~/.local/lib/ws-npm), agent-browser's policy, the
 #     Telegram configuration, the audit log and its Windows anchors, the stop and budget markers and the gate's
-#     opt-out log (always); CLAUDE.md, commands, agents, skills and the Windows-side .claude folder (unless you
+#     opt-out log, and the project's own .claude/settings*.json, .claude/hooks, agents, commands, skills and
+#     .mcp.json, in the session's folder and at its repository root (always); CLAUDE.md, commands, agents, skills and
+#     the Windows-side .claude folder (unless you
 #     opened a window, see below); a recursive rm, mv, rsync, cp -r, tar or unzip that contains any of them
 #     · claude mcp add|add-json|remove and claude plugin install|enable|marketplace add (WS-AI-010)
 #   · the owner's settings (Menu → Settings, ADR-028): ws-settings (except show, get, menu-sync), ws-mcp-tools
@@ -44,6 +46,8 @@
 # RBAC, the sandbox and human review still rule.
 # Window for CLAUDE.md/commands/agents/skills (owner only, from a plain shell; the agent cannot write it):
 #   date -d '+30 min' +%s > ~/.config/ws-guard/allow-config-writes      (each allowed write is audited)
+# Shell commands are checked the same way whichever tool runs them: Bash, Monitor, PowerShell or any other non-MCP
+# tool whose input has a «command».
 # Usage: PreToolUse hook (hook JSON on stdin, exit 2 blocks). Tests: bash tests/guard.sh
 set -uo pipefail
 input="$(cat)"
@@ -87,6 +91,20 @@ cfg_hard+=("$H/.claude.json" "$H/.config/git/hooks" "$H/.config/claude-levels" "
   "$H/.local/bin/ws-mcp-keepalive" "$H/.local/state/ws-mcp"   # ADR-025: the keepalive, its logs and the jail state
   "$H/.local/bin/ws-mcp-filter" "$H/.local/bin/ws-mcp-tools" "$H/.local/bin/ws-egress-proxy" "$H/.local/lib/ws_mcp_policy.py"
   "$H/.local/bin/ws-settings" "$H/.config/ws-secret" "$H/.config/ws-backup" "$H/.config/ws-telemetry/budgets.conf")   # ADR-027, ADR-028
+# The project's own agent configuration (A6): what a repository's .claude folder and .mcp.json make every later
+# session there load or run (hooks, env, permissions, MCP servers, agents, commands, skills), from the session's
+# folder and from its repository root (a worktree is its own root). The walk up to .git starts no process.
+pd="${cwd%/}" proj=()
+if [[ "$pd" == /* ]]; then
+  proj=("$pd")
+  while [[ -n "$pd" && ! -e "$pd/.git" ]]; do pd="${pd%/*}"; done
+  [[ -n "$pd" && "$pd" != "${proj[0]}" ]] && proj+=("$pd")
+fi
+for d in "${proj[@]}"; do
+  [[ "$d" == "$H" ]] && continue   # ~/.claude is already listed above, with its own soft paths
+  cfg_hard+=("$d/.claude/settings.json" "$d/.claude/settings.local.json" "$d/.claude/hooks" "$d/.claude/agents"
+    "$d/.claude/commands" "$d/.claude/skills" "$d/.mcp.json")
+done
 cred=()
 for f in /etc/claude-code/ws-credential-paths.txt "$H/.local/lib/ws-credential-paths.txt"; do
   [[ -r "$f" ]] || continue
@@ -183,6 +201,10 @@ prod_sub() {
   return 0
 }
 
+# Every tool that runs a shell command gets the same checks as Bash: Monitor (a background command, same permission
+# rules as Bash), PowerShell (tool_input.command, same fields as Bash) and any other built-in tool whose input carries a
+# command (code.claude.com/docs/en/tools-reference). MCP tools keep their own branch: a «command» there is a parameter.
+case "$tool" in Bash|mcp__*) ;; *) [[ -n "$cmd" ]] && tool=Bash ;; esac
 case "$tool" in
   Bash)
     # Without the quoted text: what remains are the words the shell executes.
@@ -201,10 +223,35 @@ case "$tool" in
         [[ "$branch" == main || "$branch" == master ]] && block "push while on $branch: work on a branch and open a PR"
       fi
     fi
-    grep -Eq "${GIT}(commit|push|merge|rebase|am|cherry-pick)[^|;&]*[[:space:]]--no-verify([[:space:]]|\$)" <<<"$sc" &&
+    # --no-verify on any git verb, and the abbreviations git accepts for it (--no-v, --no-ver…).
+    grep -Eq "${GIT}[^|;&]*[[:space:]]--no-v[a-z-]*([[:space:]=]|\$)" <<<"$sc" &&
       block "--no-verify bypasses the git gate: fix what it flags"
-    grep -Eq '(^|[;&|[:space:]])git[[:space:]]' <<<"$sc" && grep -Eqi 'core\.hookspath|ws\.gate\.' <<<"$sc" &&
-      block "changing core.hooksPath or ws.gate.* disables the git gate: do it yourself if it is really needed"
+    # -n is --no-verify for commit and am (for merge it is --no-stat, blocked alike): alone or in a cluster of short
+    # options (-nm, -anm), before the first option that takes a value (-m msg, -F file, -C/-c commit, -t template,
+    # -u mode, -S key, -s/-X strategy, -p), whose value may contain an n (-uno).
+    if [[ "$sc" == *git* ]]; then   # cheap first: these spawn processes, and most commands are not git
+      while IFS= read -r cl; do
+        cl="${cl#-}"
+        for (( k = 0; k < ${#cl}; k++ )); do
+          case "${cl:k:1}" in
+            n) block "-n is --no-verify for git commit and am: it bypasses the git gate; fix what it flags" ;;
+            [mFcCtuSsXp]) break ;;
+          esac
+        done
+      done < <(grep -Eo "${GIT}(commit|merge|am)([[:space:]][^|;&]*)?" <<<"$sc" | grep -Eo '(^|[[:space:]])-[a-zA-Z0-9]+' | tr -d ' \t')
+    fi
+    # The gate's switches (core.hooksPath, ws.gate.*): setting, unsetting or overriding them (git -c) disables the gate.
+    # Reading them (git config --get, --get-all, --get-regexp, --list, get, list) is fine (A16).
+    if [[ "${sc,,}" == *hookspath* || "${sc,,}" == *ws.gate.* ]]; then   # git config keys ignore case
+      while IFS= read -r seg; do
+        grep -Eq '(^|[[:space:]])git[[:space:]]' <<<"$seg" && grep -Eqi 'core\.hookspath|ws\.gate\.' <<<"$seg" || continue
+        if grep -Eq "${GIT}config([[:space:]]+-[-[:alnum:]=]+)*[[:space:]]+(--get(-all|-regexp|-urlmatch)?|get|--list|-l|list)([[:space:]]|\$)" <<<"$seg" &&
+           ! grep -Eqi -- '-c[[:space:]]*[^[:space:]]*(core\.hookspath|ws\.gate\.)|(^|[[:space:]])(--(unset|unset-all|add|replace-all|rename-section|remove-section|edit)|-e|set|unset|edit|rename-section|remove-section)([[:space:]]|$)' <<<"$seg"; then
+          continue
+        fi
+        block "changing core.hooksPath or ws.gate.* disables the git gate: do it yourself if it is really needed"
+      done < <(tr ';&|' '\n\n\n' <<<"$sc")
+    fi
     grep -Eq '(^|[;&|[:space:](])(export[[:space:]]+)?WS_MEMORY_(APPROVED|GATE)=' <<<"$sc" &&
       block "WS_MEMORY_APPROVED and WS_MEMORY_GATE are set by you or ws-memory, never from Claude"
     grep -Eq '(^|[;&|[:space:](])(export[[:space:]]+)?WS_(TOOLS_ALLOW_UNVERIFIED|PLUGINS_ALLOW_UNPINNED)=' <<<"$sc" &&

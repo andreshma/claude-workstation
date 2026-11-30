@@ -1253,7 +1253,7 @@ test_level() {
          and (.permissions.deny == ["Read(~/.aws/**)"]) and (.permissions.allow | length == 1) and ([.hooks[][].hooks[].command] | any(test("guard")))' <<<"$r" >/dev/null \
     && ok "full: sandbox with no escape hatches or excluded commands; keeps permissions and hooks" || fail "full: $r"
   r="$(E env PATH="$T/fc59x:$TH/.local/bin:/usr/bin:/bin" WS_LEVELS_DIR="$T/levels" tmux-level --command full 2>&1)" || true
-  [[ "$r" == *"cannot remove the commands excluded"* || "$r" == *"--setting-sources project,local"* ]] \
+  [[ "$r" == *"cannot remove the commands excluded"* || "$r" == *"--setting-sources local --strict-mcp-config"* ]] \
     && ok "full starts without the user settings (or says so if Claude does not allow it)" || fail "full command: $r"
   # «full» with a folder: reads stay in that project (denies the roots.txt folders and re-allows the repo).
   mkdir -p "$T/ais/code/a/src" "$T/ais/code/b" "$TH/.config/tmux-claude"; git -C "$T/ais/code/a" init -q 2>/dev/null
@@ -1332,10 +1332,10 @@ EOF
   mkdir -p "$T/lvl"; conversation_in "$T/lvl" no; : > "$T/claude.log"
   tm -f /dev/null new-session -d -s dev -c "$T/lvl" "bash --norc --noprofile"; local p w; p="$(tm display -p -t dev '#{pane_id}')"; w="$(tm display -p -t dev '#{window_id}')"
   E env PATH="$T/fc59:$TH/.local/bin:/usr/bin:/bin" WS_LEVELS_DIR="$T/levels" tmux-level full "$p" >/dev/null 2>&1; sleep 1
-  [[ "$(tm show -wqv -t "$w" @clevel)" == full && "$(tm capture-pane -pJ -t "$p")" == *"claude-resume --setting-sources project,local --settings"*full*.json* ]] \
+  [[ "$(tm show -wqv -t "$w" @clevel)" == full && "$(tm capture-pane -pJ -t "$p")" == *"claude-resume --setting-sources local --strict-mcp-config --settings"*full*.json* ]] \
     && ok "switching level restarts Claude with its profile and marks the tab (🔒)" || fail "tmux-level full: level=$(tm show -wqv -t "$w" @clevel) · $(tm capture-pane -p -t "$p" | grep -v '^$' | tail -3)"
   # A tab where Claude never received a message: the level still gets a running Claude, with the same flags.
-  tail -1 "$T/claude.log" | grep -q 'args=--setting-sources project,local --settings .*full' \
+  tail -1 "$T/claude.log" | grep -q 'args=--setting-sources local --strict-mcp-config --settings .*full' \
     && ok "in a tab without a conversation, the level starts a new Claude with its profile" || fail "tmux-level without a conversation: $(tail -1 "$T/claude.log")"
   # The simulated Claude is a bash script, which tmux-level takes for a shell: it is closed by hand before the switch.
   conversation_in "$T/lvl"; tm send-keys -t "$p" /exit Enter; sleep 0.4

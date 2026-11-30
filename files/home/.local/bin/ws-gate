@@ -6,8 +6,8 @@
 #   ws-gate pre-commit            secrets, forbidden or large files, lint of what you commit
 #   ws-gate commit-msg <file>     Conventional Commits and no Co-authored-by; from a Claude Code session it adds
 #                                 the Agent-Session (and Agent) trailers (ADR-020)
-#   ws-gate pre-push <remote>     push to main/master, dependencies (osv-scanner), IaC (checkov),
-#                                 tflint and clippy on what changed (stdin = git refs)
+#   ws-gate pre-push <remote>     push to main/master, secrets in every pushed commit (gitleaks), dependencies
+#                                 (osv-scanner), IaC (checkov), tflint and clippy on what changed (stdin = git refs)
 #   ws-gate file <file>           lint of a single file (Claude uses it after editing)
 #   ws-gate repo [folder]         full report of the repo in Markdown (prints the path)
 #   ws-gate repo-view [folder]    same, and opens it in less (used by the menu, Q)
@@ -19,8 +19,8 @@
 #                      repos whose YAML is a dialect checked by their own CI; the rest of lint still runs)
 #   ws.gate.allowMain  true to allow a direct push to main/master (e.g. personal repos)
 #   ws.gate.strict     true so that checkov and tflint also block on pre-push
-#   ws.gate.allowNoGitleaks  true to commit without gitleaks installed (each such commit is logged in
-#                      ~/.local/state/ws-gate/opt-outs.log); without it, a missing gitleaks blocks the commit
+#   ws.gate.allowNoGitleaks  true to commit and push without gitleaks installed (each such commit or push is logged
+#                      in ~/.local/state/ws-gate/opt-outs.log); without it, a missing gitleaks blocks both
 #   ws.gate.allowNoOsv       the same for osv-scanner on a push that changes a lock file or manifest
 #   ws.gate.allowNoCheckov   the same for checkov on a push that changes Terraform, Bicep, a Dockerfile, a
 #                      Kubernetes manifest or a CI workflow
@@ -28,7 +28,7 @@
 # If the repo has a .pre-commit-config.yaml, its lint rules and only secrets and size are checked here.
 # Throwaway repositories (under /tmp or /var/tmp AND without any remote) skip Conventional Commits and lint at commit
 # time, saying so once; see throwaway() below (ADR-023).
-# The secret scan is mandatory (ADR 0013): gitleaks missing = commit blocked. osv-scanner and checkov are mandatory
+# The secret scan is mandatory (ADR 0013): gitleaks missing = commit and push blocked. osv-scanner and checkov are mandatory
 # only when the push has files they apply to (WS-SEC-004): missing = push blocked, unless the opt-out above. The other
 # tools that are not installed are skipped with a warning. ws-tools install gate installs the three, pinned.
 set -uo pipefail
@@ -272,8 +272,23 @@ push_msgs() {
   done < <(git rev-list --no-merges "$@" 2>/dev/null)
 }
 
+# push_secrets <git log range…> — gitleaks over the commits being pushed, whatever happened at commit time: a commit
+# made with --no-verify (or -n), before the gate was installed or in another clone is scanned here (A7). Mandatory as
+# at commit time: without gitleaks the push is blocked unless ws.gate.allowNoGitleaks (logged).
+push_secrets() {
+  local x
+  (( $# )) || return 0
+  if ! has gitleaks; then missing_tool gitleaks allowNoGitleaks "the commits of this push" "$(root)"; return 0; fi
+  for x in "$@"; do
+    gitleaks detect --source "$(root)" --log-opts="$x" --redact --no-banner >/dev/null 2>&1 && continue
+    err "gitleaks found possible secrets in the pushed commits. Details: gitleaks detect --log-opts='$x' --redact -v"
+    note "rewrite those commits without the secret (and rotate it): a later commit that deletes it does not help"
+    return 0
+  done
+}
+
 pre_push() {
-  local lsha rref rsha zero=0000000000000000000000000000000000000000 range changed=() r
+  local lsha rref rsha zero=0000000000000000000000000000000000000000 range changed=() r scan=()
   r="$(root)" || return 0
   while read -r _ lsha rref rsha; do
     [[ "$lsha" == "$zero" ]] && continue
@@ -282,10 +297,11 @@ pre_push() {
     fi
     if [[ "$rsha" == "$zero" ]]; then
       range="$(git merge-base "$lsha" origin/HEAD 2>/dev/null || git rev-list --max-parents=0 "$lsha" | tail -1)..$lsha"
-      push_msgs "$lsha" --not --remotes
-    else range="$rsha..$lsha"; push_msgs "$range"; fi
+      push_msgs "$lsha" --not --remotes; scan+=("$lsha --not --remotes")
+    else range="$rsha..$lsha"; push_msgs "$range"; scan+=("$range"); fi
     mapfile -t -O "${#changed[@]}" changed < <(git diff --name-only "$range" 2>/dev/null)
   done
+  push_secrets "${scan[@]}"
   (( ${#changed[@]} )) || return 0
   local strict; strict="$(git config --get ws.gate.strict)"
 

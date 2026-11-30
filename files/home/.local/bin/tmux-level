@@ -7,6 +7,8 @@
 #   full      🔒  Claude Code sandbox on and with NO escape hatches (allowUnsandboxedCommands=false, no excluded
 #                commands) + all the kit's rules (allow, ask, deny, guard.sh). az, gh, git push, kubectl… stay
 #                INSIDE the sandbox: with no network or credentials, almost all will fail; that is what «normal» is for.
+#                For repositories you do not trust (ADR-032): the project's .claude/settings.json and .mcp.json are not
+#                loaded (--setting-sources local), and no MCP server at all (--strict-mcp-config), yours included.
 #   normal        your usual configuration: ~/.claude/settings.json (strict: no command leaves the sandbox) plus what
 #                normal ADDS, ~/.config/claude-levels/normal-adds.json (the commands excluded from the sandbox: az, gh,
 #                git push, terraform…), loaded with --settings on top of every source (ADR-013: the base is strict
@@ -20,13 +22,14 @@
 # The profiles are GENERATED every time in ~/.config/claude-levels/ (0600): full.json and bare.json from your
 # ~/.claude/settings.json (always up to date), normal.json from normal-adds.json, and solo.json, solo-net.json and
 # solo-unsandboxed.json (tmux-solo) from ~/.config/claude-solo/settings.json, with normal's excluded commands turned
-# into ask rules (ADR-022). full and bare start with --setting-sources project,local,
+# into ask rules (ADR-022). bare starts with --setting-sources project,local and full with --setting-sources local,
 # so as NOT to load the user settings, and --settings with their profile. It has to be this way because Claude Code
 # MERGES the lists of every source it loads (documented in «Lists merge instead of overriding»): passing an empty
 # list does not remove what another source sets; the only way to remove it is not to load that source (and the
 # same merge is what lets normal ADD its exclusions on top of the user settings). If your Claude has no
-# --setting-sources, full and bare tell you and change nothing. Note: whatever a repo defines in its
-# .claude/settings*.json (excluded commands too) is still added.
+# --setting-sources, full and bare tell you and change nothing. Note: at bare, whatever a repo defines in its
+# .claude/settings*.json is still added; at normal and solo the sandbox is admin-required (allowUnsandboxedCommands
+# false through --settings), so a repo cannot turn it off or exclude commands from it (A2).
 # In «full», besides, sandboxed commands only READ the tab's project: your other repos (the folders in
 # roots.txt) and your Windows documents are left out. If Claude needs to look at another repo, use «normal».
 # Agent identity (WS-AI-026): --agent NAME starts Claude with WS_AGENT=NAME and the az, gh and kubectl credentials
@@ -104,7 +107,33 @@ isolate() {
      --arg n "${#deny[@]}" --args "${deny[@]}" "${allow[@]}"
 }
 
-profile() {   # level [settings] [project folder] → JSON
+# profile <level> [settings] [project folder] → JSON — the level's profile plus the floor every generated profile
+# carries, whatever the level (WS-AI-002): «disableAllHooks: false». The --settings flag outranks project and local
+# settings, so a repository's .claude/settings.json with «disableAllHooks: true» can no longer turn off the guard, the
+# audit log, the emergency stop or the memory and MCP pin gates (code.claude.com/docs/en/hooks, disableAllHooks).
+# It also sets what the tab does with messages from your other Claude sessions (crossSessionInbound, ADR-033): see
+# inbound below. A value passed with --settings outranks your user settings, and a repository can only make it stricter.
+profile() {
+  local out
+  out="$(profile_body "$@")" || return $?
+  jq --arg xs "$(inbound "$1")" '. + {disableAllHooks: false} | if $xs == "" then . else .crossSessionInbound = $xs end' <<<"$out"
+}
+
+# inbound <level> — crossSessionInbound for that level (code.claude.com/docs/en/cross-session-messaging, «Control
+# inbound messages»): full, for repositories you do not trust, «refuse» (messages are dropped); solo, which runs
+# unattended, «hold» (each message shows as a notice and is not delivered to Claude: read it with Ctrl+O); normal and
+# bare «accept», so your own work sessions keep coordinating (owner's decision, ADR-033 amendment). Yours to change
+# for those levels in a plain shell: ~/.config/claude-levels/inbound with hold, accept, refuse or default (no value:
+# Claude Code decides per message from the two sessions' permission modes, as before ADR-033). A custom profile's tab
+# always refuses, and cannot message other sessions either (fenced below).
+inbound() {
+  local v=""
+  [[ "$1" == full ]] && { echo refuse; return 0; }
+  { read -r v < "$D/inbound"; } 2>/dev/null || true
+  case "$v" in hold|accept|refuse) echo "$v" ;; default) echo "" ;; *) [[ "$1" == solo* ]] && echo hold || echo accept ;; esac
+}
+
+profile_body() {   # level [settings] [project folder] → JSON, without the floor (profile adds it)
   local s="${2:-$USR}" reads='{"deny":[],"allow":[]}'; [[ -f "$s" ]] || s=/dev/null
   case "$1" in
     full)
@@ -126,8 +155,12 @@ profile() {   # level [settings] [project folder] → JSON
           | .sandbox = ((.sandbox // {}) + {enabled: false})' "$s" 2>/dev/null || echo '{}' ;;
     normal)
       # Only what normal adds; Claude Code merges it into the user settings. Unreadable or not an object: nothing
-      # is added (strict), never something half-read.
-      jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}' ;;
+      # is added (strict), never something half-read. Either way the sandbox is on and admin-required (A2):
+      # allowUnsandboxedCommands false passed with --settings makes Claude Code ignore what a repository's settings
+      # do to loosen it (enabled false, excludedCommands, allowedDomains…; code.claude.com/docs/en/sandboxing,
+      # «Repository settings under an admin-required sandbox»).
+      { jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}'; } \
+        | jq '.sandbox = ((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true})' ;;
     solo|solo-net|solo-unsandboxed)
       # Solo mode never self-approves a credentialed network tool (ADR-022, WS-AI-004): every command normal excludes
       # from the sandbox (az, gh, git push, kubectl…) becomes an «ask» rule, which the auto-mode classifier cannot
@@ -189,9 +222,12 @@ profile_prefix() {
 
 # fenced <settings.json> — the copy of that file with the fence of this process's profile (ws-profile --fence):
 # sandbox.filesystem.denyRead and Read deny rules for the other profiles' conversations and Claude logins. Lists merge
-# across sources, so the copy only ADDS. No fence, no ws-profile or a file that is not JSON: the same path.
+# across sources, so the copy only ADDS. In a custom profile's tab (another organisation, ADR-021) the copy also
+# refuses messages from your other sessions and denies SendMessage and ListAgents, so the tab can neither be steered by
+# nor write to a session of another organisation (ADR-033; it also loses messaging its own subagents and teammates).
+# No fence and no custom profile, no ws-profile or a file that is not JSON: the same path.
 fenced() {
-  local f="$1" n="${WS_PROFILE:-}" fj out tmp
+  local f="$1" n="${WS_PROFILE:-}" fj out tmp custom=false
   [[ -f "$f" && -x "$HOME/.local/bin/ws-profile" ]] || { printf '%s\n' "$f"; return 0; }
   if ! [[ "$n" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
     case "${CLAUDE_CONFIG_DIR:-}" in
@@ -199,17 +235,37 @@ fenced() {
       "$HOME/.claude-profiles/"*) n="${CLAUDE_CONFIG_DIR#"$HOME/.claude-profiles/"}" ;; *) n=work ;;
     esac
   fi
-  fj="$("$HOME/.local/bin/ws-profile" --fence "$n" 2>/dev/null)" || { printf '%s\n' "$f"; return 0; }
-  if [[ "$(jq -r '(.dirs | length) + (.files | length)' <<<"$fj" 2>/dev/null)" == 0 ]]; then printf '%s\n' "$f"; return 0; fi
+  [[ "$n" == work || "$n" == personal ]] || custom=true
+  if ! fj="$("$HOME/.local/bin/ws-profile" --fence "$n" 2>/dev/null)"; then
+    $custom || { printf '%s\n' "$f"; return 0; }
+    fj='{"dirs": [], "files": []}'   # the fence could not be read: the messaging refusal still applies
+  fi
+  if ! $custom && [[ "$(jq -r '(.dirs | length) + (.files | length)' <<<"$fj" 2>/dev/null)" == 0 ]]; then
+    printf '%s\n' "$f"; return 0
+  fi
   out="${f%.json}@$n.json"; [[ "$out" == "$f" ]] && out="$f@$n.json"
   tmp="$(mktemp "$(dirname "$out")/.fence.XXXXXX")" || { printf '%s\n' "$f"; return 0; }
-  if jq --argjson fe "$fj" '(. // {})
+  if jq --argjson fe "$fj" --argjson custom "$custom" '(. // {})
       | .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + (($fe.dirs + $fe.files) | map("/" + .))) | unique)
-      | .permissions.deny = (((.permissions.deny // []) + ($fe.dirs | map("Read(/" + . + "/**)")) + ($fe.files | map("Read(/" + . + ")"))) | unique)' \
+      | .permissions.deny = (((.permissions.deny // []) + ($fe.dirs | map("Read(/" + . + "/**)")) + ($fe.files | map("Read(/" + . + ")"))) | unique)
+      | if $custom then .crossSessionInbound = "refuse" | .permissions.deny = ((.permissions.deny + ["SendMessage", "ListAgents"]) | unique)
+        else . end' \
       "$f" > "$tmp" 2>/dev/null; then
     chmod 600 "$tmp" && mv -f "$tmp" "$out" && printf '%s\n' "$out" && return 0
   fi
-  rm -f "$tmp"; echo "tmux-level: could not add the profile fence to $f" >&2; printf '%s\n' "$f"
+  rm -f "$tmp"; echo "tmux-level: could not add the profile fence to $f" >&2
+  $custom && return 1   # a custom profile's tab never starts without its refusal
+  printf '%s\n' "$f"
+}
+
+# tracked_local <folder> — 0 when the folder's repository tracks .claude/settings.local.json (in the folder or at the
+# repository root): a file git ignores by default, so a tracked one came with the repository.
+tracked_local() {
+  local d="${1:-}" top
+  [[ -n "$d" && -d "$d" ]] || return 1
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  git -C "$d" ls-files --error-unmatch -- .claude/settings.local.json >/dev/null 2>&1 \
+    || git -C "$top" ls-files --error-unmatch -- .claude/settings.local.json >/dev/null 2>&1
 }
 
 command_for() {   # level [folder] → Claude command (resumes the folder's conversation, or starts a new one)
@@ -222,7 +278,11 @@ command_for() {   # level [folder] → Claude command (resumes the folder's conv
       # With a folder, the profile is specific to that project (it carries its read paths).
       [[ -n "${2:-}" ]] && f="$D/full-$(printf '%s' "$2" | md5sum | cut -c1-12).json"
       profile full "" "${2:-}" > "$f"; chmod 600 "$f"
-      echo "WS_LEVEL=full claude-resume --setting-sources project,local --settings '$f'" ;;
+      # full is for repositories you do not trust (ADR-032): the project's .claude/settings.json (its hooks, env,
+      # permissions) and its .mcp.json, your user MCP servers and plugin servers are not loaded. Only the local file,
+      # which git ignores by default, still is: a repository that tracks it gets a warning.
+      tracked_local "${2:-}" && echo "⚠ full: this repository tracks .claude/settings.local.json, which full still loads: read it first" >&2
+      echo "WS_LEVEL=full claude-resume --setting-sources local --strict-mcp-config --settings '$f'" ;;
     bare)
       has_sources || { echo "✖ Your Claude has no --setting-sources: «bare» cannot remove the user rules" >&2; return 1; }
       profile bare > "$D/bare.json"; chmod 600 "$D/bare.json"
@@ -247,7 +307,7 @@ case "${1:-}" in
   --profile) : "${2:?level}"; profile "$(canon "$2")" "${3:-}" "${4:-}"; exit $? ;;
   --command) : "${2:?level}"; pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(canon "$2")" "${3:-}")" || exit 1
              echo "$(profile_prefix "$ppane")$pre$c"; exit 0 ;;
-  --fenced) fenced "${2:?settings file}"; exit 0 ;;
+  --fenced) fenced "${2:?settings file}"; exit $? ;;
   --new-tab-command) pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(default_level)" "${2:-}")" || exit 1
              echo "$pre$c"; exit 0 ;;
   default)
@@ -263,7 +323,7 @@ case "${1:-}" in
                      || { echo "usage: tmux-level --settings-file normal|solo|solo-net|solo-unsandboxed" >&2; exit 2; }
              settings_file "$2"; exit $? ;;
   full|normal|bare|completo|puro) ;;
-  *) sed -n '2,58p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 level="$(canon "$1")"; pane="${2:-$(tmux display -p '#{pane_id}')}"
@@ -273,6 +333,7 @@ win="$(tmux display -p -t "$pane" '#{window_id}')"
 err="$(mktemp)"
 { pre="$(agent_env "$agent" 2>"$err")" && cmd="$(command_for "$level" "$(tmux display -p -t "$pane" '#{pane_current_path}')" 2>"$err")"; } \
   || { tmux display -d 5000 "$(tail -c 300 "$err")"; rm -f "$err"; exit 1; }
+warn_full="$(grep -m1 '^⚠' "$err" 2>/dev/null || true)"   # a warning that does not stop the start (tracked local file)
 rm -f "$err"; cmd="$(profile_prefix "$pane")$pre$cmd"
 
 # Is there a Claude in the pane? (the native binary is named after its version, e.g. 2.1.329)
@@ -303,7 +364,8 @@ d="$(mkdir -p "$HOME/.local/share/ws-telemetry/levels" && echo "$HOME/.local/sha
 jq -nc --arg n "$level" --arg p "$(basename "$(tmux display -p -t "$pane" '#{pane_current_path}')")" \
   '{ts: (now | todate), level: $n, project: $p}' >> "$d/$(date +%F).jsonl" 2>/dev/null || true
 case "$level" in
-  full)     tmux display -d 4000 "🔒 Full protection: sandbox with no escape hatches, reads only this project + the kit's rules" ;;
+  full)     if [[ -n "$warn_full" ]]; then tmux display -d 8000 "$warn_full"
+            else tmux display -d 4000 "🔒 Full protection: sandbox with no escape hatches, reads only this project, no project settings or MCP servers"; fi ;;
   bare)     tmux display -d 4000 "🔓 Pure Claude: no sandbox or kit permissions; the floor stays (deny and guard)" ;;
   normal)   tmux display -d 4000 "Normal protection (your usual configuration)" ;;
 esac

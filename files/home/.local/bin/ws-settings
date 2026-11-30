@@ -16,6 +16,8 @@
 #   ws-settings keepalive NAME on|off      restart that local MCP server when it exits (ws-mcp-keepalive)
 #   ws-settings menu-keepalive             the tmux menu of local MCP servers with their keepalive (Settings → k)
 #   ws-settings egress NAME enforce|audit|off   egress allow list of a jailed MCP server (ws-egress-proxy)
+#   ws-settings azure-mcp readonly|write   the Azure MCP server read-only (--read-only, the default, ADR-034) or able
+#                                          to create, change and delete in Azure (re-registered; from its next start)
 #   ws-settings mcp-review                 tool-definition changes waiting for you (ws-mcp-tools diff/approve)
 #   ws-settings allowlist                  installs the managed MCP allow list (prints the sudo command, asks y/N)
 #   ws-settings backup-key                 sets up the encrypted backups (ws-backup-cloud setup, in a terminal)
@@ -95,6 +97,7 @@ values() {
   if [[ -n "$(registered chrome-devtools)" ]]; then printf 'chrome\ton\n'; else printf 'chrome\toff\n'; fi
   printf 'keepalive\t%s\n' "$(jq -r '[.mcpServers // {} | to_entries[] | select((.value.command // "") | endswith("/ws-mcp-keepalive")) | .key] | join(" ") | if . == "" then "none" else . end' "$HOME/.claude.json" 2>/dev/null || echo none)"
   printf 'egress\t%s\n' "$(egress_mode azure)"
+  printf 'azuremcp\t%s\n' "$(azure_mode)"
   n="$(ws-mcp-tools status 2>/dev/null | grep -c 'CHANGE PENDING')"; printf 'pending\t%s\n' "${n:-0}"
   if [[ -s "$MANAGED_ALLOW" ]]; then printf 'allowlist\tinstalled\n'; else printf 'allowlist\tnot installed\n'; fi
   if [[ -s "$C/ws-backup/age-recipients" || -s "$C/ws-backup/cloud-recipient" ]]; then printf 'backupkey\tset\n'; else printf 'backupkey\tnot set\n'; fi
@@ -110,6 +113,13 @@ values() {
   n="$(sed -n 's/^res_tabs=//p' "$C/tmux-claude/settings" 2>/dev/null | tail -1)"; printf 'restabs\t%s\n' "${n:-off}"
   n="$(sed -n 's/^res_interval=//p' "$C/tmux-claude/settings" 2>/dev/null | tail -1)"; printf 'resinterval\t%s\n' "${n:-2}"
 }
+# azure_mode — readonly or write, from the azure registration (what Claude starts), or «not registered».
+azure_mode() {
+  local have; have="$(registered azure)"
+  if [[ -z "$have" ]]; then echo "not registered"
+  elif jq -e '(.args // []) | index("--read-only")' <<<"$have" >/dev/null; then echo readonly
+  else echo write; fi
+}
 # egress_mode NAME — the effective egress mode of a jailed server (the owner's file wins).
 egress_mode() {
   local f=("$C/ws-mcp/egress.json"); [[ -s "$EGL" ]] && f+=("$EGL")
@@ -118,7 +128,7 @@ egress_mode() {
 
 cmd="${1:-show}"; shift || true
 case "$cmd" in
-  -h|--help|help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help|help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   show|get)
     values | while IFS=$'\t' read -r k v; do printf '  %-11s %s\n' "$k" "$v"; done; exit 0 ;;
   menu-sync)
@@ -171,6 +181,22 @@ case "$cmd" in
     [[ "$n" =~ $NAME_RE && "$v" =~ ^(enforce|audit|off)$ ]] || die "usage: ws-settings egress NAME enforce|audit|off" 2
     json_set "$EGL" '.[$n].mode = $v' "$n" "$v" || die "could not save $EGL"
     audit "egress $n $v"; msg "MCP $n egress: $v (from its next start; what it reached: ws-egress-proxy report $n)" ;;
+  azure-mcp)
+    # Read-only by default (ADR-034): the server refuses every write operation. write drops the flag from its
+    # registration; the choice is kept in overrides.json so that install.sh registers it the same way next time.
+    v="${1:-}"; [[ "$v" == readonly || "$v" == write ]] || die "usage: ws-settings azure-mcp readonly|write" 2
+    have="$(registered azure)"; [[ -n "$have" ]] || die "the azure MCP server is not registered (bash install.sh)"
+    if [[ "$v" == write ]]; then want="$(jq -c '.args = ((.args // []) | map(select(. != "--read-only")))' <<<"$have")"
+    else want="$(jq -c 'if ((.args // []) | index("--read-only")) then . else .args = ((.args // []) + ["--read-only"]) end' <<<"$have")"; fi
+    json_set "$OVR" '.[$n].readOnly = ($v == "readonly")' azure "$v" || die "could not save $OVR"
+    if [[ "$want" != "$have" ]]; then
+      claude mcp remove azure --scope user </dev/null >/dev/null 2>&1 || true
+      claude mcp add-json azure "$want" --scope user </dev/null >/dev/null || die "claude mcp add-json failed: run bash install.sh"
+    fi
+    audit "azure-mcp $v"
+    [[ -s "$MANAGED_ALLOW" ]] && echo "The managed MCP allow list matches each server by its exact command: reinstall it (ws-settings allowlist)."
+    if [[ "$v" == write ]]; then msg "Azure MCP can write (its mutating tools still ask; production is still blocked): from its next start, /mcp → Reconnect or restart Claude"
+    else msg "Azure MCP read-only: from its next start, /mcp → Reconnect or restart Claude"; fi ;;
   menu-keepalive)
     items=()
     while IFS=$'\t' read -r n on; do

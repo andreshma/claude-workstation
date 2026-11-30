@@ -9,8 +9,10 @@
 #             those projects is held until «ws-telemetry budgets --override <project> [hours]». With
 #             «per-session=USD» in budgets.conf, a single session over that cap is held too (its own row, matched by
 #             session_id), whatever its project; the same override, with the project, lets it go on.
-# Failure mode: the stop marker blocks with or without jq. The budget gate fails OPEN: a missing, unreadable or stale
-# flag (older than 2 hours: the dashboard stopped updating) lets work continue, because it cannot know the spend.
+# Failure mode: the hook is registered with «onFailure: block» (user settings and the managed drop-in), so a gate that
+# times out, crashes or is missing holds the prompt or the tool instead of letting it through. The stop marker blocks
+# with or without jq. The budget gate fails OPEN: a missing, unreadable or stale flag (older than 2 hours: the
+# dashboard stopped updating) lets work continue, because it cannot know the spend.
 # The project is the folder name of the session's cwd, the same key ws-telemetry and budgets.conf use.
 # Every hold is recorded as an audit «held» event, not «blocked» or «denied»: ws-anomaly counts guard blocks, denied
 # permissions and sandbox hits as signs of probing, and a hold is your own switch, not something the agent tried.

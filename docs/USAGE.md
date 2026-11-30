@@ -146,7 +146,7 @@ to leave one out, `"jail": false` with a `"jailOptOut"` reason.
 server also runs behind `ws-mcp-filter`, between the keepalive and the jail (or the Windows executable):
 
 ```text
-Claude Code ──stdio──▶ ws-mcp-keepalive --name azure -- ws-mcp-filter --name azure -- ws-mcp-jail --name azure --net --egress --azure-config -- azmcp server start
+Claude Code ──stdio──▶ ws-mcp-keepalive --name azure -- ws-mcp-filter --name azure -- ws-mcp-jail --name azure --net --egress --azure-config -- azmcp server start --read-only
 ```
 
 | It… | How |
@@ -166,6 +166,13 @@ registered with `--egress`: it has no network of its own, only `ws-egress-proxy`
 `~/.config/ws-mcp/egress.json`. It ships in `audit` mode (unlisted hosts pass and are logged as would-deny); after a
 week, `ws-egress-proxy report azure`, add what is missing to `~/.config/ws-mcp/egress.local.json`, then Menu →
 Settings → `e` (enforce). `ws-egress-proxy check azure HOST` answers for one host.
+
+**Azure MCP read-only** ([ADR 0034](adr/0034-azure-mcp-read-only-by-default.md)). azure starts with `--read-only`:
+the server lists, reads, advises and prices, and refuses every create, change or delete. When you need it to write,
+Menu → Settings → `m` (it confirms) or `ws-settings azure-mcp write` in a terminal; `readonly` goes back. It takes
+effect when the server starts again (`/mcp` → Reconnect, or restart Claude); the choice is kept in
+`~/.config/ws-mcp/overrides.json` for `install.sh`. While it may write, its mutating tools still ask and the guard
+still blocks production.
 
 **Restart after an exit** ([ADR 0025](adr/0025-mcp-server-keepalive.md)). Claude Code reconnects a remote (HTTP)
 server by itself, but in an interactive session a local (stdio) server whose process exits is marked as failed and
@@ -525,6 +532,7 @@ the backup key and the Telegram PIN are only typed in a terminal popup.
 | `l` | Language of prompts and reports (switch) | `ws-settings lang en\|es` |
 | `c` | chrome-devtools (opt-in): on / off | on: `install.sh --mcp-opt-in chrome-devtools` in a popup; off: removes it (confirms) |
 | `k` | Restart on exit (keepalive) › | One entry per local MCP server: `ws-settings keepalive NAME on\|off` (off confirms; remembered in `~/.config/ws-mcp/overrides.json` for `install.sh`) |
+| `m` | Azure MCP: read-only / allow writes | `ws-settings azure-mcp readonly\|write` (allowing writes confirms; re-registered and remembered in `~/.config/ws-mcp/overrides.json`; ADR 0034) |
 | `e` | Azure egress allow list: audit / enforce | `ws-settings egress azure enforce\|audit` (both confirm), in `~/.config/ws-mcp/egress.local.json` |
 | `r` | Hosts the jailed servers reached | `ws-egress-proxy report` |
 | `t` | Tool-definition changes to review | `ws-settings mcp-review`: `ws-mcp-tools status`, then the diff and `approve` (y/N) for each pending server |
@@ -885,8 +893,8 @@ generated profile that adds or removes permissions on top of it
 
 | Level | Menu key | What changes |
 |---|---|---|
-| Full (`full`) 🔒 | `c` | Sandbox on with no way out: no unsandboxed commands and no excluded commands, so `az`, `gh`, `git push`, `kubectl` and similar run inside the sandbox, without network or credentials, and mostly fail. Sandboxed commands read only the tab's project. All kit rules stay |
-| Normal (`normal`) | `n` | The strict base plus what `~/.config/claude-levels/normal-adds.json` adds: the commands excluded from the sandbox that need network and credentials (`az`, `gh`, `git push`, `terraform`, `kubectl`…). Every kit launcher, `claude-resume` and a restored tab start here |
+| Full (`full`) 🔒 | `c` | For a repository you do not trust. Sandbox on with no way out: no unsandboxed commands and no excluded commands, so `az`, `gh`, `git push`, `kubectl` and similar run inside the sandbox, without network or credentials, and mostly fail. Sandboxed commands read only the tab's project. All kit rules stay. The repository's `.claude/settings.json` (its hooks, `env`, permissions) and its `.mcp.json` are **not loaded**, and neither is any MCP server: yours (MemPalace, recall, Azure, Learn…), the claude.ai connectors and plugin servers included. Only `.claude/settings.local.json` still loads; a repository that tracks it gets a warning ([ADR 0032](adr/0032-full-level-without-project-settings-or-mcp.md)). Switch to normal when you need an MCP server |
+| Normal (`normal`) | `n` | The strict base plus what `~/.config/claude-levels/normal-adds.json` adds: the commands excluded from the sandbox that need network and credentials (`az`, `gh`, `git push`, `terraform`, `kubectl`…). The sandbox is admin-required: a repository's settings cannot turn it off or exclude more commands from it. Every kit launcher, `claude-resume` and a restored tab start here |
 | Pure (`bare`) 🔓 | `p` | No sandbox and none of the kit's `allow`/`ask` rules: Claude asks as it would without the kit |
 | Solo mode 🤖 | `s` | Claude in `auto` permission mode **inside** the sandbox: commands run without asking one by one, but in bubblewrap and the network allow list, and no command leaves it: `az`, `gh`, `git push`, `kubectl` and the other commands normal excludes run inside the sandbox (without your credentials), and each of them asks you, so the auto-mode classifier never approves one. The other `ask` rules still ask you. It expires after 4 hours. `t` starts it in a new tab and `w` in a new worktree ([ADR 0016](adr/0016-solo-mode-inside-the-sandbox.md), [ADR 0022](adr/0022-solo-mode-without-excluded-commands.md)) |
 
@@ -911,7 +919,10 @@ Settings (`tmux-level default full`).
 In every level, including `bare` and solo mode, the floor stays on: the `deny` rules (credential files, printing
 secrets, bypassing the git gate, the agent's own configuration), `disableBypassPermissionsMode` and the `guard.sh`
 hook, which fails closed (forced pushes, pushes to `main`, `--no-verify`, production changes, secrets written to
-files, writes to settings and hooks). State, traces, notifications and the other gates below also keep working.
+files, writes to settings and hooks, the project's own `.claude` settings, hooks, agents, commands, skills and
+`.mcp.json`), whichever tool runs the command (`Bash`, `Monitor`, `PowerShell`). Every generated profile sets
+`disableAllHooks: false`, so a repository cannot switch the hooks off. State, traces, notifications and the other
+gates below also keep working.
 
 ```bash
 tmux-level full                # current tab
@@ -936,6 +947,23 @@ When Claude reports a read-only file system or a blocked command, that is the sa
 command yourself with `!` or in a floating shell (`Ctrl+b g`).
 
 Telegram never offers to run commands in a `bare` or solo-mode tab.
+
+**Messages from your other Claude sessions** ([ADR 0033](adr/0033-cross-session-messages-held-or-refused.md)).
+Another session can send a tab a message (`SendMessage`). At `normal`, solo and `bare` each message is **held**: it
+shows as a one-line notice and does not reach Claude; read it with Ctrl+O and act on it yourself. At `full` messages
+are refused, and a custom profile's tab refuses them and cannot list or message any session (its subagents still run,
+but cannot be messaged or resumed). To change what normal, solo and bare do, in a plain shell:
+
+```bash
+echo accept  > ~/.config/claude-levels/inbound   # deliver them again (any session of yours can steer the tab)
+echo default > ~/.config/claude-levels/inbound   # Claude Code's own per-message rule (before ADR 0033)
+rm ~/.config/claude-levels/inbound               # back to hold; restart the tabs (tmux-claude-restart --all)
+```
+
+Your Obsidian vault is read-only for Claude: it runs `obsidian-ro`, which passes only the Obsidian CLI's read verbs
+(`read`, `search`, `tasks`, `daily:read`, `files`, `tags`, `backlinks`…) without asking and refuses the rest, and
+the plain `obsidian` asks you every time (`create`, `append`, `command`, `web`, `eval`, `plugins:restrict` act on the
+Windows side, outside the sandbox).
 
 ### Agent identities
 

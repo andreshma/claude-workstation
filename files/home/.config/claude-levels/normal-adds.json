@@ -1,5 +1,8 @@
 {
   "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
     "excludedCommands": [
       "aws *",
       "az *",
@@ -16,6 +19,7 @@
       "kubelogin *",
       "mysql *",
       "obsidian *",
+      "obsidian-ro *",
       "psql *",
       "pwsh.exe *",
       "sqlcmd *",

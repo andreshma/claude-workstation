@@ -68,6 +68,73 @@ All notable changes to this project are documented here. The format is based on
 - A menu flickered while the pane behind it was busy (Claude's spinner): tmux now uses synchronized output
   (`terminal-features xterm*:sync`), so Windows Terminal shows each redraw at once.
 
+### Security
+
+- Guard floor (WS-AI-002, WS-SEC-005). A repository's `.claude/settings.json` with `"disableAllHooks": true` turned off
+  the guard, the audit log, the emergency stop and the memory and MCP pin gates at every level. Every profile
+  `tmux-level` generates (full, normal, bare, the solo variants, so agent identities and swarms too) and `ws-memory`'s
+  headless profile now carry `"disableAllHooks": false`, which `--settings` makes outrank project and local settings;
+  the managed drop-in carries it too, which outranks every source, a hand-typed `claude` included. The guard now
+  checks `Monitor` and `PowerShell` commands, and any other non-MCP tool whose input has a `command`, exactly like
+  `Bash` (a forced push, `curl | sh` or a `~/.ssh` read through `Monitor` used to pass); the sandbox notice follows
+  them. `ws-runtime-gate` (both events) and `mcp-pin-gate` are registered with `onFailure: "block"`, so a timeout or a
+  crash holds the call instead of letting it through. `install.sh --managed` also installs a root-owned
+  `ws-runtime-gate.sh` (emergency stop and hard budgets); `audit.sh` stays out of the managed policy on purpose (a
+  second copy would write every audit line twice). Run `bash install.sh --managed` again if you use it, and restart
+  Claude in every tab (`tmux-claude-restart --all`).
+- Sandbox against project settings (WS-AI-003, WS-AI-014). At `normal` a repository could set `sandbox.enabled: false`
+  or add `excludedCommands`, and an approved `./test.sh` then read `~/.ssh`: `normal-adds.json` now sets the sandbox
+  on, `allowUnsandboxedCommands: false` and `failIfUnavailable: true`, which makes the sandbox admin-required, so
+  Claude Code ignores what a repository does to loosen it (the generated profile keeps this even when
+  `normal-adds.json` is broken). **Breaking for `full`** ([ADR 0032](docs/adr/0032-full-level-without-project-settings-or-mcp.md)):
+  it starts with `--setting-sources local --strict-mcp-config`, so the repository's `.claude/settings.json` (hooks,
+  `env`, permissions) and `.mcp.json` are not loaded, and no MCP server runs there, MemPalace, recall and the Azure
+  MCP included; switch to `normal` when you need one. A repository that tracks `.claude/settings.local.json` gets a
+  warning. The guard hard-protects the project's own `.claude/settings.json`, `.claude/settings.local.json`,
+  `.claude/hooks`, agents, commands, skills and `.mcp.json`, from the session's folder and from the repository root,
+  against file tools and shell writes alike: change them yourself, in a plain shell.
+- Leaks that cost nothing to close. The Azure MCP sent usage telemetry to Microsoft: `AZURE_MCP_COLLECT_TELEMETRY`
+  and `AZURE_MCP_COLLECT_TELEMETRY_MICROSOFT` are now `false` (run `bash install.sh --mcp-refresh` to re-register it).
+  The MemPalace palace (`%UserProfile%\.mempalace`, `~/.mempalace`, `~/.local/share/mempalace`) is denied to sandboxed
+  reads, the Read tool and the guard; the MemPalace MCP server and hooks run outside them and keep working.
+  `ws-profile setup` (run by every install) copied all of work's MCP servers, with their tokens, and every project
+  entry into each profile: it now copies only the kit's own servers and the trust of the profile's pinned folders, and
+  removes what earlier versions copied (an entry still identical to work's); `ws-profile audit` (and `ws-audit`) fails
+  a profile with MCP servers that are not the kit's. Claude reads your Obsidian vault with the new `obsidian-ro`,
+  which runs only the CLI's read-only verbs without asking; the plain `obsidian` now asks every time (`command`,
+  `web`, `eval`, `create` or `plugins:restrict off` used to run unasked, on the Windows side). The guard blocks
+  `git commit|merge|am` with `-n` in any short-option cluster (`-n`, `-nm`, `-anm`) and `--no-verify` or any
+  abbreviation of it (`--no-v…`) on every git verb, and no longer blocks reading the gate's settings
+  (`git config --get core.hooksPath`; the `deny` rule on that key still refuses it at the permission layer). The
+  pre-push gate runs gitleaks over every pushed commit range, so a commit made with `-n` is scanned anyway; without
+  gitleaks the push is blocked as the commit is (`ws.gate.allowNoGitleaks` is the logged opt-out). `Ctrl+b H` put
+  the session and tab names into a shell command, so a tab named `x$(cmd)y` ran `cmd` when you turned the log on:
+  `tmux-logs --pane-log` now builds the file name from cleaned names, and the right-click tab menu passes the tab name
+  escaped (`##W`); `tests/menu-escaping.sh` now scans every tmux file and the long forms of the names.
+- Messages from your other Claude sessions ([ADR 0033](docs/adr/0033-cross-session-messages-held-or-refused.md)).
+  Any session could message any tab and the message reached Claude, across organisations and levels included. In
+  solo, which runs unattended, each message is now **held** (`crossSessionInbound: hold`): a notice you read with
+  Ctrl+O, not delivered to Claude. `normal` and `bare` keep accepting them, so your own work sessions still coordinate.
+  `full` refuses them. A custom profile's tab refuses them and has `SendMessage` and
+  `ListAgents` denied, so it can neither be steered by nor write to another organisation's session (its subagents
+  still run but cannot be messaged or resumed); `claude-resume` does not start such a tab without that copy. Change
+  normal, solo and bare with `~/.config/claude-levels/inbound` (`hold`, `accept`, `refuse` or `default`) in a plain
+  shell. `ws-audit` checks the levels, the user settings and every custom profile's copy.
+- Telemetry privacy (WS-SEC-012). The local OpenTelemetry collector stored `<private>…</private>` text verbatim in
+  `user_prompt` events: it now stores `[private]`, with the MemPalace filter's rule (any case, across lines, an
+  unclosed span to the end). Its secret patterns were a weaker copy of `ws-redact`'s and missed passwords in JSON,
+  quoted credentials in tool parameters, JWTs, Azure AD secrets and project keys: it now uses one pattern per
+  `ws-redact` rule (a test keeps the two in step), looks inside JSON parameters and input after decoding them, and
+  masks a JSON field named as a secret whole. With `WS_OTEL_CONTENT=0` the labels it keeps are masked too.
+  `OTEL_LOG_TOOL_CONTENT` is off in `settings.json`: the collector dropped tool output anyway. Restart Claude in every
+  tab and the collector (`ws-otel stop; ws-otel start`); what is already on disk is not rewritten.
+- The Azure MCP server starts read-only ([ADR 0034](docs/adr/0034-azure-mcp-read-only-by-default.md)): `azmcp server
+  start --read-only` (the flag of the pinned 4.0.0-beta.9), so it lists, reads, advises and prices but refuses every
+  write, whatever prompt is approved. `ws-settings azure-mcp write` (Menu → Settings → `m`, confirmed; refused inside
+  Claude, audited) lets it write, and `readonly` goes back; the choice is re-registered at once, kept for
+  `install.sh` in `~/.config/ws-mcp/overrides.json`, and applies from the server's next start (`/mcp` → Reconnect).
+  Run `bash install.sh --mcp-refresh` to re-register it, and reinstall the managed MCP allow list if you use it.
+
 ## [4.0.0] - 2026-11-26
 
 This release hardens the agent against the gaps of the AI and security assessment in `docs/compliance/`. Several

@@ -20,10 +20,12 @@ mkdir -p "$HOME/.local/bin"
 GATE="$ROOT/files/home/.local/bin/ws-gate"
 git config --global user.name ci; git config --global user.email ci@example.invalid; git config --global init.defaultBranch main
 
-# A PATH with what the gate needs and no scanner; another with simulated osv-scanner and checkov.
+# A PATH with what the gate needs and no scanner but a clean gitleaks (the push-time secret scan is mandatory and has
+# its own suite, gate-secret-scan.sh); another with simulated osv-scanner and checkov.
 NB="$T/none"; mkdir -p "$NB"
 for c in bash sh env git cat grep sed awk stat date mkdir head tail find sort cut jq dirname basename rm mktemp tr wc ln \
          printf id uname xargs; do p="$(command -v "$c")" && [[ "$p" == /* ]] && ln -sf "$p" "$NB/$c"; done
+printf '#!/bin/sh\nexit 0\n' > "$NB/gitleaks"; chmod 755 "$NB/gitleaks"
 SB="$T/scanners"; mkdir -p "$SB"; cp -a "$NB/." "$SB/"
 printf '#!/bin/sh\necho "{\\"results\\":[]}"\n' > "$SB/osv-scanner"
 printf '#!/bin/sh\necho "Passed checks: 1, Failed checks: 0"\n' > "$SB/checkov"
