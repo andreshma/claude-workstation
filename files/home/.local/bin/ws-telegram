@@ -736,6 +736,38 @@ run_paths_ok() {
   return 0
 }
 
+#######################################
+# Client tabs (owner decision D6, ADR 0035). A tab with a custom profile (WS_PROFILE other than work or personal,
+# see ws-profile.sh: a client's organisation, tenant and credentials) gets minimal Telegram messages: the tab's name
+# and the kind of tool, never the screen, Claude's answer, the commands it proposes or the dialog's option texts.
+# Approving works the same, with the PIN when the dialog is risky (judged on the PC, from the screen). A custom
+# profile is seen in the tab's @cprofile (set by tmux-state.sh) and, called from the tab's own hooks (notify, ask;
+# second argument «env»), in this process's WS_PROFILE and CLAUDE_CONFIG_DIR: any of them is enough (fails closed).
+# Arguments: pane or window, [env]. Returns: 0 if the tab gets minimal messages.
+#######################################
+custom_profile() { [[ -n "$1" && "$1" != work && "$1" != personal ]]; }
+tab_minimal() {
+  if [[ -n "$1" && "$1" != popup:* ]] && custom_profile "$(tmux show -wqv -t "$1" @cprofile 2>/dev/null)"; then return 0; fi
+  [[ "${2:-}" == env ]] || return 1
+  custom_profile "${WS_PROFILE:-}" || [[ "${CLAUDE_CONFIG_DIR:-}" == "$HOME/.claude-profiles/"* ]]
+}
+# tool_kind <notification text> [screen] — what a permission dialog is for, in one or two words: Bash, Edit,
+# WebFetch…, "an MCP tool" (never its server or tool name, which may name the client) or "a tool".
+tool_kind() {
+  local t; t="$(grep -oE 'permission to use [A-Za-z_][A-Za-z0-9_]*' <<<"$1" | head -1)"; t="${t##* }"
+  case "$t" in
+    mcp__*) echo "an MCP tool"; return ;;
+    Bash|Edit|Write|MultiEdit|NotebookEdit|Read|WebFetch|WebSearch|Glob|Grep|Task|Agent|Skill) echo "$t"; return ;;
+  esac
+  case "$(tail -n 25 <<<"${2:-}")" in
+    *"(MCP)"*) echo "an MCP tool" ;;
+    *"Bash command"*) echo Bash ;;
+    *"Edit file"*|*"Create file"*) echo Edit ;;
+    *Fetch*) echo WebFetch ;;
+    *) echo "a tool" ;;
+  esac
+}
+
 # Persistent allows in a permission dialog ("Yes, and don't ask again …", "allow all edits during this session"):
 # never offered from the phone. An approving option is any that does not start with No / Cancel / Reject / Deny.
 PERSISTENT_RE="don'?t ask again|do not ask again|don.t ask again|always allow|allow all|during this session|for this session|for the session|and remember|no (vuelvas|volver) a preguntar|no preguntar (de nuevo|otra vez)|permitir siempre|siempre"
@@ -826,11 +858,13 @@ notify() {
        || { [[ -x "$HOME/.claude/hooks/tmux-state.sh" ]] && "$HOME/.claude/hooks/tmux-state.sh" --asks /nonexistent "$(tail -c 2000 <<<"$src")"; }; then
     cls=blocked
   else cls=info; fi
+  local minimal=false; tab_minimal "$tp" env && minimal=true   # a client tab (D6): no screen, no text
   dest="$(route "$cls")"
   if [[ "$dest" != now ]]; then   # nothing is sent now: one line for the digest, with no conversation text
     [[ "$kind" == wait ]] && drop_pane_codes "$p"
     if [[ "$dest" == digest ]]; then
-      if [[ "$kind" == wait ]]; then digest_add wait "$p" "⏸ waited for your approval: $(head -1 <<<"$body" | cut -c1-70)"
+      if [[ "$kind" == wait && "$minimal" == true ]]; then digest_add wait "$p" "⏸ waited for your approval: $(tool_kind "$body")"
+      elif [[ "$kind" == wait ]]; then digest_add wait "$p" "⏸ waited for your approval: $(head -1 <<<"$body" | cut -c1-70)"
       elif [[ "$kind" == alert ]]; then digest_add alert "$p" "🔔 $(head -1 <<<"$body" | cut -c1-80)"   # tmux-watch's own text
       elif [[ "$cls" == blocked ]]; then digest_add question "$p" "👉 asked you something"
       elif [[ "$body" =~ ^(Finished in [0-9]+m [0-9]+s) ]]; then digest_add "done" "$p" "✔ ${BASH_REMATCH[1],}"
@@ -844,32 +878,35 @@ notify() {
   [[ "$kind" == "done" ]] && text_enabled && tail -c 600 <<<"$src" | grep -qE -- "$(open_question_re)" && is_open=true
   title="Claude · $(tmux display -p -t "$tp" '#{window_index} #{window_name}' 2>/dev/null)"
   [[ "$p" == popup:* ]] && title+=" (floating window)"
+  local dh sig; dh="$(fingerprint "$p" "")"; sig="$(pane_sig "$p")"
   if [[ "$kind" == wait ]]; then
     sleep 0.8   # let the dialog finish drawing
-    scr="$(screen "$p")"; ops="$(options <<<"$scr")"
+    scr="$(screen "$p")"; ops="$(options <<<"$scr")"; dh="$(dialog_hash "$p" "$scr")"
     { [[ "$(approve_mode)" == pin ]] || dialog_risky "$scr"; } && risky=true
-    text="$title"$'\n'"$body"$'\n\n'"$(tail -n 18 <<<"$scr" | redact | cut -c1-200)"
+    if [[ "$minimal" == true ]]; then text="$title"$'\n'"🔒 Approval needed: $(tool_kind "$body" "$scr") (client profile: the screen is not sent)."
+    else text="$title"$'\n'"$body"$'\n\n'"$(tail -n 18 <<<"$scr" | redact | cut -c1-200)"; fi
+  elif [[ "$minimal" == true ]]; then
+    text="$title"$'\n'"🔒 $([[ "$cls" == blocked ]] && echo "Claude is waiting for you" || echo "Claude finished a turn") (client profile: no text is sent)."
   else
     text="$title"$'\n'"$(redact <<<"$body")"
   fi
   text="${text:0:3500}"
-  h="$(fingerprint "$p" "$text")"
+  h="$(fingerprint "$p" "$text|$dh")"   # with the dialog's hash: two different dialogs never look like a repeat
   mkdir -p "$ST/outbox" "$ST/recent" && chmod 700 "$ST"
   # Same notification in the same pane within < 60 s: do not repeat.
   if [[ -f "$ST/recent/$h" ]] && (( $(date +%s) - $(stat -c %Y "$ST/recent/$h") < 60 )); then return 0; fi
   : > "$ST/recent/$h"
-  local dh sig; dh="$(fingerprint "$p" "")"; sig="$(pane_sig "$p")"
-  if [[ "$kind" == wait ]]; then drop_pane_codes "$p"; dh="$(dialog_hash "$p" "$scr")"; fi
+  [[ "$kind" == wait ]] && drop_pane_codes "$p"
   f="$ST/outbox/$(date +%s%N).json"
   jq -nc --arg kind "$kind" --arg p "$p" --arg t "$text" --arg o "$ops" --arg h "$dh" --argjson oq "$is_open" \
-     --argjson risky "$risky" --arg pre "$PERSISTENT_RE" --arg sig "$sig" \
-     '{type: $kind, pane: $p, text: $t, hash: $h, open: $oq, risky: $risky, sig: $sig,
+     --argjson risky "$risky" --arg pre "$PERSISTENT_RE" --arg sig "$sig" --argjson min "$minimal" \
+     '{type: $kind, pane: $p, text: $t, hash: $h, open: $oq, risky: $risky, sig: $sig, minimal: $min,
        options: ($o | split("\n") | map(select(length > 0) | split("\t") | {n: .[0], t: .[1]}
                  | .p = (.t | test($pre; "i")) | .a = ((.t | test("^\\s*(no|cancel|reject|deny)(\\W|$)"; "i")) | not)))}' > "$f.tmp" && mv "$f.tmp" "$f"
   log_event notice "$kind $p"
   # Each `!` command Claude asks you for, in its own message (easy to copy) with ▶ Run if it is safe.
   # A command that changes when redacted (it carried a secret) is sent as dangerous: no button.
-  if [[ "$kind" == "done" ]]; then
+  if [[ "$kind" == "done" && "$minimal" == false ]]; then   # a client tab's commands stay on the PC (D6)
     local c redacted i=0 danger hc
     while IFS= read -r c; do
       [[ -n "$c" ]] || continue
@@ -973,7 +1010,9 @@ ask() {
   [[ "$4" =~ /ws-routing/remote-[0-9]+$ ]] || return 1
   IFS=';' read -ra pairs <<<"$3"
   for pair in "${pairs[@]}"; do [[ "$pair" =~ ^[snx]= ]] && ops+="${pair%%=*}"$'\t'"${pair#*=}"$'\n'; done
-  text="Claude · $(tmux display -p -t "$p" '#{window_index} #{window_name}' 2>/dev/null)"$'\n'"$(redact <<<"$text")"
+  if tab_minimal "$p" env; then text="🔒 Model routing question (client profile: the prompt is not sent)."   # D6
+  else text="$(redact <<<"$text")"; fi
+  text="Claude · $(tmux display -p -t "$p" '#{window_index} #{window_name}' 2>/dev/null)"$'\n'"$text"
   mkdir -p "$ST/outbox" && chmod 700 "$ST"
   f="$ST/outbox/$(date +%s%N).json"
   jq -nc --arg p "$p" --arg t "${text:0:3500}" --arg o "$ops" --arg a "$4" \
@@ -1015,8 +1054,10 @@ send_pending() {
     if [[ "$(jq -r '.type // ""' <<<"$j")" =~ ^(alert|digest)$ ]]; then send_alert "$f" "$j"; continue; fi
     nonce="$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     # Persistent allows are left out; approving a risky dialog is marked 🔐 (it asks for the PIN).
-    kb="$(jq -c --arg c "$nonce" '(.risky // false) as $r | [.options[] | select((.p // false) | not)
-             | [{text: ((if $r and (.a // false) then "🔐 " else "" end) + "\(.n) · " + (.t[0:40])), callback_data: "\($c):\(.n)"}]]
+    # A client tab (D6): the buttons say only Yes or No, never the option's text.
+    kb="$(jq -c --arg c "$nonce" '(.risky // false) as $r | (.minimal // false) as $m | [.options[] | select((.p // false) | not)
+             | [{text: ((if $r and (.a // false) then "🔐 " else "" end) + "\(.n) · "
+                        + (if $m then (if (.a // false) then "Yes" else "No" end) else .t[0:40] end)), callback_data: "\($c):\(.n)"}]]
            + (if (.options | length) > 0 and .type != "ask" then [[{text: "⎋ Cancel", callback_data: "\($c):esc"}]] else [] end)' <<<"$j")"
     local tx oq; tx="$(jq -r .text <<<"$j")"; oq="$(jq -r '.open // false' <<<"$j")"
     [[ "$(jq -r '[.options[]? | select(.p // false)] | length' <<<"$j")" != 0 ]] && tx+=$'\n\n'"\"Don't ask again\" is answered only on the PC."
@@ -1031,7 +1072,7 @@ send_pending() {
       fi
       if [[ "$kb" != "[]" ]]; then
         mkdir -p "$ST/pending"
-        jq -c --arg m "$mid" --argjson v "$(( $(date +%s) + EXPIRES ))" '{pane, hash, options, text, file: (.file // ""), risky: (.risky // false), mid: $m, expires: $v}' <<<"$j" > "$ST/pending/$nonce.json"
+        jq -c --arg m "$mid" --argjson v "$(( $(date +%s) + EXPIRES ))" '{pane, hash, options, text, file: (.file // ""), risky: (.risky // false), minimal: (.minimal // false), mid: $m, expires: $v}' <<<"$j" > "$ST/pending/$nonce.json"
       fi
       remember_message "$mid" "$j"; rm -f "$f"; log_event sent "$mid"
     else
@@ -1186,6 +1227,7 @@ digest_detail() {   # pending digest JSON, choice dN → metadata of that tab (n
   t="$("$HOME/.local/bin/tmux-summary" --text "$w" 2>/dev/null | grep -E '^ (Branch|Claude|Conversation) |^ [^ ].*   /|What we are doing' \
         | sed -E 's/^ +//; s/ +\(first request of the conversation\)//' | head -6)"
   [[ -n "$t" ]] || t="No details: the tab is gone or has no Claude."
+  tab_minimal "$w" && t="Client profile: its details stay on the PC."   # D6
   tg sendMessage "$(jq -nc --arg c "$CHAT" --arg m "$mid" --arg t "🔎 $name"$'\n'"$(redact <<<"$t" | cut -c1-300)" \
      '{chat_id: $c, text: $t, reply_parameters: {message_id: ($m | tonumber), allow_sending_without_reply: true}}')" >/dev/null
   log_event digest_detail "$w"
@@ -1283,9 +1325,10 @@ check_alerts() {
     if (( ! busy )); then
       line="$(tail -n 15 <<<"$scr" | grep -iE 'usage limit|limit reached|resets? (at|in) |API Error|Overloaded|rate[ _-]?limit|Credit balance|quota' | tail -1 | sed 's/^[[:space:]│⎿]*//' | cut -c1-160)"
       if [[ -n "$line" ]] && alert_rl "error-${p#%}" 30 && alert_rl "error-${p#%}-$(md5sum <<<"$line" | cut -c1-8)" "$dd"; then
+        local said; said="$(redact <<<"$line")"; tab_minimal "$p" && said="see the tab on the PC (client profile)"   # D6
         if grep -qiE 'limit|resets?|quota|Credit' <<<"$line"; then
-          alert "⛔ Claude stopped in $name: $(redact <<<"$line")" "p=🔁 Switch this tab to the other account" "$p" blocked
-        else alert "⛔ Claude error in $name: $(redact <<<"$line")" "" "$p" blocked; fi
+          alert "⛔ Claude stopped in $name: $said" "p=🔁 Switch this tab to the other account" "$p" blocked
+        else alert "⛔ Claude error in $name: $said" "" "$p" blocked; fi
       fi
     fi
     # 3. Stalled: working and not writing to its transcript (or its subagents') for more than N min
@@ -1447,7 +1490,8 @@ daily_summary() {
   t+=$'\n'"Tabs:"
   while IFS=$'\t' read -r p w name dir; do
     [[ -n "$p" ]] || continue
-    l="$("$HOME/.local/bin/tmux-summary" --text "$w" 2>/dev/null | grep -E '^[[:space:]]*(▶|Claude:)' | head -2 | cut -c1-140)"
+    if tab_minimal "$p"; then l="(client profile: details stay on the PC)"   # D6
+    else l="$("$HOME/.local/bin/tmux-summary" --text "$w" 2>/dev/null | grep -E '^[[:space:]]*(▶|Claude:)' | head -2 | cut -c1-140)"; fi
     t+=$'\n'"• $name · $(tmux show -wqv -t "$w" @cs 2>/dev/null)"$'\n'"$(redact <<<"$l")"
   done < <(claude_panes)
   alert "$t" "" "" direct
@@ -1526,10 +1570,16 @@ handle_button() {
   fi
   local dec; dec="$(decision "$choice" "${label:-}")"
   if [[ "$choice" == esc ]]; then send_key "$p" Escape; label="Cancel"
-  else send_key "$p" "$choice"; label="$choice · $label"; fi
+  else send_key "$p" "$choice"; label="$choice · $(shown_label "$j" "$label")"; fi
   answer_cb "$id" "Sent: $label"
   close_msg "$(jq -r .mid <<<"$j")" "$(jq -r .text <<<"$j")" "✔ You answered: $label ($(date +%H:%M))"
   log_event reply "$p $choice"; audit_tg "reply $p $choice $dec"
+}
+
+# shown_label <pending JSON> <option text> — the option as the phone may show it: Yes or No in a client tab (D6).
+shown_label() {
+  if [[ "$(jq -r '.minimal // false' <<<"$1")" == true ]]; then is_approval "$2" && echo Yes || echo No
+  else printf '%s' "$2"; fi
 }
 
 #######################################
@@ -1586,7 +1636,7 @@ approve_now() {
     outcome "↺ PIN accepted, but the screen changed: nothing was sent"; log_event changed "$p"; return
   fi
   send_key "$p" "$choice"
-  outcome "✔ PIN accepted: approved $choice · $label ($(date +%H:%M))"
+  outcome "✔ PIN accepted: approved $choice · $(shown_label "$j" "$label") ($(date +%H:%M))"
   log_event reply "$p $choice pin"; audit_tg "reply $p $choice approve pin"
 }
 

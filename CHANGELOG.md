@@ -58,6 +58,14 @@ All notable changes to this project are documented here. The format is based on
   `head`, `tail`, `grep`, `wc`… and the Read, Grep and Glob tools), treats `<>` as a write, refuses a listed log that
   is a link or has more than one hard link, and blocks Grep or Glob searches rooted at or above the palace. The
   settings test now matches the Read rules with gitignore semantics.
+### Changed
+
+- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0035).** In a tab with a custom profile
+  (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
+  kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
+  only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
+  daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
+  unchanged.
 
 ## [4.1.0] - 2026-11-30
 

@@ -1165,6 +1165,11 @@ While the emergency stop is on, buttons, ▶ Run, PINs and text replies do nothi
 from the phone are refused and the answer says why. Other switches in `~/.config/ws-telegram/settings`: `anomaly`,
 `anomaly_n`, `anomaly_min`, `prompts`, `prompts_rate`, `context_pct`, `limit_pct`, `dedup_hours`, `remind_min`.
 
+**Client tabs (ADR 0035).** In a tab with a custom profile (anything but `work` and `personal`, see
+[Accounts and profiles](#10-accounts-and-profiles)), Telegram gets only the tab's name and the kind of tool
+("🔒 Approval needed: Bash", "an MCP tool"): no screen text, no answer, no proposed command, and the buttons say only
+"Yes" or "No". Approving works as in other tabs, with the PIN for risky dialogs. Work and personal tabs are unchanged.
+
 See the [threat model](THREAT_MODEL.md#telegram-remote-control) for what this channel does and does not protect.
 
 ## 14. Appearance and screensaver

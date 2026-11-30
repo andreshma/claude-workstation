@@ -14,7 +14,7 @@ PASS=0 FAIL=0
 check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); echo "  ok   $d"; else FAIL=$((FAIL+1)); echo "  FAIL $d"; fi; }
 not()   { ! "$@"; }
 W="$ROOT/files/home/.local/bin/ws-telegram"
-export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE
+export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE WS_PROFILE CLAUDE_CONFIG_DIR
 cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"   # the kit's ask rules and excluded commands
 printf 'chat_id=42\nbot=test_bot\n' > "$G/cfg/config"
 
@@ -25,7 +25,7 @@ case "$1" in
   capture-pane) cat "$G/screen" 2>/dev/null ;;
   send-keys) shift; while (( $# )); do [[ "$1" == -t ]] && { shift 2; continue; }; [[ "$1" == -l ]] && { shift; continue; }; printf '%s\n' "$1" >> "$G/keys"; shift; done ;;
   display|display-message) if [[ "$*" == *pane_current_command* ]]; then echo claude; elif [[ "$*" == *pane_current_path* ]]; then cat "$G/cwd"; else echo "1 tab"; fi ;;
-  show|show-options) : ;;
+  show|show-options) [[ "$*" == *@cprofile* ]] && cat "$G/profile" 2>/dev/null ;;   # the tab's profile (D6)
   has-session|load-buffer|paste-buffer|list-panes) : ;;
 esac
 exit 0
@@ -168,7 +168,30 @@ echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once
 check "the same dialog with the cursor moved, new output above its rule and a status line below still answers" grep -qx 1 "$G/keys"
 check "the dialog text spans from the top rule to the last option" bash -c "[[ \$(printf 'old\n────────────────────\n Bash command\n   rm x\n ❯ 1. Yes\n   2. No\n hint\n' | HOME='$ROOT/files/home' bash -c 'source <(sed -n \"/^dialog_text() {/,/^}/p\" \"$W\"); dialog_text' | paste -sd'|') == 'Bash command|rm x|1. Yes|2. No' ]]"
 
-echo "6) kit release with a bad signature"
+echo "6) a tab with a custom (client) profile gets minimal messages (D6)"
+reset; echo acme > "$G/profile"; dialog "Bash command" "terraform apply -target=module.acme_billing"
+WS_TELEGRAM_PIN=4821 tg notify wait %1 "Claude needs your permission to use Bash"
+check "the approval names the tab and the tool kind" jq -e '.text | test("Claude · 1 tab") and test("Approval needed: Bash")' "$G"/st/outbox/*.json
+WS_TELEGRAM_PIN=4821 tg service --once
+check "  sent with no screen text, and the buttons say only Yes or No" \
+  bash -c "! grep -q acme_billing '$G/calls' && grep -q '🔐 1 · Yes\"' <(grep '^sendMessage' '$G/calls' | grep inline_keyboard | tail -1) && grep -q '3 · No\"' <(grep '^sendMessage' '$G/calls' | grep inline_keyboard | tail -1)"
+echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once; echo "42 7 4821" > "$G/msg"; WS_TELEGRAM_PIN=4821 tg service --once
+check "  approving with the PIN still works, and no reply shows the dialog" bash -c "grep -qx 1 '$G/keys' && grep -q 'approved 1 · Yes' '$G/calls' && ! grep -q acme_billing '$G/calls'"
+reset; echo acme > "$G/profile"; : > "$G/screen"
+tg notify "done" %2 'Finished in 3m 2s: the acme invoices are fixed. Run `! git status` and tell me.'
+check "a finished turn: no answer text and no proposed command" bash -c "! grep -q invoices '$G'/st/outbox/*.json && ! ls '$G'/st/outbox/*_c*.json && grep -q 'Claude is waiting for you' '$G'/st/outbox/*.json"
+reset; echo acme > "$G/profile"; printf ' Tool use\n   acme-erp - invoices_list (MCP)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n' > "$G/screen"
+WS_TELEGRAM_PIN=4821 tg notify wait %1 "Claude needs your permission to use mcp__acme-erp__invoices_list"
+check "an MCP tool is named only as such (not its server or tool)" bash -c "jq -e '.text | test(\"an MCP tool\")' '$G'/st/outbox/*.json && ! jq -r .text '$G'/st/outbox/*.json | grep -q acme"
+reset; rm -f "$G/profile"; dialog "Bash command" "terraform apply -target=module.acme_billing"
+WS_PROFILE=acme WS_TELEGRAM_PIN=4821 tg notify wait %1 "Claude needs your permission to use Bash"
+check "a custom WS_PROFILE in the tab's own hook is enough (no @cprofile yet)" bash -c "! jq -r .text '$G'/st/outbox/*.json | grep -q acme_billing"
+reset; echo work > "$G/profile"; dialog "Bash command" "terraform apply -target=module.billing"
+WS_TELEGRAM_PIN=4821 tg notify wait %1 "Claude needs your permission to use Bash"
+check "work and personal tabs keep the screen tail" bash -c "jq -r .text '$G'/st/outbox/*.json | grep -q module.billing"
+rm -f "$G/profile"
+
+echo "7) kit release with a bad signature"
 for c in ws-kit-update ws-restore-lite ws-telemetry ws-health cmd.exe; do printf '#!/bin/sh\nexit 0\n' > "$G/bin/$c"; done
 printf '#!/bin/sh\necho "Kit release v9.9.9 found, but the signature does not verify: not offered."\nexit 11\n' > "$G/bin/ws-kit-update"
 chmod 755 "$G/bin"/*; reset; printf 'alerts=on\nsummary_hour=99\nbudgets=off\nweekly_day=8\n' > "$G/cfg/settings"

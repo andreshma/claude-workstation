@@ -20,7 +20,7 @@ check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); e
 not()   { ! "$@"; }
 W="$ROOT/files/home/.local/bin/ws-telegram"
 REAL_TMUX="$(command -v tmux)"   # before the simulated tmux goes first in PATH (used only to parse the menu)
-export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE
+export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE WS_PROFILE CLAUDE_CONFIG_DIR
 cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"
 mkdir -p "$HOME/.claude/hooks" "$HOME/.local/lib"; cp "$ROOT/files/home/.claude/hooks/tmux-state.sh" "$HOME/.claude/hooks/"
 cp -a "$ROOT/files/home/.local/lib/ws-lang.sh" "$ROOT/files/home/.local/lib/ws-lang" "$HOME/.local/lib/"   # «waiting for you» detector
@@ -337,6 +337,8 @@ svc
 check "  sent with the buttons in one row" bash -c "grep '^sendMessage' '$G/calls' | grep 'Digest' | jq -R 'sub(\"^sendMessage \"; \"\") | fromjson | .reply_markup.inline_keyboard | length == 1' -r | grep -q true"
 press 100 d1; svc
 check "  🔎 answers with the tab's detail and the button keeps working" bash -c "grep -q '🔎 1 api-work' '$G/calls' && ls '$G'/st/pending/*.json"
+echo acme > "$G/opt/@1/@cprofile"; press 100 d1; svc; rm -f "$G/opt/@1/@cprofile"
+check "  🔎 of a client tab keeps its details on the PC (D6)" grep -q 'Client profile: its details stay on the PC' "$G/calls"
 rm -f "$G"/st/outbox/*; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; tg digest tick
 check "no change since the last digest: nothing is sent" bash -c "! ls '$G'/st/outbox/*.json && grep -q digest_unchanged '$G'/log/*.jsonl"
 echo thinking > "$G/opt/@2/@cphase"; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; tg digest tick

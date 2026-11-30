@@ -680,6 +680,9 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   `ws-telegram digest now`). Buttons: `/compact` and switch account; a digest has a 🔎 button per tab.
 - **Turn off:** Menu → "Workstation" → "Telegram" → "Notifications", or `ws-telegram off` (security alerts stop too;
   `ws-telegram notify off` keeps only the security alerts).
+- **A notification says "🔒 … (client profile)" and shows nothing:** that tab runs a custom profile (ADR 0035, the
+  owner's decision D6): only the tab's name and the tool kind leave the PC. Approve with the buttons (the PIN for
+  risky dialogs) or look at the tab on the PC. `ws-profile` shows the tab's profile.
 - **Lost phone or compromised Telegram account:** `ws-telegram forget` and, in @BotFather, `/revoke` the bot. Without
   the token, nobody can send keys to your tabs.
 

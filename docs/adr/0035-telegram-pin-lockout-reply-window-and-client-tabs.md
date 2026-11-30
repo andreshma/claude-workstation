@@ -17,6 +17,12 @@ The same review (T3, confirmed) pasted a text reply into a tab where Claude no l
 typed into the shell. A reply was accepted for 15 minutes after an open question and for 1 hour after any
 notification of the tab, with no check of what ran in the tab by then.
 
+The owner decided (D6, 2026-11-30) that tabs with a client's profile send nothing of the screen to Telegram. A
+custom profile ([0021](0021-per-tab-profiles.md)) holds a client's organisation, tenant and credentials; until now its
+notifications carried the last 18 lines of the screen (the command, the file, the diff), Claude's answer and the
+commands it proposed, all stored by a third party (the Bot API) after redaction, which catches secrets but not
+client data.
+
 ## Decision drivers
 
 - A guess limit that nothing on the phone side resets (OWASP ASVS V2.2.1, anti-automation).
@@ -25,6 +31,7 @@ notification of the tab, with no check of what ran in the tab by then.
 - Claude must not be able to undo it: the marker lives in `~/.config/ws-telegram`, which the guard and the deny rules
   protect, and the guard blocks every `ws-telegram` subcommand but `status`.
 - Existing 4- and 5-digit PINs must keep working after the update.
+- Client data stays on the PC; approving from the phone keeps working (D6).
 
 ## Considered options
 
@@ -35,9 +42,15 @@ notification of the tab, with no check of what ran in the tab by then.
 - **C. Lock only the PIN (approvals and ▶ Run refused) and keep notifications.** Less disruptive, but the channel
   keeps answering someone who is guessing, and two states of "on" are harder to reason about.
 
+For client tabs (D6):
+
+- **D. Minimal messages: the tab and the tool kind, approvals still possible.** No client data leaves; the owner can
+  still unblock a tab from the phone. Costs approving without seeing the command.
+- **E. No Telegram in client tabs at all.** Nothing leaves, but a dialog waits for the owner at the PC.
+
 ## Decision
 
-Option A, plus 6-digit PINs.
+Option A, plus 6-digit PINs and the text-reply checks; for client tabs, option D (the owner's decision D6).
 
 - Every wrong PIN (risky approval, ▶ Run or text reply) adds a line to `~/.local/state/ws-telegram/pin-fails-24h`.
   A right PIN and the existing 3-in-1-h cancel leave it alone. The 5th line within 24 h writes
@@ -51,6 +64,13 @@ Option A, plus 6-digit PINs.
 - Text replies: accepted for 10 minutes after the notification they answer, and pasted only if the tab is the same
   (pane id, the pid of its shell and its window, stored with the notification), Claude still runs in it (the check
   ▶ Run already made) and it is not working again. Each refusal says why; nothing is pasted.
+- Client tabs (D6): a tab whose profile is not `work` or `personal` (its `@cprofile`, or, from the tab's own hooks,
+  `WS_PROFILE` or a `CLAUDE_CONFIG_DIR` under `~/.claude-profiles`; any of them is enough) gets minimal messages.
+  An approval request names the tab and the kind of tool (Bash, Edit, WebFetch, «an MCP tool», never the MCP
+  server's or tool's name); a finished turn says only that it finished or waits for you; no screen text, no answer,
+  no proposed command (so no ▶ Run), and the buttons say only «Yes» or «No». Risky dialogs are still judged on the PC
+  from the screen, so approving asks for the PIN exactly as in other tabs. The routing question, the digest's 🔎
+  details, the daily summary and the «Claude stopped» alert leave that tab's text out too.
 
 ## Consequences
 
@@ -62,3 +82,6 @@ Option A, plus 6-digit PINs.
 - Positive: a text reply can no longer reach a shell or a Claude started later in the same pane.
 - Negative: a reply written more than 10 minutes after the notification, or after the tab was restarted with a new
   shell, is refused and has to be typed on the PC.
+- Positive: no client screen, answer or command leaves the PC through Telegram.
+- Negative: in a client tab the owner approves from the phone without seeing what; the risky-dialog PIN still
+  applies, and `ws-telegram approve pin` makes every approval ask for it.

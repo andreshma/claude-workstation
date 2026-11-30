@@ -15,7 +15,7 @@ check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); e
 not()   { ! "$@"; }
 W="$ROOT/files/home/.local/bin/ws-telegram"
 export HOME="$T/home" G="$T/g" CLAUDE_AUDIT_DIR="$T/audit" CLAUDE_AUDIT_ANCHORS="$T/anchors.txt"
-mkdir -p "$HOME/.claude/hooks" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE
+mkdir -p "$HOME/.claude/hooks" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE WS_PROFILE CLAUDE_CONFIG_DIR
 cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"
 cp "$ROOT/files/home/.claude/hooks/audit.sh" "$HOME/.claude/hooks/audit.sh"; chmod 755 "$HOME/.claude/hooks/audit.sh"
 printf 'chat_id=42\nbot=test_bot\n' > "$G/cfg/config"
