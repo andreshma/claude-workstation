@@ -885,8 +885,8 @@ generated profile that adds or removes permissions on top of it
 
 | Level | Menu key | What changes |
 |---|---|---|
-| Full (`full`) 🔒 | `c` | Sandbox on with no way out: no unsandboxed commands and no excluded commands, so `az`, `gh`, `git push`, `kubectl` and similar run inside the sandbox, without network or credentials, and mostly fail. Sandboxed commands read only the tab's project. All kit rules stay |
-| Normal (`normal`) | `n` | The strict base plus what `~/.config/claude-levels/normal-adds.json` adds: the commands excluded from the sandbox that need network and credentials (`az`, `gh`, `git push`, `terraform`, `kubectl`…). Every kit launcher, `claude-resume` and a restored tab start here |
+| Full (`full`) 🔒 | `c` | For a repository you do not trust. Sandbox on with no way out: no unsandboxed commands and no excluded commands, so `az`, `gh`, `git push`, `kubectl` and similar run inside the sandbox, without network or credentials, and mostly fail. Sandboxed commands read only the tab's project. All kit rules stay. The repository's `.claude/settings.json` (its hooks, `env`, permissions) and its `.mcp.json` are **not loaded**, and neither is any MCP server: yours (MemPalace, recall, Azure, Learn…), the claude.ai connectors and plugin servers included. Only `.claude/settings.local.json` still loads; a repository that tracks it gets a warning ([ADR 0032](adr/0032-full-level-without-project-settings-or-mcp.md)). Switch to normal when you need an MCP server |
+| Normal (`normal`) | `n` | The strict base plus what `~/.config/claude-levels/normal-adds.json` adds: the commands excluded from the sandbox that need network and credentials (`az`, `gh`, `git push`, `terraform`, `kubectl`…). The sandbox is admin-required: a repository's settings cannot turn it off or exclude more commands from it. Every kit launcher, `claude-resume` and a restored tab start here |
 | Pure (`bare`) 🔓 | `p` | No sandbox and none of the kit's `allow`/`ask` rules: Claude asks as it would without the kit |
 | Solo mode 🤖 | `s` | Claude in `auto` permission mode **inside** the sandbox: commands run without asking one by one, but in bubblewrap and the network allow list, and no command leaves it: `az`, `gh`, `git push`, `kubectl` and the other commands normal excludes run inside the sandbox (without your credentials), and each of them asks you, so the auto-mode classifier never approves one. The other `ask` rules still ask you. It expires after 4 hours. `t` starts it in a new tab and `w` in a new worktree ([ADR 0016](adr/0016-solo-mode-inside-the-sandbox.md), [ADR 0022](adr/0022-solo-mode-without-excluded-commands.md)) |
 
@@ -911,7 +911,10 @@ Settings (`tmux-level default full`).
 In every level, including `bare` and solo mode, the floor stays on: the `deny` rules (credential files, printing
 secrets, bypassing the git gate, the agent's own configuration), `disableBypassPermissionsMode` and the `guard.sh`
 hook, which fails closed (forced pushes, pushes to `main`, `--no-verify`, production changes, secrets written to
-files, writes to settings and hooks). State, traces, notifications and the other gates below also keep working.
+files, writes to settings and hooks, the project's own `.claude` settings, hooks, agents, commands, skills and
+`.mcp.json`), whichever tool runs the command (`Bash`, `Monitor`, `PowerShell`). Every generated profile sets
+`disableAllHooks: false`, so a repository cannot switch the hooks off. State, traces, notifications and the other
+gates below also keep working.
 
 ```bash
 tmux-level full                # current tab

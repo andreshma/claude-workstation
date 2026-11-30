@@ -25,7 +25,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0016](0016-solo-mode-inside-the-sandbox.md) | Solo mode inside the sandbox, with an expiry | Accepted, amended by [0022](0022-solo-mode-without-excluded-commands.md) |
 | [0017](0017-defence-in-depth-for-agent-configuration.md) | Defence in depth for agent configuration and untrusted content | Accepted |
 | [0018](0018-supply-chain-pinning-and-signed-releases.md) | Supply-chain pinning and signed kit releases | Accepted |
-| [0019](0019-strict-base-and-level-profiles.md) | Strict base settings with level profiles and an optional managed drop-in | Accepted, amended by [0028](0028-network-per-level-mcp-egress-and-settings-menu.md) |
+| [0019](0019-strict-base-and-level-profiles.md) | Strict base settings with level profiles and an optional managed drop-in | Accepted, amended by [0028](0028-network-per-level-mcp-egress-and-settings-menu.md) and [0032](0032-full-level-without-project-settings-or-mcp.md) |
 | [0020](0020-agent-scoped-identities.md) | Agent-scoped identities per tab | Accepted, amended by [0021](0021-per-tab-profiles.md) and [0023](0023-git-gate-agent-trailer-and-throwaway-repositories.md) |
 | [0021](0021-per-tab-profiles.md) | Per-tab profiles: Claude organisation, Azure tenant, credentials and memory per tab | Accepted, amended by [0030](0030-aws-credentials-per-profile.md) |
 | [0022](0022-solo-mode-without-excluded-commands.md) | Solo mode keeps every command in the sandbox; network tools are an audited, time-boxed opt-in that asks | Accepted, amended by [0028](0028-network-per-level-mcp-egress-and-settings-menu.md) |
@@ -38,6 +38,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0029](0029-per-tab-resources-and-fixed-width-status-bar.md) | Per-tab resources from one /proc sampler, and a status bar of fixed-width segments | Accepted |
 | [0030](0030-aws-credentials-per-profile.md) | AWS CLI credentials per profile, and the SSO caches that stay shared | Accepted |
 | [0031](0031-finder-work-view-per-project.md) | A «work» view in the finder: one row per project, built from cached data only | Accepted |
+| [0032](0032-full-level-without-project-settings-or-mcp.md) | The full level loads no project settings and no MCP server | Accepted |
 
 Records 0001 to 0007 are not in this repository. Its history mentions 0001 to 0006 only as part of a design
 document that was never part of it, and nothing mentions 0007; the code, the changelog and the other documents do not

@@ -82,6 +82,17 @@ All notable changes to this project are documented here. The format is based on
   `ws-runtime-gate.sh` (emergency stop and hard budgets); `audit.sh` stays out of the managed policy on purpose (a
   second copy would write every audit line twice). Run `bash install.sh --managed` again if you use it, and restart
   Claude in every tab (`tmux-claude-restart --all`).
+- Sandbox against project settings (WS-AI-003, WS-AI-014). At `normal` a repository could set `sandbox.enabled: false`
+  or add `excludedCommands`, and an approved `./test.sh` then read `~/.ssh`: `normal-adds.json` now sets the sandbox
+  on, `allowUnsandboxedCommands: false` and `failIfUnavailable: true`, which makes the sandbox admin-required, so
+  Claude Code ignores what a repository does to loosen it (the generated profile keeps this even when
+  `normal-adds.json` is broken). **Breaking for `full`** ([ADR 0032](docs/adr/0032-full-level-without-project-settings-or-mcp.md)):
+  it starts with `--setting-sources local --strict-mcp-config`, so the repository's `.claude/settings.json` (hooks,
+  `env`, permissions) and `.mcp.json` are not loaded, and no MCP server runs there, MemPalace, recall and the Azure
+  MCP included; switch to `normal` when you need one. A repository that tracks `.claude/settings.local.json` gets a
+  warning. The guard hard-protects the project's own `.claude/settings.json`, `.claude/settings.local.json`,
+  `.claude/hooks`, agents, commands, skills and `.mcp.json`, from the session's folder and from the repository root,
+  against file tools and shell writes alike: change them yourself, in a plain shell.
 
 ## [4.0.0] - 2026-11-26
 

@@ -7,6 +7,8 @@
 #   full      🔒  Claude Code sandbox on and with NO escape hatches (allowUnsandboxedCommands=false, no excluded
 #                commands) + all the kit's rules (allow, ask, deny, guard.sh). az, gh, git push, kubectl… stay
 #                INSIDE the sandbox: with no network or credentials, almost all will fail; that is what «normal» is for.
+#                For repositories you do not trust (ADR-032): the project's .claude/settings.json and .mcp.json are not
+#                loaded (--setting-sources local), and no MCP server at all (--strict-mcp-config), yours included.
 #   normal        your usual configuration: ~/.claude/settings.json (strict: no command leaves the sandbox) plus what
 #                normal ADDS, ~/.config/claude-levels/normal-adds.json (the commands excluded from the sandbox: az, gh,
 #                git push, terraform…), loaded with --settings on top of every source (ADR-013: the base is strict
@@ -20,13 +22,14 @@
 # The profiles are GENERATED every time in ~/.config/claude-levels/ (0600): full.json and bare.json from your
 # ~/.claude/settings.json (always up to date), normal.json from normal-adds.json, and solo.json, solo-net.json and
 # solo-unsandboxed.json (tmux-solo) from ~/.config/claude-solo/settings.json, with normal's excluded commands turned
-# into ask rules (ADR-022). full and bare start with --setting-sources project,local,
+# into ask rules (ADR-022). bare starts with --setting-sources project,local and full with --setting-sources local,
 # so as NOT to load the user settings, and --settings with their profile. It has to be this way because Claude Code
 # MERGES the lists of every source it loads (documented in «Lists merge instead of overriding»): passing an empty
 # list does not remove what another source sets; the only way to remove it is not to load that source (and the
 # same merge is what lets normal ADD its exclusions on top of the user settings). If your Claude has no
-# --setting-sources, full and bare tell you and change nothing. Note: whatever a repo defines in its
-# .claude/settings*.json (excluded commands too) is still added.
+# --setting-sources, full and bare tell you and change nothing. Note: at bare, whatever a repo defines in its
+# .claude/settings*.json is still added; at normal and solo the sandbox is admin-required (allowUnsandboxedCommands
+# false through --settings), so a repo cannot turn it off or exclude commands from it (A2).
 # In «full», besides, sandboxed commands only READ the tab's project: your other repos (the folders in
 # roots.txt) and your Windows documents are left out. If Claude needs to look at another repo, use «normal».
 # Agent identity (WS-AI-026): --agent NAME starts Claude with WS_AGENT=NAME and the az, gh and kubectl credentials
@@ -136,8 +139,12 @@ profile_body() {   # level [settings] [project folder] → JSON, without the flo
           | .sandbox = ((.sandbox // {}) + {enabled: false})' "$s" 2>/dev/null || echo '{}' ;;
     normal)
       # Only what normal adds; Claude Code merges it into the user settings. Unreadable or not an object: nothing
-      # is added (strict), never something half-read.
-      jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}' ;;
+      # is added (strict), never something half-read. Either way the sandbox is on and admin-required (A2):
+      # allowUnsandboxedCommands false passed with --settings makes Claude Code ignore what a repository's settings
+      # do to loosen it (enabled false, excludedCommands, allowedDomains…; code.claude.com/docs/en/sandboxing,
+      # «Repository settings under an admin-required sandbox»).
+      { jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}'; } \
+        | jq '.sandbox = ((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true})' ;;
     solo|solo-net|solo-unsandboxed)
       # Solo mode never self-approves a credentialed network tool (ADR-022, WS-AI-004): every command normal excludes
       # from the sandbox (az, gh, git push, kubectl…) becomes an «ask» rule, which the auto-mode classifier cannot
@@ -222,6 +229,16 @@ fenced() {
   rm -f "$tmp"; echo "tmux-level: could not add the profile fence to $f" >&2; printf '%s\n' "$f"
 }
 
+# tracked_local <folder> — 0 when the folder's repository tracks .claude/settings.local.json (in the folder or at the
+# repository root): a file git ignores by default, so a tracked one came with the repository.
+tracked_local() {
+  local d="${1:-}" top
+  [[ -n "$d" && -d "$d" ]] || return 1
+  top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  git -C "$d" ls-files --error-unmatch -- .claude/settings.local.json >/dev/null 2>&1 \
+    || git -C "$top" ls-files --error-unmatch -- .claude/settings.local.json >/dev/null 2>&1
+}
+
 command_for() {   # level [folder] → Claude command (resumes the folder's conversation, or starts a new one)
   local f="$D/full.json"
   mkdir -p "$D" && chmod 700 "$D"
@@ -232,7 +249,11 @@ command_for() {   # level [folder] → Claude command (resumes the folder's conv
       # With a folder, the profile is specific to that project (it carries its read paths).
       [[ -n "${2:-}" ]] && f="$D/full-$(printf '%s' "$2" | md5sum | cut -c1-12).json"
       profile full "" "${2:-}" > "$f"; chmod 600 "$f"
-      echo "WS_LEVEL=full claude-resume --setting-sources project,local --settings '$f'" ;;
+      # full is for repositories you do not trust (ADR-032): the project's .claude/settings.json (its hooks, env,
+      # permissions) and its .mcp.json, your user MCP servers and plugin servers are not loaded. Only the local file,
+      # which git ignores by default, still is: a repository that tracks it gets a warning.
+      tracked_local "${2:-}" && echo "⚠ full: this repository tracks .claude/settings.local.json, which full still loads: read it first" >&2
+      echo "WS_LEVEL=full claude-resume --setting-sources local --strict-mcp-config --settings '$f'" ;;
     bare)
       has_sources || { echo "✖ Your Claude has no --setting-sources: «bare» cannot remove the user rules" >&2; return 1; }
       profile bare > "$D/bare.json"; chmod 600 "$D/bare.json"
@@ -273,7 +294,7 @@ case "${1:-}" in
                      || { echo "usage: tmux-level --settings-file normal|solo|solo-net|solo-unsandboxed" >&2; exit 2; }
              settings_file "$2"; exit $? ;;
   full|normal|bare|completo|puro) ;;
-  *) sed -n '2,58p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 level="$(canon "$1")"; pane="${2:-$(tmux display -p '#{pane_id}')}"
@@ -283,6 +304,7 @@ win="$(tmux display -p -t "$pane" '#{window_id}')"
 err="$(mktemp)"
 { pre="$(agent_env "$agent" 2>"$err")" && cmd="$(command_for "$level" "$(tmux display -p -t "$pane" '#{pane_current_path}')" 2>"$err")"; } \
   || { tmux display -d 5000 "$(tail -c 300 "$err")"; rm -f "$err"; exit 1; }
+warn_full="$(grep -m1 '^⚠' "$err" 2>/dev/null || true)"   # a warning that does not stop the start (tracked local file)
 rm -f "$err"; cmd="$(profile_prefix "$pane")$pre$cmd"
 
 # Is there a Claude in the pane? (the native binary is named after its version, e.g. 2.1.329)
@@ -313,7 +335,8 @@ d="$(mkdir -p "$HOME/.local/share/ws-telemetry/levels" && echo "$HOME/.local/sha
 jq -nc --arg n "$level" --arg p "$(basename "$(tmux display -p -t "$pane" '#{pane_current_path}')")" \
   '{ts: (now | todate), level: $n, project: $p}' >> "$d/$(date +%F).jsonl" 2>/dev/null || true
 case "$level" in
-  full)     tmux display -d 4000 "🔒 Full protection: sandbox with no escape hatches, reads only this project + the kit's rules" ;;
+  full)     if [[ -n "$warn_full" ]]; then tmux display -d 8000 "$warn_full"
+            else tmux display -d 4000 "🔒 Full protection: sandbox with no escape hatches, reads only this project, no project settings or MCP servers"; fi ;;
   bare)     tmux display -d 4000 "🔓 Pure Claude: no sandbox or kit permissions; the floor stays (deny and guard)" ;;
   normal)   tmux display -d 4000 "Normal protection (your usual configuration)" ;;
 esac

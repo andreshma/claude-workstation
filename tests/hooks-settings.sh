@@ -53,7 +53,11 @@ done
 for f in ws-runtime-gate.sh memory-gate.sh memory-filter.sh; do check "$f is executable" test -x "$HK/$f"; done
 check "the user settings exclude no command from the sandbox (strict base, ADR-013)" jq -e '.sandbox | has("excludedCommands") | not' "$S"
 check "the normal level adds the exclusions (normal-adds.json)" \
-  jq -e '(keys == ["sandbox"]) and (.sandbox | keys == ["excludedCommands"]) and (.sandbox.excludedCommands | index("git push *"))' "$root/files/home/.config/claude-levels/normal-adds.json"
+  jq -e '(keys == ["sandbox"]) and (.sandbox | keys == ["allowUnsandboxedCommands", "enabled", "excludedCommands", "failIfUnavailable"]) and (.sandbox.excludedCommands | index("git push *"))' "$root/files/home/.config/claude-levels/normal-adds.json"
+# A2: at normal the sandbox is admin-required (allowUnsandboxedCommands false through --settings), so a repository's
+# enabled false or excludedCommands are ignored; the generated profile keeps that even when normal-adds.json is broken.
+check "normal-adds.json makes the sandbox on, admin-required and failing closed" \
+  jq -e '.sandbox | .enabled == true and .allowUnsandboxedCommands == false and .failIfUnavailable == true' "$root/files/home/.config/claude-levels/normal-adds.json"
 check "the normal level adds no interpreter, shell or network client" \
   jq -e '[.sandbox.excludedCommands[] | select(test("^(bash|sh|zsh|python3?|node|curl|wget|ssh|env|sudo|docker [*]|docker (run|exec))( |$)"))] | length == 0' "$root/files/home/.config/claude-levels/normal-adds.json"
 # The credential list (guard.sh) and the sandbox's denyRead are one list.
@@ -94,6 +98,14 @@ for l in full normal bare solo solo-net solo-unsandboxed; do
 done
 check "a profile from a broken normal-adds.json still carries the floor" bash -c \
   "HOME='$H/lv' WS_NORMAL_ADDS=/nonexistent bash '$root/files/home/.local/bin/tmux-level' --profile normal | jq -e '.disableAllHooks == false'"
+for v in "" "WS_NORMAL_ADDS=/nonexistent"; do
+  check "the normal profile${v:+ (broken normal-adds.json)} keeps the sandbox admin-required" bash -c \
+    "env HOME='$H/lv' $v bash '$root/files/home/.local/bin/tmux-level' --profile normal | jq -e '.sandbox | .enabled == true and .allowUnsandboxedCommands == false and .failIfUnavailable == true'"
+done
+for l in solo solo-net; do
+  check "the $l profile keeps the sandbox admin-required" bash -c \
+    "HOME='$H/lv' bash '$root/files/home/.local/bin/tmux-level' --profile $l | jq -e '.sandbox | .enabled == true and .allowUnsandboxedCommands == false'"
+done
 check "ws-memory's headless profile sets disableAllHooks false" python3 -I - "$root/files/home/.local/bin/ws-memory" "$H/lv" <<'EOF'
 import importlib.machinery, importlib.util, json, os, sys
 os.environ["HOME"] = sys.argv[2]; os.environ["WS_LEVELS_DIR"] = sys.argv[2] + "/levels"; os.environ.pop("CLAUDE_CONFIG_DIR", None)

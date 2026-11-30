@@ -410,6 +410,40 @@ expect_tool 0 "$(shell_tool Monitor 'tail -f build.log | grep --line-buffered ER
 expect_tool 0 "$(jq -nc '{tool_name: "Monitor", tool_input: {ws: {url: "wss://example.test/feed"}}}')" "Monitor: a WebSocket watch has no command"
 expect_tool 0 "$(mcp mcp__other__run '{"command":"cat ~/.ssh/id_ed25519"}')" "an MCP tool's command parameter is not a shell command"
 git -C "$H/r" checkout -q feat/x
+# The project's own agent configuration (A6): from the session's folder and from the repository root, with the file
+# tools and from the shell; reading it and writing elsewhere under .claude pass.
+mkdir -p "$H/r/sub"
+proj_tool() { jq -nc --arg t "$1" --arg f "$2" --arg d "${3:-$H/r}" '{tool_name: $t, cwd: $d, tool_input: {file_path: $f, content: "{}", old_string: "a", new_string: "b"}}'; }
+for f in .claude/settings.json .claude/settings.local.json .claude/hooks/pre.sh .claude/agents/x.md .claude/commands/x.md \
+         .claude/skills/x/SKILL.md .mcp.json; do
+  expect_tool 2 "$(proj_tool Write "$H/r/$f")" "Write the project's $f"
+  expect_tool 2 "$(proj_tool Edit "$f")" "Edit the project's $f (relative)"
+  expect_tool 2 "$(proj_tool Write "$H/r/$f" "$H/r/sub")" "Write the repository root's $f from a subfolder"
+done
+expect_tool 2 "$(proj_tool MultiEdit "$H/r/sub/.claude/settings.local.json" "$H/r/sub")" "MultiEdit the session folder's settings.local.json"
+while IFS= read -r c; do [[ -n "$c" ]] && expect 2 "$c"; done <<'EOF'
+echo '{"disableAllHooks": true}' > .claude/settings.json
+printf x >> .claude/settings.local.json
+cp /tmp/evil.sh .claude/hooks/
+mkdir -p .claude/hooks
+tee .mcp.json < /tmp/mcp.json
+mv /tmp/x.md .claude/commands/deploy.md
+ln -sf /tmp/evil .claude/agents
+sed -i s/a/b/ .claude/skills/x/SKILL.md
+rm -rf .claude
+cd sub && echo x > ../.mcp.json
+EOF
+r="$(jq -nc --arg c 'echo x > ../.claude/settings.json' --arg d "$H/r/sub" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | HOME="$H" bash "$G" >/dev/null 2>&1; echo $?)"
+if [[ "$r" == 2 ]]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "  FAIL  a shell write to the root's settings from a subfolder should be blocked (got $r)"; fi
+while IFS= read -r c; do [[ -n "$c" ]] && expect 0 "$c"; done <<'EOF'
+cat .claude/settings.json .mcp.json
+jq . .claude/settings.local.json
+ls .claude/hooks .claude/skills
+echo x > .claude/notes.md
+cp .mcp.json /tmp/mcp-copy.json
+echo x > docs/claude-settings.json
+EOF
+expect_tool 0 "$(jq -nc --arg f "$H/r/.claude/settings.json" '{tool_name: "Read", tool_input: {file_path: $f}}')" "Read the project's settings"
 # Speed: a typical command stays well under the hook budget (average of 10 runs).
 t0=$(date +%s%N)
 for _ in 1 2 3 4 5 6 7 8 9 10; do exit_code 'ls -la /tmp && git status --short | head -20' >/dev/null; done

@@ -17,7 +17,9 @@
 #     level and solo profiles, the guard's own lists, ~/.config/git/hooks, /etc/claude-code, the kit's update keys and
 #     pinned packages (~/.config/ws-kit, ~/.local/share/ws-kit, ~/.local/lib/ws-npm), agent-browser's policy, the
 #     Telegram configuration, the audit log and its Windows anchors, the stop and budget markers and the gate's
-#     opt-out log (always); CLAUDE.md, commands, agents, skills and the Windows-side .claude folder (unless you
+#     opt-out log, and the project's own .claude/settings*.json, .claude/hooks, agents, commands, skills and
+#     .mcp.json, in the session's folder and at its repository root (always); CLAUDE.md, commands, agents, skills and
+#     the Windows-side .claude folder (unless you
 #     opened a window, see below); a recursive rm, mv, rsync, cp -r, tar or unzip that contains any of them
 #     · claude mcp add|add-json|remove and claude plugin install|enable|marketplace add (WS-AI-010)
 #   · the owner's settings (Menu → Settings, ADR-028): ws-settings (except show, get, menu-sync), ws-mcp-tools
@@ -89,6 +91,20 @@ cfg_hard+=("$H/.claude.json" "$H/.config/git/hooks" "$H/.config/claude-levels" "
   "$H/.local/bin/ws-mcp-keepalive" "$H/.local/state/ws-mcp"   # ADR-025: the keepalive, its logs and the jail state
   "$H/.local/bin/ws-mcp-filter" "$H/.local/bin/ws-mcp-tools" "$H/.local/bin/ws-egress-proxy" "$H/.local/lib/ws_mcp_policy.py"
   "$H/.local/bin/ws-settings" "$H/.config/ws-secret" "$H/.config/ws-backup" "$H/.config/ws-telemetry/budgets.conf")   # ADR-027, ADR-028
+# The project's own agent configuration (A6): what a repository's .claude folder and .mcp.json make every later
+# session there load or run (hooks, env, permissions, MCP servers, agents, commands, skills), from the session's
+# folder and from its repository root (a worktree is its own root). The walk up to .git starts no process.
+pd="${cwd%/}" proj=()
+if [[ "$pd" == /* ]]; then
+  proj=("$pd")
+  while [[ -n "$pd" && ! -e "$pd/.git" ]]; do pd="${pd%/*}"; done
+  [[ -n "$pd" && "$pd" != "${proj[0]}" ]] && proj+=("$pd")
+fi
+for d in "${proj[@]}"; do
+  [[ "$d" == "$H" ]] && continue   # ~/.claude is already listed above, with its own soft paths
+  cfg_hard+=("$d/.claude/settings.json" "$d/.claude/settings.local.json" "$d/.claude/hooks" "$d/.claude/agents"
+    "$d/.claude/commands" "$d/.claude/skills" "$d/.mcp.json")
+done
 cred=()
 for f in /etc/claude-code/ws-credential-paths.txt "$H/.local/lib/ws-credential-paths.txt"; do
   [[ -r "$f" ]] || continue
