@@ -121,8 +121,15 @@ else
   echo "  skip: bubblewrap cannot create its namespaces here (the jail part)"
 fi
 rm -f "$R/A4-PWNED"
-check "without the jail the scanner still runs outside the repository, with an empty HOME" \
-  bash -c "REPORT='$T/fallback' && export REPORT && $(declare -f push_with); R='$R' BASE='$BASE' GATE='$GATE' T='$T'; push_with '$JB:$PATH' infra/main.tf; grep -q '^cwd=' '$T/fallback' && ! grep -q '^cwd=$R' '$T/fallback' && grep -qx 'home=no' '$T/fallback' && grep -q 'without the jail' '$T/err'"
+REPORT="$T/fallback" push_with "$JB:$PATH" infra/main.tf || true
+# One check per property, and the report and stderr on failure, so a CI-only failure names its cause.
+dump() { printf '       report: %s\n' "$(tr '\n' ' ' < "$T/fallback" 2>/dev/null)"; printf '       stderr: %s\n' "$(tr '\n' ' ' < "$T/err" 2>/dev/null | cut -c1-400)"; }
+f0=$FAIL
+check "without the jail the scanner still runs outside the repository" \
+  bash -c "grep -q '^cwd=' '$T/fallback' && ! grep -qF 'cwd=$R' '$T/fallback'"
+check "  with an empty HOME" grep -qx 'home=no' "$T/fallback"
+check "  and says it runs without the jail" grep -q 'without the jail' "$T/err"
+(( FAIL > f0 )) && dump
 check "  and the kit's config" grep -qF -- "--config-file $HOME/.config/ws-gate/checkov.yaml" "$T/fallback"
 check "clippy no longer runs on pre-push (it builds repository code)" not grep -q 'cargo clippy' "$GATE"
 check "tflint gets the kit's config and runs jailed" bash -c "grep -qF 'scan_jailed tflint' '$GATE' && grep -qF 'targs+=(--config \"\$GATE_CONF/tflint.hcl\")' '$GATE'"
