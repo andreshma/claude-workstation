@@ -95,16 +95,17 @@ mkdir -p "$XDG_RUNTIME_DIR/tmux-branch-$UID"
 k="$(printf '%s|%s' https://github.com/o/pinned.git release/2.0 | md5sum | cut -c1-16)"
 printf 'CI✔ #48✓' > "$XDG_RUNTIME_DIR/tmux-branch-$UID/$k"
 
-# Tabs: group session window path @cphase @cstall @clevel @csolo @cprofile_label @cprofile @cbranch activity @cts @cdet
+# Tabs: group session window path @cphase @cstall level-icon (#{E:@ws_lvl_ico}) @cprofile_label @cprofile @cbranch
+# activity @cts @cdet
 tab() { local IFS=$'\t'; echo "$*"; }
 {
-  tab dev dev @1 "$W/kit" "done" - - - - - "CI✔ #12" $(( NOW - 600 )) $(( NOW - 600 )) -
-  tab dev dev @2 "$W/kit.wt/feat-x" permission - full - Acme acme "CI● #13📝" $(( NOW - 3600 )) $(( NOW - 120 )) "Bash: npm test"
-  tab dev mon @2 "$W/kit.wt/feat-x" permission - full - - - - $(( NOW - 1 )) $(( NOW - 1 )) -   # linked session
-  tab api api @3 "$W/api/src/deep" tool - bare - - personal - $(( NOW - 30 )) $(( NOW - 30 )) "Read: x"
-  tab x x @4 "$W/$LONG" thinking 1 full 1 "$(printf 'L%.0s' {1..40})" acme "$(printf '✖%.0s' {1..30})" $(( NOW - 7200 )) 0 -
-  tab x x @5 "$W/solo" "done" - - 1 - - - $(( NOW - 86400 * 400 )) 0 -
-  tab x x @6 "$W/$CJK" yourturn - - - "日本語ラベル" - "#1📝✎" $(( NOW - 5000 )) 0 -
+  tab dev dev @1 "$W/kit" "done" - 🔐 - - "CI✔ #12" $(( NOW - 600 )) $(( NOW - 600 )) -
+  tab dev dev @2 "$W/kit.wt/feat-x" permission - 🔒 Acme acme "CI● #13📝" $(( NOW - 3600 )) $(( NOW - 120 )) "Bash: npm test"
+  tab dev mon @2 "$W/kit.wt/feat-x" permission - 🔒 - - - $(( NOW - 1 )) $(( NOW - 1 )) -   # linked session
+  tab api api @3 "$W/api/src/deep" tool - 🔓 - personal - $(( NOW - 30 )) $(( NOW - 30 )) "Read: x"
+  tab x x @4 "$W/$LONG" thinking 1 ⚡ "$(printf 'L%.0s' {1..40})" acme "$(printf '✖%.0s' {1..30})" $(( NOW - 7200 )) 0 -
+  tab x x @5 "$W/solo" "done" - ⚡ - - - $(( NOW - 86400 * 400 )) 0 -
+  tab x x @6 "$W/$CJK" yourturn - 🔐 "日本語ラベル" - "#1📝✎" $(( NOW - 5000 )) 0 -
 } > "$T/wtabs"
 # Conversations (tmux-recent --projects): mtime folder file branch.
 conv() { mkdir -p "$T/c"; : > "$T/c/$2.jsonl"; printf '%s\t%s\t%s\t%s\n' "$1" "$3" "$T/c/$2.jsonl" "${4:-main}"; }
@@ -142,8 +143,8 @@ p="$(plain "$(field "$r" 2)")"
 check "kit: 🔒 full level, the tab's profile label, the worktree's branch, approve, its @cbranch, 1m" \
   bash -c '[[ "$1" == "🔒 Acme     kit "*" feat/x "*"✋ approve "*"CI● #13📝 "*"  1m" ]]' _ "$p"
 check "api: 🔓 bare, «personal», 🔧 Read, age now" bash -c '[[ "$1" == "🔓 personal api "*"🔧 Read"*" now" ]]' _ "$(plain "$(field "$(row "$W/api")" 2)")"
-check "solo wins over the level: ⚡" bash -c '[[ "$1" == "⚡ "* ]]' _ "$(plain "$(field "$(row "$W/$LONG")" 2)")"
-check "a normal tab: 🔐" bash -c '[[ "$1" == "🔐 "* ]]' _ "$(plain "$(field "$(row "$W/$CJK")" 2)")"
+check "the icon the tab gives (⚡ solo)" bash -c '[[ "$1" == "⚡ "* ]]' _ "$(plain "$(field "$(row "$W/$LONG")" 2)")"
+check "the icon the tab gives (🔐 normal)" bash -c '[[ "$1" == "🔐 "* ]]' _ "$(plain "$(field "$(row "$W/$CJK")" 2)")"
 r="$(row "$W/pinned")"; p="$(plain "$(field "$r" 2)")"
 check "no tab: blank icon, the pinned profile's label, the CI mark from tmux-branch's cache" \
   bash -c '[[ "$1" == "   Acme Co… pinned "*"release/2.0"*"CI✔ #48✓"*" 10d" ]]' _ "$p"
@@ -263,8 +264,19 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
   tmux set -w -t "$w1" @cphase permission
   tmux set -w -t "$w1" @clevel full
   unset WS_FIND_SRC_WTABS
+  # The level icon comes from the bar's format (R38): the kit's own @ws_lvl_ico, read from .tmux.conf.
+  ico_fmt="$(sed -n "s/^set -g @ws_lvl_ico '\(.*\)'\$/\1/p" "$ROOT/files/home/.tmux.conf")"
+  tmux set -g @ws_lvl_ico "$ico_fmt"
   r="$("$F" --list work | head -1)"
   check "live: the tab waiting for approval is first, as a tab: row with its icon" bash -c '[[ "$1" == "tab:dev:$2"$'"'"'\t'"'"'*"🔒"*"✋ approve"* ]]' _ "$r" "$w1"
+  w0="$(tmux display -p -t dev:0 '#{window_id}')"
+  tmux set -w -t "$w0" @clevel bare; tmux set -w -t "$w0" @csolo 1
+  check "live: solo wins over the level (⚡), as in the bar" bash -c '"$1" --list work | grep -F "tab:dev:$2"$'"'"'\t'"'"' | grep -q "⚡"' _ "$F" "$w0"
+  tmux set -wu -t "$w0" @csolo
+  check "live: bare is 🔓" bash -c '"$1" --list work | grep -F "tab:dev:$2"$'"'"'\t'"'"' | grep -q "🔓"' _ "$F" "$w0"
+  tmux set -wu -t "$w0" @clevel
+  check "live: normal (no @clevel) is 🔐" bash -c '"$1" --list work | grep -F "tab:dev:$2"$'"'"'\t'"'"' | grep -q "🔐"' _ "$F" "$w0"
+  check "the finder no longer maps levels itself (one mapping, @ws_lvl_ico)" not grep -q '"🔒"' "$F"
   : > "$T/calls"
   "$F" --list work >/dev/null
   check "live: listing ran no network command" test ! -s "$T/calls"

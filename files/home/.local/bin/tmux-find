@@ -255,7 +255,7 @@ rows_work() {
   # inside (( ))), so a folder named «$(…)» or «a[0]» cannot reach arithmetic evaluation.
   local -A PID=()
   local -a R=() PRI=() ACT=() TAB_=() TACT=() TDIR=() ICO=() LBL=() ST=() CI=() CONV=() CACT=() CDIR=() CBR=() PIN=()
-  local grp ses wid path phase stall lvl solo plbl prof cbr wact cts cdet act pri id st ico l mt cwd file br n o
+  local grp ses wid path phase stall ico plbl prof cbr wact cts cdet act pri id st l mt cwd file br n o
   # pid_of <folder> — id = the id of the folder's project, created on first sight.
   pid_of() {
     proj_root "$1"
@@ -265,11 +265,13 @@ rows_work() {
 
   # 1. Open tabs: the best one per project (waiting < running < the rest, then the latest activity).
   local fmt="#{?session_grouped,#{session_group},#{session_name}}${TAB}#{session_name}${TAB}#{window_id}"
-  for o in pane_current_path @cphase @cstall @clevel @csolo @cprofile_label @cprofile @cbranch \
+  # The level icon is the bar's own format, @ws_lvl_ico in .tmux.conf (solo ⚡, full 🔒, bare 🔓, normal 🔐), expanded
+  # by tmux: one mapping for the bar and the finder (R38). Without that option (an older .tmux.conf) it is blank.
+  for o in pane_current_path @cphase @cstall E:@ws_lvl_ico @cprofile_label @cprofile @cbranch \
     window_activity @cts @cdet; do fmt+="${TAB}#{?#{$o},#{$o},-}"; done
-  while IFS="$TAB" read -r grp ses wid path phase stall lvl solo plbl prof cbr wact cts cdet; do
+  while IFS="$TAB" read -r grp ses wid path phase stall ico plbl prof cbr wact cts cdet; do
     [[ "$grp" == "$ses" && "$wid" =~ ^@[0-9]+$ && "$path" == /* ]] || continue
-    for o in phase stall lvl solo plbl prof cbr cdet; do [[ "${!o}" == - ]] && printf -v "$o" ''; done
+    for o in phase stall ico plbl prof cbr cdet; do [[ "${!o}" == - ]] && printf -v "$o" ''; done
     [[ "$wact" =~ ^[0-9]+$ ]] || wact=0; [[ "$cts" =~ ^[0-9]+$ ]] || cts=0
     act=$(( wact > cts ? wact : cts ))
     case "$phase" in permission|question|yourturn|error) pri=0 ;; thinking|tool|compacting) pri=1 ;; *) pri=2 ;; esac
@@ -282,8 +284,6 @@ rows_work() {
       "done") st="✔ done" ;; interrupted) st="⛔ stopped" ;; *) st="· idle" ;;
     esac
     [[ "$stall" == 1 && "$pri" == 1 ]] && st="⏳ stalled"
-    # The same mapping as the tab's level icon in the bar: solo wins, then full, bare, and normal by default.
-    if [[ -n "$solo" ]]; then ico="⚡"; else case "$lvl" in full) ico="🔒" ;; bare) ico="🔓" ;; *) ico="🔐" ;; esac; fi
     l="$plbl"; [[ -z "$l" && "$prof" == personal ]] && l=personal
     TAB_[id]="tab:$ses:$wid"; TACT[id]=$act; TDIR[id]="$path"; PRI[id]=$pri; ST[id]="$st"; ICO[id]="$ico"
     LBL[id]="$l"; CI[id]="$cbr"

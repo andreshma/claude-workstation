@@ -208,6 +208,10 @@ All notable changes to this project are documented here. The format is based on
   source-file, the kit's tab options (`@clevel`, `@cprofile*`, `@csolo*`, `@cs*`), set-environment, set-hook,
   bind, new windows or panes and chained `\;`. `TMUX_TMPDIR` is no longer a blocked switch in custom tabs.
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
+- The finder's work view takes each tab's level icon from the status bar's own format (`#{E:@ws_lvl_ico}` in
+  `.tmux.conf`) instead of repeating the mapping, so the bar and the finder cannot disagree (R38). With a
+  `.tmux.conf` older than 4.1.0 the column is blank until you `tmux source-file ~/.tmux.conf`.
+
 ### Fixed
 
 - On tmux 3.7 and later, a folder or session name with a control character made `new-window` fail, and
