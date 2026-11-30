@@ -149,6 +149,16 @@ All notable changes to this project are documented here. The format is based on
   it points under `~/.config/ws-agent` and the new profile has no key. Your own `GIT_SSH_COMMAND` is left alone.
 - `ws-profile login NAME gh` runs `gh auth login --insecure-storage`: the token stays in the profile's 0700 folder,
   which the sandbox denies, and never in the system keyring that every `GH_CONFIG_DIR` shares (B-18).
+- The guard has a per-tab isolation block (B-04, B-05, B-10, B-11, B-12, B-19, B-20). In any tab it blocks
+  `ws-profile --export` and `claude-as`/`claude-work`/`claude-personal` (another profile's environment), the profile
+  variables written as `env --unset=VAR`, `env -u"VAR"` or inside `bash -c "…"`/`eval "…"`,
+  `gh auth status --show-token`, and tmux beyond reading: `send-keys`, `run-shell`, popups, new windows, options,
+  `capture-pane` of another pane, `-L`/`-S` (another server) and chained `\;`, because the tmux server runs them
+  outside the sandbox. In a custom profile's tab it also blocks those quoted forms of the credential switches,
+  `GIT_CONFIG_*`, `GIT_ASKPASS`, `TMUX_TMPDIR`, `git -c credential.*`, `kubectl config set-*|unset|delete-*` and
+  `aws configure set|import` (a profile or sso-session written there could use another profile's token from the
+  shared SSO cache), and it **asks** before a Windows program (`*.exe`, `*.cmd`, `*.bat`, `*.ps1`), which runs as your
+  Windows identity, not the profile's (blocked in solo).
 
 ## [4.1.0] - 2026-11-30
 

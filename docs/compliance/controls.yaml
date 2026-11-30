@@ -1100,6 +1100,9 @@ controls:
     GIT_SSH_COMMAND is unset when the next profile has no key)'
   - 'files/home/.local/bin/ws-profile:199-201,644-651 (gh login with --insecure-storage in the profile''s folder, B-18;
     the audit warns about a global git credential helper every profile shares)'
+  - 'files/home/.claude/hooks/guard.sh:337-410,545-549 (per-tab isolation block: switches hidden in quotes, env --unset=,
+    bash -c and eval; ws-profile --export and claude-as; tmux beyond reading; in a custom profile''s tab GIT_CONFIG_*,
+    git -c credential.*, kubectl config set-*, aws configure set|import, and an ask before a Windows program)'
   check:
   - bash tests/guard.sh
   - bash tests/profiles.sh

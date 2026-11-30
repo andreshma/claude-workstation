@@ -40,6 +40,14 @@
 #     switch or create profiles and accounts (ws-profile new|login|logout|tab|use|project|remove|setup,
 #     claude-account setup|login|logout|tab|use|project): profiles, their config (~/.config/ws-profiles) and their
 #     Claude dirs (~/.claude-profiles/*: settings, hooks, .claude.json; the login is a credential store) are yours
+#   · per-tab isolation (its own block below, the review's B-04…B-20): the same switches written as env --unset=VAR,
+#     env -u"VAR" or inside bash -c "…" and eval "…"; ws-profile --export and claude-as|claude-work|claude-personal
+#     (another profile's environment) in any tab; gh auth status --show-token; tmux beyond reading (send-keys,
+#     run-shell, a popup or capture-pane of another pane, another server with -L/-S, chained «\;»): the tmux server
+#     runs it outside the sandbox. In a custom profile's or agent's tab also GIT_CONFIG_* and git -c credential.*
+#     (the profile's git helpers), kubectl config set-*|unset|delete-* and, in a custom profile's tab, aws configure
+#     set|import (the shared SSO cache) and a Windows program (*.exe, *.cmd, *.bat, *.ps1), which runs as your
+#     Windows identity: it asks (blocked in solo)
 # Fails CLOSED: if it cannot read the input (no jq or invalid JSON) or resolve the paths, it blocks, because it does
 # not know what it is letting through. To decide, it ignores quoted text that contains spaces (an echo, a grep or a
 # commit message that mention a forced push or a protected file are not blocked); a quoted single word still counts
@@ -352,6 +360,81 @@ case "$tool" in
       fi
     fi
 
+    # --- Per-tab isolation (ADR-021, the review's B-04…B-20) -------------------------------------------------------
+    # One block on purpose. sx = what the shell runs: the words outside quotes (as sc), «-u"VAR"» and «--unset='VAR'»
+    # without their quotes, and the quoted text that is itself run: the body of «bash|sh -c "…"» and of «eval "…"».
+    # Each check runs only when its words are there (a bash test, no process): the guard stays inside its budget.
+    sx="$sc"
+    if [[ "$cmd" == *-u[\"\']* || "$cmd" == *--unset* ]]; then
+      sx="$(sed -E "s/(-u|--unset=?)[\"']([A-Za-z_][A-Za-z0-9_]*)[\"']/\1\2/g" <<<"$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+    fi
+    if [[ "$cmd" == *sh*-*[\"\']* || "$cmd" == *eval* ]]; then
+      sx+=$'\n'"$(grep -Eo "(^|[;&|[:space:](])((ba|z|da|k)?sh([[:space:]]+-[a-zA-Z]+)*|eval)[[:space:]]+(\"([^\"\\\\]|\\\\.)*\"|'[^']*')" <<<"$cmd" \
+        | sed -E "s/^[^\"']*[\"']//; s/[\"']\$//")"
+    fi
+    UNSET='(export[[:space:]]+|unset[[:space:]]+([^;&|]*[[:space:]])?|-u[[:space:]]*|--unset[=[:space:]]+)?'
+    [[ "$sx" == *WS_* ]] && grep -Eq "(^|[;&|[:space:](])${UNSET}(WS_MEMORY|WS_PROFILE|WS_PROFILE_PANE|WS_LEVEL)([=[:space:];&|)]|\$)" <<<"$sx" &&
+      block "WS_PROFILE, WS_MEMORY and WS_LEVEL come with the tab (ws-profile, tmux-level): they are not changed from Claude"
+    # Another profile's environment in this tab (B-12): its exports, or a Claude started with it.
+    [[ "$sx" == *ws-profile* || "$sx" == *claude-* ]] && grep -Eq '(^|[;&|[:space:](])(ws-profile[[:space:]]+--export|claude-(as|work|personal|trabajo))([[:space:]]|$)' <<<"$sx" &&
+      block "ws-profile --export and claude-as start another profile's environment: run them yourself, in a terminal"
+    [[ "$sx" == *gh*auth*status* ]] && grep -Eq '(^|[;&|[:space:](])gh[[:space:]]+auth[[:space:]]+status([^|;&]*)[[:space:]](--show-token|-t)([[:space:]=]|$)' <<<"$sx" &&
+      block "gh auth status --show-token prints a credential: gh auth status alone says who is signed in"   # B-20
+    # tmux (B-10): without the seccomp filter a sandboxed command reaches the tmux socket, and the server runs what it
+    # is told OUTSIDE the sandbox, in any tab. Reading passes (display, list-*, show, has-session, capture-pane of this
+    # pane); typing into, capturing or running in another pane, another server, a chain of commands do not.
+    if [[ "$sx" == *tmux* ]] && grep -Eq '(^|[;&|[:space:](])tmux([[:space:]]|$)' <<<"$sx"; then
+      [[ "$sx" == *'\;'* ]] && block "a chain of tmux commands («\\;») from Claude: run it yourself"
+      while IFS= read -r tl; do
+        read -ra tw <<<"$tl"; verb="" tgt="" k=1
+        while (( k < ${#tw[@]} )); do
+          case "${tw[k]}" in
+            -L|-S|-L?*|-S?*) block "tmux on another server (-L/-S) from Claude: that is another set of tabs" ;;
+            -f|-c|-T) k=$((k + 2)); continue ;;
+            -*) ;;
+            *) verb="${tw[k]}"; break ;;
+          esac
+          k=$((k + 1))
+        done
+        for (( k = k + 1; k < ${#tw[@]}; k++ )); do
+          case "${tw[k]}" in -t) tgt="${tw[k+1]:-}" ;; -t?*) tgt="${tw[k]#-t}" ;; esac
+        done
+        case "$verb" in
+          "") [[ " ${tw[*]} " == *" -V "* ]] || block "tmux with no command starts a new session from Claude: run it yourself" ;;
+          display-message|display|list-sessions|ls|list-windows|lsw|list-panes|lsp|list-clients|lsc|list-keys|lsk|list-commands|lscm|show-options|show|show-window-options|showw|has-session|has|info) ;;
+          capture-pane|capturep)
+            [[ -z "$tgt" || "$tgt" == "${TMUX_PANE:-}" ]] ||
+              block "tmux capture-pane of another pane ($tgt) reads another tab's screen: run it yourself" ;;
+          *) block "tmux $verb from Claude: the tmux server runs it outside the sandbox, and it can reach other tabs (send-keys, run-shell, popups); run it yourself" ;;
+        esac
+      done < <(grep -Eo '(^|[;&|[:space:](])tmux([[:space:]]+[^;&|()]*)?' <<<"$sx" | sed -E 's/^[;&|[:space:](]+//')
+    fi
+    if [[ -n "$who" ]]; then
+      # The same switches as above, written so the quoted text hides them (B-12), and git's command-scope config,
+      # which would bring back the helpers the profile clears (B-05).
+      grep -Eq "(^|[;&|[:space:](])${UNSET}(CLAUDE_CONFIG_DIR|AZURE_CONFIG_DIR|GH_CONFIG_DIR|KUBECONFIG|AZURE_TOKEN_CREDENTIALS|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|AZURE_CLIENT_SECRET|ARM_CLIENT_SECRET|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|GIT_SSH_COMMAND|GIT_SSH|SSH_AUTH_SOCK|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[0-9]+|GIT_CONFIG_VALUE_[0-9]+|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM|TMUX_TMPDIR)([=[:space:];&|)]|\$)" <<<"$sx" &&
+        block "this tab runs as the $who: it cannot switch Claude, az, gh, kubectl or git to other credentials"
+      [[ "$sx" == *git* && "$sx" == *credential* ]] && grep -Eq '(^|[;&|[:space:](])git([[:space:]]+[^;&|]*)?[[:space:]](-c[[:space:]]*|--config-env[=[:space:]]*)credential\.' <<<"$sx" &&
+        block "this tab runs as the $who: git -c credential.* would bring back helpers another profile shares"
+      [[ "$sx" == *kubectl* ]] && grep -Eq '(^|[;&|[:space:](])kubectl([[:space:]]+[^[:space:]|;&]+)*[[:space:]]+config[[:space:]]+(set|set-credentials|set-cluster|set-context|unset|delete-cluster|delete-context|delete-user|rename-context)([[:space:]]|$)' <<<"$sx" &&
+        block "this tab runs as the $who: its kubeconfig is set up by you (ws-profile login NAME kube), not from Claude"   # B-19
+      if [[ "$who" == profile* ]]; then
+        [[ "$sx" == *AWS_* ]] && grep -Eq "(^|[;&|[:space:](])${UNSET}(AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE|AWS_PROFILE|AWS_DEFAULT_PROFILE|AWS_LOGIN_CACHE_DIRECTORY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)([=[:space:];&|)]|\$)" <<<"$sx" &&
+          block "this tab runs as the $who: it cannot switch the AWS CLI to other credentials"
+        # B-04: a profile or sso-session written into its AWS config can name another profile's session, and the SSO
+        # token cache (~/.aws/sso/cache) is shared and keyed by that name: the tab would use the other one's token.
+        [[ "$sx" == *aws*configure* ]] && grep -Eq '(^|[;&|[:space:](])aws([[:space:]]+--?[^[:space:]]+)*[[:space:]]+configure[[:space:]]+(set|import)([[:space:]]|$)' <<<"$sx" &&
+          block "this tab runs as the $who: its AWS config is written by you (ws-profile login NAME aws), not from Claude"
+        # B-11: a Windows program runs as YOUR Windows identity (az.exe and its broker, gh.exe, Git Credential Manager),
+        # outside the sandbox and whatever the profile: you decide; in solo nobody would see the question, so blocked.
+        if [[ "${sx,,}" =~ \.(exe|cmd|bat|ps1) ]] && grep -Eqi '(^|[;&|(])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|sudo|env|exec|command|nohup|timeout|nice|start)[[:space:]]+)*[^[:space:];&|()=]+\.(exe|cmd|bat|ps1)([[:space:]]|$)' <<<"$sx"; then
+          [[ "${WS_LEVEL:-}" == solo ]] && block "this tab runs as the $who: a Windows program runs as your Windows identity, not the profile's (not in solo)"
+          iso_ask="A Windows program runs as YOUR Windows identity (az.exe, gh.exe, Git Credential Manager), not as the $who of this tab, and outside the sandbox"
+        fi
+      fi
+    fi
+    # --- end of per-tab isolation -----------------------------------------------------------------------------------
+
     # Paths: the words the shell will use, split into simple commands. Heredoc bodies are data (dropped); quoted
     # text with spaces is a mention (dropped) unless it holds a $(…) or `…`; a quoted single word is a path.
     pc="$(printf '%s' "$cmd" | tr '\n' '\001' | awk '{
@@ -488,6 +571,11 @@ case "$tool" in
       done
     done <<<"$pc"
     verdict
+    # Per-tab isolation (B-11): nothing blocked it, but you decide.
+    if [[ -n "${iso_ask:-}" ]]; then
+      "$H/.claude/hooks/audit.sh" isolation-ask "$iso_ask" <<<"$input" >/dev/null 2>&1
+      jq -nc --arg r "$iso_ask" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'
+    fi
     ;;
   Write|Edit|MultiEdit|NotebookEdit)
     grep -Eq '(^|/)\.git/(hooks/|config$|info/attributes$)' <<<"$path" &&
