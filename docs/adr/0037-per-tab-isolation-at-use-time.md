@@ -67,7 +67,14 @@ Option A, in these parts:
    (`CLAUDE_CODE_ENABLE_TELEMETRY`, `OTEL_*`) are not touched: the documentation treats exporters you configure as a
    separate path ("[3P telemetry]"). `ws-audit` fails a custom profile's fenced copy without it; the guard keeps
    Claude from unsetting it.
-6. **`personal` stays shared with work (D5): accepted risk B-08.** `personal` is a consumer account: under the
+6. **Unix sockets (B-10).** The sandbox blocks them only with the optional seccomp helper ("The seccomp filter is
+   optional and adds Unix domain socket blocking. Install it with `npm install -g @anthropic-ai/sandbox-runtime`",
+   code.claude.com/docs/en/sandboxing, read 2026-11-30). The kit pins the package (`ws-pinned`, no install scripts)
+   and links it to `~/.npm-global/lib/node_modules`, which Claude Code 2.1.x searches after npm's global root (read
+   from the binary: a Node upgrade under fnm would otherwise lose a plain `npm install -g`). `ws-sandbox-probe`
+   fails closed and runs in `ws-verify` and `ws-audit`; the guard also refuses tmux beyond reading, since the tmux
+   server runs what it is told outside the sandbox.
+7. **`personal` stays shared with work (D5): accepted risk B-08.** `personal` is a consumer account: under the
    consumer terms its data may be used for training with 5-year retention when that setting is on. It keeps work's
    conversation store and memory=on, and the fence treats work and personal as one. Mitigations: keep `personal` out
    of client repos (pins enforce it at use time), and check the account's privacy setting

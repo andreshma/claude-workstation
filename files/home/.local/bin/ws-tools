@@ -33,6 +33,7 @@ TOOLS=(
   "rsync|base|rsync --version|apt:rsync"
   "bubblewrap|base|bwrap --version|apt:bubblewrap"
   "socat|base|socat -V|apt:socat"
+  "sandbox-seccomp|base|$HOME/.local/bin/ws-sandbox-probe --brief|fn:sandbox_seccomp"
   "gitleaks|base|$HOME/.local/bin/gitleaks version|fn:gitleaks"
   "shellcheck|base|shellcheck --version|apt:shellcheck"
   "gh|base|gh --version|apt:gh"
@@ -450,6 +451,14 @@ fn_agent_browser() {
   # no checksum for it). System libraries, if Chrome does not start: agent-browser install --with-deps (sudo).
   "$HOME/.local/bin/agent-browser" install || echo "  Chrome for Testing was not installed: agent-browser install (or --with-deps)"
   echo "  Allowed domains: ~/.config/agent-browser/allowed-domains.txt (kit, localhost) + allowed-domains.local.txt (yours)."
+}
+# The sandbox's seccomp helper (B-10, ADR-037): Claude Code blocks Unix sockets only when it finds apply-seccomp
+# from @anthropic-ai/sandbox-runtime; the kit pins it and links it where Claude Code looks, then proves it works.
+fn_sandbox_seccomp() {
+  "$HOME/.local/bin/ws-pinned" install sandbox-runtime || return 1
+  "$HOME/.local/bin/ws-sandbox-probe" --link || return 1
+  "$HOME/.local/bin/ws-sandbox-probe" --brief || { echo "  the helper does not block AF_UNIX here: ws-sandbox-probe"; return 1; }
+  echo "  Restart Claude in every tab (tmux-claude-restart --all): it looks for the helper when it starts."
 }
 fn_chrome_devtools_mcp() {
   "$HOME/.local/bin/ws-pinned" install chrome-devtools-mcp || return 1

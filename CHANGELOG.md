@@ -175,6 +175,13 @@ All notable changes to this project are documented here. The format is based on
   auto-update, release notes and feature-flag features (Remote Control) in those tabs. Your OTel export to `ws-otel`
   is untouched. `ws-audit` fails a custom profile's fenced settings without it, the guard keeps Claude from unsetting
   it, and the AI-BOM lists the three flows and where each is on or off. `work` and `personal` are unchanged.
+- Unix sockets in the sandbox (B-10): `ws-tools install sandbox-seccomp` (base group) installs
+  `@anthropic-ai/sandbox-runtime` 0.0.83 with `ws-pinned` and links it to `~/.npm-global/lib/node_modules`, one of
+  the places Claude Code looks for its `apply-seccomp` helper; without it a sandboxed command can open the tmux
+  socket (and the server runs commands outside the sandbox) and WSL's interop socket. `ws-sandbox-probe` proves the
+  helper refuses AF_UNIX and fails closed (no helper, no python3, a leaky helper, `allowAllUnixSockets`, or a command
+  run from Claude that still gets a socket); `ws-verify` and `ws-audit` run it, and `ws-audit --ai` asks Claude to
+  open a Unix socket. Restart Claude after installing: it looks for the helper when it starts.
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30

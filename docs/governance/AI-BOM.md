@@ -153,7 +153,7 @@ NIST-600-1:Value Chain and Component Integration, CIS-v8:2.1, CAF:secure.protect
 ## Agent tools
 
 npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent-browser`,
-`ws-tools install chrome-devtools-mcp`, and `install.sh` for the MCP servers).
+`ws-tools install chrome-devtools-mcp`, `ws-tools install sandbox-seccomp`, and `install.sh` for the MCP servers).
 
 <!-- ai-bom:begin tools -->
 | Package folder | Package and version | Lock | Used as |
@@ -161,6 +161,7 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 | `agent-browser` | `agent-browser@0.44.0` | `files/home/.local/lib/ws-npm/agent-browser/package-lock.json` | CLI tool |
 | `azure-mcp` | `@azure/mcp@4.0.0-beta.9` | `files/home/.local/lib/ws-npm/azure-mcp/package-lock.json` | MCP server `azure` |
 | `chrome-devtools-mcp` | `chrome-devtools-mcp@1.14.0` | `files/home/.local/lib/ws-npm/chrome-devtools-mcp/package-lock.json` | MCP server `chrome-devtools` |
+| `sandbox-runtime` | `@anthropic-ai/sandbox-runtime@0.0.83` | `files/home/.local/lib/ws-npm/sandbox-runtime/package-lock.json` | CLI tool |
 <!-- ai-bom:end tools -->
 
 | Package folder | Upstream | Data | Risk |
@@ -168,6 +169,7 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 | `agent-browser` | Vercel Labs (Apache-2.0) | Pages opened by the agent through the kit's wrapper `~/.local/bin/agent-browser`: localhost-only domain allow list plus `allowed-domains.local.txt`, eval, download and upload denied, output wrapped as untrusted and capped. No usage telemetry found in 0.44.0; it checks for outdated Chrome. These are defaults, not a boundary: the binary can be called directly | Medium (WS-AI-011) |
 | `azure-mcp` | Microsoft | The `azure` MCP server above | High (WS-AI-009) |
 | `chrome-devtools-mcp` | Google | The `chrome-devtools` MCP server above (opt-in) | Medium (WS-AI-011) |
+| `sandbox-runtime` | Anthropic (Apache-2.0) | None: only its `apply-seccomp` helper is used, which Claude Code runs around each sandboxed command to refuse Unix sockets (tmux, WSL interop); `ws-tools install sandbox-seccomp` links it where Claude Code looks and `ws-sandbox-probe` proves it blocks AF_UNIX (B-10, ADR 0037) | Low |
 
 Maps to: WS-GOV-002, WS-AI-009 (OWASP-ASI:ASI04, CIS-v8:2.1, NIST-600-1:Value Chain and Component Integration).
 

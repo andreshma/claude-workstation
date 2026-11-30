@@ -151,6 +151,7 @@
 .local/bin/ws-anomaly
 .local/bin/ws-memory
 .local/bin/ws-pinned
+.local/bin/ws-sandbox-probe
 .local/bin/ws-mcp-jail
 .local/bin/ws-mcp-keepalive
 .local/bin/ws-mcp-filter
@@ -167,6 +168,7 @@
 .local/lib/ws-npm/azure-mcp/
 .local/lib/ws-npm/chrome-devtools-mcp/
 .local/lib/ws-npm/agent-browser/
+.local/lib/ws-npm/sandbox-runtime/
 .config/ws-kit/allowed_signers
 .config/agent-browser/config.json
 .config/agent-browser/policy.json

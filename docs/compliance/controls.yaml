@@ -1322,9 +1322,14 @@ controls:
   evidence:
   - files/home/.claude/settings.json:938-941
   - files/home/.local/bin/ws-audit:475-484 (enabled, no unsandboxed retry, failIfUnavailable, bwrap works)
+  - 'files/home/.local/bin/ws-sandbox-probe:1-113 and files/home/.local/bin/ws-audit:567-580 (B-10: the seccomp helper
+    that blocks Unix sockets is where Claude Code looks and refuses AF_UNIX; fails closed; pinned in
+    files/home/.local/lib/ws-npm/sandbox-runtime and installed by ws-tools install sandbox-seccomp)'
   check:
   - jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and (.sandbox.allowUnsandboxedCommands == false)' files/home/.claude/settings.json
-  gap: None for sandboxed commands; levels without a sandbox are WS-AI-004 and WS-SEC-003.
+  - bash tests/sandbox-probe.sh
+  gap: None for sandboxed commands once the seccomp helper is installed (ws-verify fails without it); levels without a
+    sandbox are WS-AI-004 and WS-SEC-003.
   risk: 'low: verified by ws-audit.'
   remediation: Keep.
   effort: S
