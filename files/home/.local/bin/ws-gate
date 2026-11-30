@@ -336,6 +336,9 @@ release_tag() {
 #######################################
 JAIL="$HOME/.local/bin/ws-mcp-jail"
 GATE_CONF="$HOME/.config/ws-gate"
+# The gate's own stderr, for scan_jailed's notes: its callers send the scanner's stderr elsewhere (checkov's to
+# /dev/null, tflint's to a file shown only when it fails), and a scan without the jail must still say so.
+exec {GATE_STDERR}>&2
 scan_jailed() {
   local name="$1" ro=() h rc; shift
   while (( $# )) && [[ "$1" != -- ]]; do [[ -e "$1" ]] && ro+=(--ro "$1"); shift; done; shift
@@ -345,9 +348,9 @@ scan_jailed() {
     if "$JAIL" --print --name "gate-$name" --no-net "${ro[@]}" -- "$@" >/dev/null 2>&1; then
       "$JAIL" --name "gate-$name" --no-net "${ro[@]}" -- "$@"; return
     fi
-    note "the jail refuses a path of this repository: $name runs without it (the kit's config, an empty HOME, outside the repo)"
+    note "the jail refuses a path of this repository: $name runs without it (the kit's config, an empty HOME, outside the repo)" 2>&"$GATE_STDERR"
   else
-    note "bubblewrap is not available here: $name runs without the jail (the kit's config, an empty HOME, outside the repo)"
+    note "bubblewrap is not available here: $name runs without the jail (the kit's config, an empty HOME, outside the repo)" 2>&"$GATE_STDERR"
   fi
   h="$(mktemp -d)" || return 1
   ( cd "$h" && HOME="$h" XDG_CONFIG_HOME="$h/.config" TFLINT_PLUGIN_DIR="$h/plugins" "$@" ); rc=$?

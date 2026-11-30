@@ -24,7 +24,7 @@ git config --global user.name ci; git config --global user.email ci@example.inva
 # its own suite, gate-secret-scan.sh); another with simulated osv-scanner and checkov.
 NB="$T/none"; mkdir -p "$NB"
 for c in bash sh env git cat grep sed awk stat date mkdir head tail find sort cut jq dirname basename rm mktemp tr wc ln \
-         printf id uname xargs; do p="$(command -v "$c")" && [[ "$p" == /* ]] && ln -sf "$p" "$NB/$c"; done
+         printf id uname xargs realpath; do p="$(command -v "$c")" && [[ "$p" == /* ]] && ln -sf "$p" "$NB/$c"; done
 printf '#!/bin/sh\nexit 0\n' > "$NB/gitleaks"; chmod 755 "$NB/gitleaks"
 SB="$T/scanners"; mkdir -p "$SB"; cp -a "$NB/." "$SB/"
 printf '#!/bin/sh\necho "{\\"results\\":[]}"\n' > "$SB/osv-scanner"
@@ -121,14 +121,16 @@ else
   echo "  skip: bubblewrap cannot create its namespaces here (the jail part)"
 fi
 rm -f "$R/A4-PWNED"
-REPORT="$T/fallback" push_with "$JB:$PATH" infra/main.tf || true
+# Only the base tools and the fake checkov, no tflint: where tflint is installed and warns, its output carried its own
+# «without the jail» note, which hid that checkov's note was lost with checkov's stderr (CI has no tflint).
+REPORT="$T/fallback" push_with "$JB:$NB" infra/main.tf || true
 # One check per property, and the report and stderr on failure, so a CI-only failure names its cause.
 dump() { printf '       report: %s\n' "$(tr '\n' ' ' < "$T/fallback" 2>/dev/null)"; printf '       stderr: %s\n' "$(tr '\n' ' ' < "$T/err" 2>/dev/null | cut -c1-400)"; }
 f0=$FAIL
 check "without the jail the scanner still runs outside the repository" \
   bash -c "grep -q '^cwd=' '$T/fallback' && ! grep -qF 'cwd=$R' '$T/fallback'"
 check "  with an empty HOME" grep -qx 'home=no' "$T/fallback"
-check "  and says it runs without the jail" grep -q 'without the jail' "$T/err"
+check "  and says checkov runs without the jail" grep -q 'checkov runs without the jail' "$T/err"
 (( FAIL > f0 )) && dump
 check "  and the kit's config" grep -qF -- "--config-file $HOME/.config/ws-gate/checkov.yaml" "$T/fallback"
 check "clippy no longer runs on pre-push (it builds repository code)" not grep -q 'cargo clippy' "$GATE"
