@@ -932,7 +932,7 @@ controls:
   - CIS-v8:3.5
   status: partial
   evidence:
-  - files/home/.claude/settings.json:14-17 (prompt, response and tool content exported)
+  - files/home/.claude/settings.json:14-16 (tool details, prompts and responses exported; tool content off since H8)
   - files/home/.local/bin/ws-otel:56-59,226,237,243-255 (0700/0600, masking, 395-day retention)
   - files/home/.claude/settings.json:20 (transcripts kept 365 days)
   - docs/adr/0014-local-opentelemetry-collector.md
@@ -1171,7 +1171,7 @@ controls:
   evidence:
   - files/home/.local/bin/ws-telegram:362 ('[Reply from Telegram]' prefix)
   - files/home/.local/bin/tmux-swarm:94-116 (task text from a user-approved split)
-  - 'files/home/.claude/settings.json:1067 (teammateMode in-process: Claude Code''s own agent teams)'
+  - 'files/home/.claude/settings.json:1066 (teammateMode in-process: Claude Code''s own agent teams)'
   - files/home/.local/bin/tmux-swarm:32-49 (the task file, the only channel the kit adds between agents, is validated before
     agents start, WS-AI-017)
   check:
@@ -1660,6 +1660,10 @@ controls:
   - files/home/.local/bin/ws-otel:226,237 (0700/0600)
   - files/home/.local/bin/ws-otel:280-284 (16 MiB body cap)
   - files/home/.local/bin/ws-otel:290-294 (a gzip body is decompressed with a bound and refused with 413 past 16 MiB)
+  - 'files/home/.local/bin/ws-otel:60-111 (what is stored: <private> spans as [private]; secrets by the same patterns as
+    ws-redact, after decoding JSON parameters and input, a JSON field named as a secret masked whole; H4, H5)'
+  - 'files/home/.local/bin/ws-otel:168-172 (no-content mode masks the labels it keeps too, H6)'
+  - 'files/home/.claude/settings.json:1-20 (OTEL_LOG_TOOL_CONTENT off: tool output is not exported, H8)'
   check:
   - bash tests/otel-collector.sh
   - 'live: ws-test'

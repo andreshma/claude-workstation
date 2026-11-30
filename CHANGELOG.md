@@ -119,6 +119,14 @@ All notable changes to this project are documented here. The format is based on
   still run but cannot be messaged or resumed); `claude-resume` does not start such a tab without that copy. Change
   normal, solo and bare with `~/.config/claude-levels/inbound` (`hold`, `accept`, `refuse` or `default`) in a plain
   shell. `ws-audit` checks the levels, the user settings and every custom profile's copy.
+- Telemetry privacy (WS-SEC-012). The local OpenTelemetry collector stored `<private>…</private>` text verbatim in
+  `user_prompt` events: it now stores `[private]`, with the MemPalace filter's rule (any case, across lines, an
+  unclosed span to the end). Its secret patterns were a weaker copy of `ws-redact`'s and missed passwords in JSON,
+  quoted credentials in tool parameters, JWTs, Azure AD secrets and project keys: it now uses one pattern per
+  `ws-redact` rule (a test keeps the two in step), looks inside JSON parameters and input after decoding them, and
+  masks a JSON field named as a secret whole. With `WS_OTEL_CONTENT=0` the labels it keeps are masked too.
+  `OTEL_LOG_TOOL_CONTENT` is off in `settings.json`: the collector dropped tool output anyway. Restart Claude in every
+  tab and the collector (`ws-otel stop; ws-otel start`); what is already on disk is not rewritten.
 
 ## [4.0.0] - 2026-11-26
 
