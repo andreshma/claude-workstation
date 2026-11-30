@@ -54,6 +54,20 @@ echo '{broken' > "$HOME/.config/claude-levels/network.json"
 check "a broken network.json is ignored, not half-read" jq -e '(.strictAllowlist // false) == false' <<<"$(net full)"
 mv "$T/network.json" "$HOME/.config/claude-levels/network.json"
 
+echo "== 4b. messages from your other sessions (crossSessionInbound, ADR-033)"
+xs() { bash "$L" --profile "$1" 2>/dev/null | jq -r '.crossSessionInbound // "unset"'; }
+check "full refuses them" test "$(xs full)" == refuse
+for v in normal bare solo solo-net solo-unsandboxed; do check "$v holds them" test "$(xs "$v")" == hold; done
+D0="${WS_LEVELS_DIR:-$HOME/.config/claude-levels}"
+echo accept > "$D0/inbound"
+check "the inbound file in claude-levels changes normal and solo (accept)" bash -c "[[ \$(bash '$L' --profile normal | jq -r .crossSessionInbound) == accept && \$(bash '$L' --profile solo | jq -r .crossSessionInbound) == accept ]]"
+check "  but never full" test "$(xs full)" == refuse
+echo default > "$D0/inbound"
+check "  default leaves the key out (Claude Code decides per message)" test "$(xs normal)" == unset
+echo nonsense > "$D0/inbound"
+check "  an unknown value is hold" test "$(xs normal)" == hold
+rm -f "$D0/inbound"
+
 echo "== 5. WS_LEVEL and the default level"
 export WS_LEVELS_DIR="$T/levels"
 check "normal starts with WS_LEVEL=normal" bash -c "bash '$L' --command normal | grep -q '^WS_LEVEL=normal claude-resume --settings '"

@@ -9,6 +9,8 @@
 #   4) restore_drill (WS-GOV-013): never timed warns; ws-restore-lite --drill records a line; a passing recent drill
 #      under 30 min passes, a failed one warns
 #   5) mcp_filter (WS-AI-031): a server registered without the filter warns; a pending tool-definition change fails
+#   6) cross_session (ADR-033): full refuses other sessions' messages and the other levels hold them (or follow the
+#      owner's inbound file, accept warning); user settings that accept warn; a custom profile's copy must refuse
 #
 # Usage: bash tests/audit-round4.sh      (exit 0 = all OK)
 set -uo pipefail
@@ -93,6 +95,33 @@ for r in m.R:
 EOF
 check "a server registered without the filter warns" grep -q $'^warn\tlocal MCP servers behind ws-mcp-filter: 1, not: 1\tb' "$T/out"
 check "a pending tool-definition change fails" grep -q $'^fail\tMCP tool definitions: a change is waiting for your review' "$T/out"
+
+echo "== 6. messages from your other sessions (ADR-033)"
+# The real tmux-level on a copy of the kit's level files, in this HOME.
+mkdir -p "$HOME/.config/claude-levels" "$HOME/.config/claude-solo"
+cp "$ROOT/files/home/.config/claude-levels/"*.json "$HOME/.config/claude-levels/"
+cp "$ROOT/files/home/.config/claude-solo/settings.json" "$HOME/.config/claude-solo/"
+cp "$ROOT/files/home/.local/bin/tmux-level" "$B/tmux-level"
+FN=cross_session run > "$T/out"
+check "full refuses, normal and solo hold: ok" grep -q $'^ok\tmessages from other sessions: full refuses, the other levels hold them' "$T/out"
+check "the user settings do not accept them" grep -q $'^ok\tthe user settings do not accept' "$T/out"
+echo accept > "$HOME/.config/claude-levels/inbound"
+FN=cross_session run > "$T/out"
+check "your inbound file is followed, and accepting warns" bash -c "grep -q \$'^ok\tmessages from other sessions: .*«accept»' '$T/out' && grep -q \$'^warn\tmessages from other sessions reach Claude' '$T/out'"
+rm -f "$HOME/.config/claude-levels/inbound"
+fake tmux-level 'echo "{\"crossSessionInbound\":\"accept\"}"'
+FN=cross_session run > "$T/out"
+check "a profile that accepts at full fails" grep -q $'^fail\tmessages from other sessions:.*full=accept' "$T/out"
+jq '. + {crossSessionInbound: "accept"}' "$ROOT/files/home/.claude/settings.json" > "$HOME/.claude/settings.json"
+FN=cross_session run > "$T/out"
+check "user settings that accept them warn" grep -q $'^warn\tthe user settings do not accept' "$T/out"
+cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"
+echo '{"crossSessionInbound":"refuse","permissions":{"deny":["SendMessage","ListAgents"]}}' > "$HOME/.config/claude-levels/normal@acme.json"
+echo '{"permissions":{"deny":[]}}' > "$HOME/.config/claude-levels/normal@beta.json"
+echo '{}' > "$HOME/.config/claude-levels/normal@work.json"
+FN=cross_session run > "$T/out"
+check "a custom profile's fenced copy without the refusal fails; work's is not judged" \
+  grep -q $'^fail\tcustom profile tabs refuse other sessions.*\tnormal@beta.json\t' "$T/out"
 
 echo
 echo "Result: $PASS ok · $FAIL failed"

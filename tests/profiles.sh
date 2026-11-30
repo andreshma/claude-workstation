@@ -156,6 +156,20 @@ check "tmux-level --fenced writes normal@acme.json (0600): only adds denyRead an
   [[ '$g' == '$T/levels/normal@acme.json' && \$(stat -c %a '$g') == 600 ]] && jq -e --arg w '/$H/.claude/projects' --arg c '/$A/.credentials.json' \
   '(.sandbox.excludedCommands == [\"az *\"]) and (.sandbox.filesystem.denyRead | index(\$w)) and (.sandbox.filesystem.denyRead | index(\$c))
    and (.permissions.deny | index(\"Read(\" + \$w + \"/**)\")) and (.permissions.deny | index(\"Read(\" + \$c + \")\"))' '$g'"
+# Cross-session messaging (ADR-033): a custom profile's tab refuses other sessions' messages and cannot send or list.
+check "a custom profile's copy refuses other sessions' messages and denies SendMessage and ListAgents" \
+  jq -e '.crossSessionInbound == "refuse" and (.permissions.deny | index("SendMessage") and index("ListAgents"))' "$g"
+gw="$(run env WS_PROFILE=work tmux-level --fenced "$T/levels/normal.json")"
+check "  work's copy (your own sessions) keeps messaging: no refusal, no deny" \
+  bash -c "[[ '$gw' == '$T/levels/normal@work.json' ]] && jq -e '(has(\"crossSessionInbound\") | not) and ((.permissions.deny // []) | index(\"SendMessage\") | not)' '$gw'"
+cp "$H/.local/bin/ws-profile" "$T/ws-profile.keep"; printf '#!/bin/sh\nexit 1\n' > "$H/.local/bin/ws-profile"
+g2="$(run env WS_PROFILE=acme tmux-level --fenced "$T/levels/normal.json")"
+check "  when the fence cannot be read, the custom profile's refusal still applies" jq -e '.crossSessionInbound == "refuse"' "$g2"
+cp "$T/ws-profile.keep" "$H/.local/bin/ws-profile"
+echo '{not json' > "$T/levels/broken.json"; : > "$L"
+( cd "$T/repos/acme-app" && run env WS_PROFILE=acme CLAUDE_CONFIG_DIR="$A" claude-resume --settings "$T/levels/broken.json" ) </dev/null 2>"$T/cr.err"
+check "  and claude-resume does not start a custom profile's Claude it could not fence" \
+  bash -c "! grep -q '^claude ' '$L' && grep -q 'Claude not started' '$T/cr.err'"
 H2="$T/home2"; mkdir -p "$H2/.local/bin" "$H2/.local/lib"; cp "$H/.local/bin/"{ws-profile,tmux-level} "$H2/.local/bin/"; cp "$H/.local/lib/ws-profile.sh" "$H2/.local/lib/"
 check "with only work and personal (one store, no custom profile) the file is used as it is" \
   test "$(env HOME="$H2" PATH="$H2/.local/bin:$F:/usr/bin:/bin" tmux-level --fenced "$T/levels/normal.json")" == "$T/levels/normal.json"

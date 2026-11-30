@@ -88,7 +88,7 @@ controls:
   - 'files/home/.claude/settings.json:512-522 (guard hook with onFailure block: a missing or crashing guard blocks)'
   - 'files/home/.claude/settings.json:555-584,904-912 (the runtime gate and the MCP pin gate also fail closed: onFailure
     block on PreToolUse and UserPromptSubmit)'
-  - 'files/home/.local/bin/tmux-level:110-118 (every generated profile, each level, solo, agent identities and swarms, carries
+  - 'files/home/.local/bin/tmux-level:110-121 (every generated profile, each level, solo, agent identities and swarms, carries
     disableAllHooks false: --settings outranks a repository that sets it true)'
   - 'files/etc/claude-code/managed-settings.json (managed drop-in: deny floor, disableAllHooks false, guard and runtime
     gate as root failing closed, bypass disabled)'
@@ -136,9 +136,9 @@ controls:
     hand-typed claude runs strict)'
   - files/home/.config/claude-levels/normal-adds.json:1-38 (the commands the normal level excludes from the sandbox, and
     the sandbox on, admin-required and failing closed, so a repository cannot turn it off or exclude more)
-  - 'files/home/.local/bin/tmux-level:140-146 (the normal profile keeps the admin-required sandbox even from a broken
+  - 'files/home/.local/bin/tmux-level:155-162 (the normal profile keeps the admin-required sandbox even from a broken
     normal-adds.json)'
-  - 'files/home/.local/bin/tmux-level:232-256 (full: --setting-sources local and --strict-mcp-config, no project settings
+  - 'files/home/.local/bin/tmux-level:260-284 (full: --setting-sources local and --strict-mcp-config, no project settings
     and no MCP server; a tracked settings.local.json warns; ADR 0032)'
   - docs/adr/0032-full-level-without-project-settings-or-mcp.md
   - files/home/.local/bin/tmux-level:11-24,157-164,219 (normal = claude-resume --settings normal.json, generated from
@@ -1052,6 +1052,12 @@ controls:
     profile''s pinned folders, and removes what earlier versions copied from work: servers with their env and headers,
     other projects; B-03)'
   - 'files/home/.local/bin/ws-profile:624-636 (ws-profile audit fails a profile with MCP servers that are not the kit''s)'
+  - 'files/home/.local/bin/tmux-level:110-134 (messages from other Claude sessions: full refuses them, the other levels hold
+    them unless the owner''s ~/.config/claude-levels/inbound says otherwise; passed with --settings, ADR-033)'
+  - 'files/home/.local/bin/tmux-level:222-258 (a custom profile''s tab refuses other sessions'' messages and denies
+    SendMessage and ListAgents; claude-resume does not start it without that copy)'
+  - 'files/home/.local/bin/ws-audit:956-1000 (checks the levels, the user settings and every custom profile''s copy)'
+  - docs/adr/0033-cross-session-messages-held-or-refused.md
   - files/home/.config/tmux-claude/accounts.sh:1-38 (every new shell exports its tab's profile, so hand-typed az, gh,
     kubectl and aws use the same identity)
   - files/home/.claude/hooks/guard.sh:263-281 (in an agent or custom-profile tab, switching Claude, az, gh or kubectl to

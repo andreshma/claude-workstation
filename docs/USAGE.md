@@ -940,6 +940,18 @@ command yourself with `!` or in a floating shell (`Ctrl+b g`).
 
 Telegram never offers to run commands in a `bare` or solo-mode tab.
 
+**Messages from your other Claude sessions** ([ADR 0033](adr/0033-cross-session-messages-held-or-refused.md)).
+Another session can send a tab a message (`SendMessage`). At `normal`, solo and `bare` each message is **held**: it
+shows as a one-line notice and does not reach Claude; read it with Ctrl+O and act on it yourself. At `full` messages
+are refused, and a custom profile's tab refuses them and cannot list or message any session (its subagents still run,
+but cannot be messaged or resumed). To change what normal, solo and bare do, in a plain shell:
+
+```bash
+echo accept  > ~/.config/claude-levels/inbound   # deliver them again (any session of yours can steer the tab)
+echo default > ~/.config/claude-levels/inbound   # Claude Code's own per-message rule (before ADR 0033)
+rm ~/.config/claude-levels/inbound               # back to hold; restart the tabs (tmux-claude-restart --all)
+```
+
 Your Obsidian vault is read-only for Claude: it runs `obsidian-ro`, which passes only the Obsidian CLI's read verbs
 (`read`, `search`, `tasks`, `daily:read`, `files`, `tags`, `backlinks`…) without asking and refuses the rest, and
 the plain `obsidian` asks you every time (`create`, `append`, `command`, `web`, `eval`, `plugins:restrict` act on the

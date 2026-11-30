@@ -39,6 +39,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0030](0030-aws-credentials-per-profile.md) | AWS CLI credentials per profile, and the SSO caches that stay shared | Accepted |
 | [0031](0031-finder-work-view-per-project.md) | A «work» view in the finder: one row per project, built from cached data only | Accepted |
 | [0032](0032-full-level-without-project-settings-or-mcp.md) | The full level loads no project settings and no MCP server | Accepted |
+| [0033](0033-cross-session-messages-held-or-refused.md) | Messages from other Claude sessions: held by default, refused at full and in custom profiles | Accepted |
 
 Records 0001 to 0007 are not in this repository. Its history mentions 0001 to 0006 only as part of a design
 document that was never part of it, and nothing mentions 0007; the code, the changelog and the other documents do not

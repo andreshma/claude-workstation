@@ -111,10 +111,25 @@ isolate() {
 # carries, whatever the level (WS-AI-002): «disableAllHooks: false». The --settings flag outranks project and local
 # settings, so a repository's .claude/settings.json with «disableAllHooks: true» can no longer turn off the guard, the
 # audit log, the emergency stop or the memory and MCP pin gates (code.claude.com/docs/en/hooks, disableAllHooks).
+# It also sets what the tab does with messages from your other Claude sessions (crossSessionInbound, ADR-033): see
+# inbound below. A value passed with --settings outranks your user settings, and a repository can only make it stricter.
 profile() {
   local out
   out="$(profile_body "$@")" || return $?
-  jq '. + {disableAllHooks: false}' <<<"$out"
+  jq --arg xs "$(inbound "$1")" '. + {disableAllHooks: false} | if $xs == "" then . else .crossSessionInbound = $xs end' <<<"$out"
+}
+
+# inbound <level> — crossSessionInbound for that level (code.claude.com/docs/en/cross-session-messaging, «Control
+# inbound messages»): full, for repositories you do not trust, «refuse» (messages are dropped); the others «hold» (each
+# message shows as a notice and is not delivered to Claude: read it with Ctrl+O and act on it yourself). Yours to change
+# for those levels in a plain shell: ~/.config/claude-levels/inbound with hold, accept, refuse or default (no value:
+# Claude Code decides per message from the two sessions' permission modes, as before ADR-033). A custom profile's tab
+# always refuses, and cannot message other sessions either (fenced below).
+inbound() {
+  local v=""
+  [[ "$1" == full ]] && { echo refuse; return 0; }
+  { read -r v < "$D/inbound"; } 2>/dev/null || true
+  case "$v" in hold|accept|refuse) echo "$v" ;; default) echo "" ;; *) echo hold ;; esac
 }
 
 profile_body() {   # level [settings] [project folder] → JSON, without the floor (profile adds it)
@@ -206,9 +221,12 @@ profile_prefix() {
 
 # fenced <settings.json> — the copy of that file with the fence of this process's profile (ws-profile --fence):
 # sandbox.filesystem.denyRead and Read deny rules for the other profiles' conversations and Claude logins. Lists merge
-# across sources, so the copy only ADDS. No fence, no ws-profile or a file that is not JSON: the same path.
+# across sources, so the copy only ADDS. In a custom profile's tab (another organisation, ADR-021) the copy also
+# refuses messages from your other sessions and denies SendMessage and ListAgents, so the tab can neither be steered by
+# nor write to a session of another organisation (ADR-033; it also loses messaging its own subagents and teammates).
+# No fence and no custom profile, no ws-profile or a file that is not JSON: the same path.
 fenced() {
-  local f="$1" n="${WS_PROFILE:-}" fj out tmp
+  local f="$1" n="${WS_PROFILE:-}" fj out tmp custom=false
   [[ -f "$f" && -x "$HOME/.local/bin/ws-profile" ]] || { printf '%s\n' "$f"; return 0; }
   if ! [[ "$n" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
     case "${CLAUDE_CONFIG_DIR:-}" in
@@ -216,17 +234,27 @@ fenced() {
       "$HOME/.claude-profiles/"*) n="${CLAUDE_CONFIG_DIR#"$HOME/.claude-profiles/"}" ;; *) n=work ;;
     esac
   fi
-  fj="$("$HOME/.local/bin/ws-profile" --fence "$n" 2>/dev/null)" || { printf '%s\n' "$f"; return 0; }
-  if [[ "$(jq -r '(.dirs | length) + (.files | length)' <<<"$fj" 2>/dev/null)" == 0 ]]; then printf '%s\n' "$f"; return 0; fi
+  [[ "$n" == work || "$n" == personal ]] || custom=true
+  if ! fj="$("$HOME/.local/bin/ws-profile" --fence "$n" 2>/dev/null)"; then
+    $custom || { printf '%s\n' "$f"; return 0; }
+    fj='{"dirs": [], "files": []}'   # the fence could not be read: the messaging refusal still applies
+  fi
+  if ! $custom && [[ "$(jq -r '(.dirs | length) + (.files | length)' <<<"$fj" 2>/dev/null)" == 0 ]]; then
+    printf '%s\n' "$f"; return 0
+  fi
   out="${f%.json}@$n.json"; [[ "$out" == "$f" ]] && out="$f@$n.json"
   tmp="$(mktemp "$(dirname "$out")/.fence.XXXXXX")" || { printf '%s\n' "$f"; return 0; }
-  if jq --argjson fe "$fj" '(. // {})
+  if jq --argjson fe "$fj" --argjson custom "$custom" '(. // {})
       | .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + (($fe.dirs + $fe.files) | map("/" + .))) | unique)
-      | .permissions.deny = (((.permissions.deny // []) + ($fe.dirs | map("Read(/" + . + "/**)")) + ($fe.files | map("Read(/" + . + ")"))) | unique)' \
+      | .permissions.deny = (((.permissions.deny // []) + ($fe.dirs | map("Read(/" + . + "/**)")) + ($fe.files | map("Read(/" + . + ")"))) | unique)
+      | if $custom then .crossSessionInbound = "refuse" | .permissions.deny = ((.permissions.deny + ["SendMessage", "ListAgents"]) | unique)
+        else . end' \
       "$f" > "$tmp" 2>/dev/null; then
     chmod 600 "$tmp" && mv -f "$tmp" "$out" && printf '%s\n' "$out" && return 0
   fi
-  rm -f "$tmp"; echo "tmux-level: could not add the profile fence to $f" >&2; printf '%s\n' "$f"
+  rm -f "$tmp"; echo "tmux-level: could not add the profile fence to $f" >&2
+  $custom && return 1   # a custom profile's tab never starts without its refusal
+  printf '%s\n' "$f"
 }
 
 # tracked_local <folder> — 0 when the folder's repository tracks .claude/settings.local.json (in the folder or at the
@@ -278,7 +306,7 @@ case "${1:-}" in
   --profile) : "${2:?level}"; profile "$(canon "$2")" "${3:-}" "${4:-}"; exit $? ;;
   --command) : "${2:?level}"; pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(canon "$2")" "${3:-}")" || exit 1
              echo "$(profile_prefix "$ppane")$pre$c"; exit 0 ;;
-  --fenced) fenced "${2:?settings file}"; exit 0 ;;
+  --fenced) fenced "${2:?settings file}"; exit $? ;;
   --new-tab-command) pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(default_level)" "${2:-}")" || exit 1
              echo "$pre$c"; exit 0 ;;
   default)
