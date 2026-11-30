@@ -250,8 +250,26 @@ prod_sub() {
 case "$tool" in Bash|mcp__*) ;; *) [[ -n "$cmd" ]] && tool=Bash ;; esac
 case "$tool" in
   Bash)
-    # Without the quoted text: what remains are the words the shell executes.
-    sc="$(sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g" <<<"$cmd")"
+    # The words the shell executes (R44): heredoc bodies dropped, since they are data (a python script, a file being
+    # written), unless the line that opens one also runs a shell (bash <<EOF, cat <<EOF | sh), whose body is commands;
+    # then quoted text removed, left to right as the shell reads it, also when a quote spans lines.
+    sc="$(printf '%s' "$cmd" | tr '\n' '\001' | awk '{
+      n = split($0, L, "\001"); out = ""; delim = ""; keep = 0
+      for (i = 1; i <= n; i++) {
+        line = L[i]
+        if (delim != "") {
+          t = line; gsub(/^[ \t]+|[ \t]+$/, "", t)
+          if (t == delim) delim = ""; else if (keep) out = out "\n" line
+          continue
+        }
+        if (match(line, /(^|[^<])<<-?[ \t]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*/)) {
+          d = substr(line, RSTART, RLENGTH); sub(/^[^<]*<<-?[ \t]*["'"'"']?/, "", d); delim = d
+          keep = (line ~ /(^|[;&|( \t])(ba|z|da|k)?sh([ \t;&|)]|$)/) }
+        out = out (i > 1 ? "\n" : "") line
+      }
+      s = out; r = ""
+      while (match(s, /'"'"'[^'"'"']*'"'"'|"([^"\\]|\\.)*"/)) { r = r substr(s, 1, RSTART - 1); s = substr(s, RSTART + RLENGTH) }
+      printf "%s", r s }')"
     GIT='git([[:space:]]+-[cC][[:space:]]*[^[:space:]]+)*[[:space:]]+'
     if grep -Eq "${GIT}push([[:space:]]|\$)" <<<"$sc"; then
       rest="$(grep -Eo "${GIT}push[^|;&]*" <<<"$sc" | sed -E "s/^${GIT}push//" | tr '\n' ' ')"

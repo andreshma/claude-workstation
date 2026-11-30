@@ -287,6 +287,10 @@ All notable changes to this project are documented here. The format is based on
   `Agent-Session:` trailer right under the subject, with no blank line, so the trailer became part of the subject.
   git hands the hook that message without its final newline; the gate now adds it before `git interpret-trailers`.
   Merge, `-m`, `-F`, amend and squash commits are covered by `tests/gate-commit-msg.sh`.
+- Guard (R44): the rules on `git commit -n`, `--no-verify`, `core.hooksPath` and the other command words no longer
+  fire on a heredoc body (a python script or a file being written that mentions them) or on a quoted message that spans
+  lines. A heredoc fed to a shell (`bash <<EOF`, `cat <<EOF | sh`) is still read as commands, and a real `-n` after a
+  heredoc is still blocked.
 
 ## [4.1.0] - 2026-11-30
 

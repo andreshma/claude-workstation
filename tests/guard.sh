@@ -495,6 +495,15 @@ git config get core.hooksPath
 git config --get-all ws.gate.skip
 git config --list --show-origin
 EOF
+# R44: the gate rules read only the words the shell runs. A heredoc body is data (a python script, a file being
+# written) and a quote may span lines; a heredoc fed to a shell is commands, and a real -n after one is still seen.
+expect 0 $'python3 - <<\'PY\'\nimport subprocess\nprint("never run git commit -n here")\n# git commit --no-verify -m x\nPY'
+expect 0 $'cat > notes.md <<EOF\ngit commit -n bypasses the gate\ngit config core.hooksPath /dev/null\nEOF'
+expect 0 $'git commit -m "fix: x\n\nThe guard used to read git commit -n in this body"'
+expect 2 $'bash <<EOF\ngit commit -n -m x\nEOF'
+expect 2 $'cat <<\'EOF\' | sh\ngit commit --no-verify -m x\nEOF'
+expect 2 $'python3 - <<\'PY\'\nprint("data")\nPY\ngit commit -n -m x'
+expect 2 $'cat > notes.md <<EOF\nnothing\nEOF\ngit config core.hooksPath /dev/null'
 # Every tool that runs a shell command gets the Bash checks (AG-03): Monitor, PowerShell, and an unknown built-in
 # tool whose input has a command. On main, a forced push to main, curl|sh and a ~/.ssh read are blocked from each.
 git -C "$H/r" checkout -q main
