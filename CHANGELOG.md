@@ -291,6 +291,9 @@ All notable changes to this project are documented here. The format is based on
   fire on a heredoc body (a python script or a file being written that mentions them) or on a quoted message that spans
   lines. A heredoc fed to a shell (`bash <<EOF`, `cat <<EOF | sh`) is still read as commands, and a real `-n` after a
   heredoc is still blocked.
+- Settings (A16): the deny rule on `core.hooksPath` also blocked the read-only `git config --get core.hooksPath`. It
+  now names only the write forms (a value after the key, and `--unset`/`unset`), in `settings.json` and in the managed
+  template; the guard already let the reads through.
 
 ## [4.1.0] - 2026-11-30
 

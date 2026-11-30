@@ -201,5 +201,26 @@ check "--managed --dry-run runs no sudo and installs nothing else" bash -c "[[ !
 HOME="$H/mh" PATH="$H/mh/bin:$PATH" bash "$root/install.sh" --managed --win-user tester </dev/null >/dev/null 2>&1; r=$?
 check "--managed without a terminal refuses and runs no sudo" bash -c "[[ $r != 0 && ! -e '$H/sudo.log' ]]"
 
+# A16: the deny rules block the write forms of core.hooksPath and leave the reads alone. denied <file> <command> —
+# 0 when a Bash(…) deny rule of the file matches the command (Claude Code's wildcard: * is any text).
+denied() {
+  jq -r '.permissions.deny[] | select(startswith("Bash(")) | .[5:-1]' "$1" | python3 -c '
+import re, sys
+cmd = sys.argv[1]
+sys.exit(0 if any(re.fullmatch(".*".join(map(re.escape, r.rstrip("\n").split("*"))), cmd) for r in sys.stdin) else 1)' "$2"
+}
+not_denied() { ! denied "$@"; }
+for f in "$S" "$M"; do
+  for c in 'git config core.hooksPath /dev/null' 'git config --global core.hooksPath /tmp/x' 'git config --unset core.hooksPath' \
+           'git config --global --unset-all core.hooksPath' 'git config unset core.hooksPath' 'git config set core.hooksPath x' \
+           'git config --replace-all core.hooksPath x' 'git -c core.hooksPath=/dev/null commit -m x'; do
+    check "${f##*/} denies: $c" denied "$f" "$c"
+  done
+  for c in 'git config --get core.hooksPath' 'git config --global --get core.hooksPath' 'git config core.hooksPath' \
+           'git config get core.hooksPath'; do
+    check "${f##*/} lets the read through: $c" not_denied "$f" "$c"
+  done
+done
+
 printf 'hooks-settings: %d ok, %d failed\n' "$ok" "$bad"
 (( bad == 0 ))
