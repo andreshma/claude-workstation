@@ -257,6 +257,7 @@ managed_steps() {   # managed_steps <runner> — the commands, each passed to <r
   "$1" install -o root -g root -m 755 "$FILES/.claude/hooks/guard.sh" "$d/hooks/guard.sh"
   "$1" install -o root -g root -m 755 "$FILES/.claude/hooks/ws-runtime-gate.sh" "$d/hooks/ws-runtime-gate.sh"
   "$1" install -o root -g root -m 644 "$FILES/.local/lib/ws-credential-paths.txt" "$d/ws-credential-paths.txt"
+  "$1" install -o root -g root -m 644 "$FILES/.local/lib/ws-credential-exceptions.txt" "$d/ws-credential-exceptions.txt"
   if (( MCP_ALLOW )); then "$1" install -o root -g root -m 644 "$RENDER/55-ws-mcp-allow.json" "$d/managed-settings.d/55-ws-mcp-allow.json"; fi
 }
 install_managed() {

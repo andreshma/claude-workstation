@@ -1321,6 +1321,8 @@ controls:
     line covers every profile's Claude login)
   - 'files/home/.local/lib/ws-credential-paths.txt (the MemPalace palace on both sides of WSL, B-02: denied to sandboxed
     reads, the Read tool and the guard; the MemPalace MCP server and hooks run outside both and keep working)'
+  - 'files/home/.local/lib/ws-credential-exceptions.txt (ADR-035: only MemPalace''s backup, hook and Hub logs may be
+    read, as exact files; the same entries as sandbox.filesystem.allowRead)'
   - files/home/.claude/hooks/guard.sh:85-100 (the list, its /etc copy and a built-in minimum; glob lines expanded per
     call)
   - files/home/.local/bin/tmux-level:191-213 (every profile's Claude login also denied as a literal path in the

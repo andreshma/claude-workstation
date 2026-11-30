@@ -1052,6 +1052,11 @@
         "/@WINHOME@/.mempalace",
         "~/.mempalace",
         "~/.local/share/mempalace"
+      ],
+      "allowRead": [
+        "/@WINHOME@/.mempalace/backups/backup.log",
+        "/@WINHOME@/.mempalace/hook_state/hook.log",
+        "/@WINHOME@/.mempalace/server/*/hub.log"
       ]
     }
   },

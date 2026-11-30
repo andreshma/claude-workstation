@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`
+  and `server\*\hub.log` under `%UserProfile%\.mempalace`. They are listed in the new
+  `~/.local/lib/ws-credential-exceptions.txt`, which `guard.sh` reads and `sandbox.filesystem.allowRead` mirrors, so
+  the exception is the same at every level. Only reads of exactly those files: the rest of the palace stays denied
+  (B-02), and so do writes to them, links to other files and recursive commands on their folders. After updating:
+  `bash install.sh`, and `bash install.sh --managed` again if you use the managed drop-in.
+
 ## [4.1.0] - 2026-11-30
 
 This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and

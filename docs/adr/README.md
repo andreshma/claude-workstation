@@ -41,6 +41,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0032](0032-full-level-without-project-settings-or-mcp.md) | The full level loads no project settings and no MCP server | Accepted |
 | [0033](0033-cross-session-messages-held-or-refused.md) | Messages from other Claude sessions: held by default, refused at full and in custom profiles | Accepted |
 | [0034](0034-azure-mcp-read-only-by-default.md) | The Azure MCP server starts read-only | Accepted |
+| [0035](0035-mempalace-logs-readable.md) | MemPalace's operational logs are readable inside the denied palace | Accepted |
 
 Records 0001 to 0007 are not in this repository. Its history mentions 0001 to 0006 only as part of a design
 document that was never part of it, and nothing mentions 0007; the code, the changelog and the other documents do not
