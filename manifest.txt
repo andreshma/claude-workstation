@@ -175,5 +175,10 @@
 .local/lib/ws-mirror.sh
 .local/lib/ws-tools.lock
 .local/lib/ws-keys/
+.local/lib/ws-py/checkov/
+.local/lib/ws-py/markitdown/
+.local/lib/ws-py/pre-commit/
+.local/lib/ws-py/ruff/
+.local/lib/ws-py/uv/
 .local/bin/ws-plugins
 .config/tmux-claude/plugins.lock

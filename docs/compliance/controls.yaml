@@ -1825,10 +1825,13 @@ controls:
   status: partial
   evidence:
   - .github/workflows/ci.yml:25,76,101 (actions pinned by commit SHA with the version as a comment)
-  - .github/dependabot.yml (actions and the pinned npm packages, 7-day cooldown)
+  - .github/dependabot.yml (actions, the pinned npm packages and the hash-pinned Python requirements, 7-day cooldown)
   - files/home/.local/lib/ws-npm/agent-browser/package-lock.json (npm tools pinned with ws-pinned)
-  - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, gitleaks and azd included; checkov by
-    version)
+  - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, gitleaks and azd included; the
+    Python tools by version, each with its requirements file)
+  - files/home/.local/lib/ws-py/checkov/requirements.txt (pre-commit, markitdown, uv, ruff and checkov with every
+    dependency pinned by sha256; ws-tools py_pinned installs each with --require-hashes --no-deps into its own venv)
+  - .github/requirements/bandit/requirements.txt (CI's bandit, hash-pinned the same way)
   - .github/workflows/ci.yml:73-92 (CI gitleaks checked against the same pinned sha256, not the release checksum file)
   - files/home/.local/bin/ws-tools:180-262 (pinned download, sha256 against the kit's pin, cosign keyless verification where
     upstream signs (tflint), the pinned cosign installed first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)

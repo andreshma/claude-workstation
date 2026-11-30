@@ -89,6 +89,14 @@ All notable changes to this project are documented here. The format is based on
   Ubuntu's apt package was 8.16.0, from 2023. CI uses the same release and checks it against the pinned sha256
   instead of the release's own checksum file; `tests/supply-tools.sh` keeps the two pins equal. To get it:
   `ws-tools install gitleaks` (the git gate uses the first gitleaks in your PATH, and `~/.local/bin` comes first).
+- The Python tools are hash-pinned (review 360, D-06): pre-commit 4.7.0, markitdown 0.1.9 (only the docx, pptx, xlsx,
+  xls, pdf and outlook extras, not `[all]`), uv 0.13.9, ruff 0.17.6 and checkov 3.4.5 each have a
+  `~/.local/lib/ws-py/<tool>/requirements.txt` that pins every package, dependencies included, by version and sha256
+  (pip-compile `--generate-hashes`), and `ws-tools` installs each into its own venv under
+  `~/.local/share/ws-kit/venv/` with `pip --require-hashes --no-deps --only-binary :all:`, linking its commands into
+  `~/.local/bin`. A file that does not match its hash fails the install, with no override. CI installs bandit the same
+  way. Dependabot keeps the requirements current (pip, 7-day cooldown). Copies installed earlier with pipx or
+  `uv tool` are not removed: `pipx uninstall <tool>` and `ws-tools install <tool>` move one to its pinned venv.
 
 ## [4.1.0] - 2026-11-30
 

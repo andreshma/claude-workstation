@@ -5,7 +5,10 @@
 #   ws-tools     installs a GitHub binary only when its sha256 equals the pin of ws-tools.lock; a signed upstream
 #                (cosign) is verified, with the pinned cosign installed first when missing; a mismatch fails closed and
 #                WS_TOOLS_ALLOW_UNVERIFIED=1 is logged and lands in the audit hash chain; checkov is installed at its
-#                pinned version; `install gate` brings the git gate's scanners
+#                pinned version; `install gate` brings the git gate's scanners; nothing downloaded runs as root from a
+#                path you can write (a file swapped during the sudo prompt is refused) and no installer uses a fixed
+#                /tmp name; vendor apt keys are pinned by fingerprint; gitleaks is pinned in ws-tools and in CI; the
+#                Python tools install from hash-pinned requirements, one venv each, and a tampered hash is refused
 #   ws-plugins   clones each plugin at its plugins.lock commit, puts back a changed file, moves out a plugin with an
 #                added script or a rewritten history, keeps an untouched checkout when upstream is unreachable, and
 #                verify fails on an unpinned @plugin; the override is audited; install.sh uses it instead of TPM
@@ -45,10 +48,19 @@ mklock() {
     printf 'osv-scanner v2.7.1 github:google/osv-scanner osv-scanner_linux_amd64 %s none\n' "$(sha "$OSV/osv-scanner_linux_amd64")"
     printf 'tflint v0.66.0 github:terraform-linters/tflint tflint_linux_amd64.zip %s cosign:checksums.txt\n' "$(sha "$TFL/tflint_linux_amd64.zip")"
     printf 'cosign v3.1.4 github:sigstore/cosign cosign-linux-amd64 %s none\n' "$(sha "$COS/cosign-linux-amd64")"
-    printf 'checkov 3.4.5 pypi:checkov - - none\n'
+    printf 'checkov 3.4.5 pypi:checkov ws-py/checkov/requirements.txt - none\n'
   } > "$T/tools.lock"
 }
 mklock
+# Hash-pinned Python tools: a local wheel index (pip's own PIP_NO_INDEX and PIP_FIND_LINKS, no network) and
+# requirements files pinned to it, in place of ~/.local/lib/ws-py.
+WH="$T/wheels" PY="$T/ws-py"
+pyreq() {   # pyreq <tool> <version> [sha256] — <tool>/requirements.txt pinned to its fixture wheel (or to that hash)
+  local w; w="$(python3 -I "$ROOT/tests/lib/mkwheel.py" "$WH" "$1" "$2")"; mkdir -p "$PY/$1"
+  printf '%s==%s \\\n    --hash=sha256:%s\n' "$1" "$2" "${3:-$(sha "$w")}" > "$PY/$1/requirements.txt"
+}
+pyreq checkov 3.4.5
+export WS_TOOLS_PY_DIR="$PY" PIP_NO_INDEX=1 PIP_FIND_LINKS="$WH" PIP_CONFIG_FILE=/dev/null
 export WS_TOOLS_LOCK="$T/tools.lock" WS_TOOLS_GH_BASE="file://$T/gh" WS_TOOLS_NO_INVENTORY=1
 tools() { bash "$B/ws-tools" install --force "$@" > "$T/out" 2>&1; }
 
@@ -73,8 +85,11 @@ check "a signature that does not verify is refused" not tools tflint
 check "  nothing is installed" not test -e "$HOME/.local/bin/tflint"
 echo 0 > "$T/cosign-rc"; echo "0000  tflint_linux_amd64.zip" > "$TFL/checksums.txt"
 check "a signed checksum file that does not list the pin is refused" not tools tflint
-check "checkov is installed at its pinned version" bash -c "$(declare -f tools); B='$B' T='$T'; tools checkov && grep -qx 'install checkov==3.4.5' '$T/pipx.log'"
-check "ws-tools install gate asks for the three scanners" bash -c "rm -f '$T/pipx.log'; bash '$B/ws-tools' install --force gate >/dev/null 2>&1; grep -q 'checkov==3.4.5' '$T/pipx.log'"
+check "checkov is installed at its pinned version, in a venv of its own" bash -c "$(declare -f tools); B='$B' T='$T'; tools checkov &&
+  '$HOME/.local/bin/checkov' | grep -qx 'checkov 3.4.5' && test -x '$HOME/.local/share/ws-kit/venv/checkov/bin/checkov'"
+rm -rf "$HOME/.local/share/ws-kit/venv/checkov" "$HOME/.local/bin/checkov"
+check "ws-tools install gate brings the git gate's scanners (checkov among them)" bash -c "
+  bash '$B/ws-tools' install --force gate >/dev/null 2>&1; '$HOME/.local/bin/checkov' | grep -qx 'checkov 3.4.5'"
 check "the kit's lock pins every GitHub binary ws-tools installs, with a 64-hex sha256" bash -c "
   for n in osv-scanner tflint k9s hadolint starship agg cosign gitleaks azd; do
     awk -v n=\$n '\$1 == n && \$3 ~ /^github:/ && \$5 ~ /^[0-9a-f]{64}\$/ { f = 1 } END { exit !f }' '$ROOT/files/home/.local/lib/ws-tools.lock' || exit 1; done"
@@ -220,6 +235,55 @@ gl() { env TMPDIR="$T/tmp" WS_TOOLS_LOCK="$T/gl.lock" bash -c "source '$B/ws-too
 check "the pinned gitleaks is installed into ~/.local/bin" bash -c "$(declare -f gl); T='$T' B='$B'; gl && '$HOME/.local/bin/gitleaks' | grep -qx 8.30.1"
 rm -f "$HOME/.local/bin/gitleaks"; echo tampered >> "$GL/gitleaks_8.30.1_linux_x64.tar.gz"
 check "  a release that differs from the pin is refused" bash -c "$(declare -f gl); T='$T' B='$B'; ! gl && ! test -e '$HOME/.local/bin/gitleaks'"
+
+
+echo "7) Python tools: hash-pinned requirements, one venv per tool (D-06)"
+KPY="$ROOT/files/home/.local/lib/ws-py"
+check "every kit requirements file pins each package by version and sha256 (and nothing else)" python3 -I -c '
+import re, sys, pathlib
+files = sorted(pathlib.Path(sys.argv[1]).glob("*/requirements.txt")) + [pathlib.Path(sys.argv[2])]
+assert len(files) == 6, files
+for f in files:
+    text = re.sub(r"\\\n", " ", f.read_text())
+    reqs = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    assert reqs, f
+    for l in reqs:
+        assert re.match(r"^[A-Za-z0-9_.-]+==[0-9][^ ;]*( ; [^-]+)? +(--hash=sha256:[0-9a-f]{64} *)+$", l), (f, l)
+' "$KPY" "$ROOT/.github/requirements/bandit/requirements.txt"
+check "the lock's pypi rows name a requirements file of the same version" bash -c "
+  n=0; while read -r name ver src asset _; do
+    [[ \"\$src\" == pypi:* ]] || continue; n=\$((n + 1))
+    grep -qixE \"\${src#pypi:}(\\[[a-z,]+\\])?==\$ver\" '$ROOT/files/home/.local/lib/'\"\${asset%/requirements.txt}\"/requirements.in || exit 1
+    grep -qiE \"^\${src#pypi:}==\$ver \" '$ROOT/files/home/.local/lib/'\"\$asset\" || exit 1
+  done < <(grep -v '^#' '$ROOT/files/home/.local/lib/ws-tools.lock'); test \$n -eq 5"
+check "markitdown gets only the extras it needs, not [all]" \
+  grep -qx 'markitdown\[docx,pptx,xlsx,xls,pdf,outlook\]==[0-9.]*' "$KPY/markitdown/requirements.in"
+check "no tool is installed with pipx or uv tool install (unpinned dependencies)" \
+  bash -c "! grep -qE '\\|pipx:|uv tool install' '$B/ws-tools'"
+check "install.sh installs the requirements files (manifest.txt)" bash -c "
+  for t in checkov markitdown pre-commit ruff uv; do grep -qx \".local/lib/ws-py/\$t/\" '$ROOT/manifest.txt' || exit 1; done"
+check "CI installs bandit with --require-hashes, at the version it declares" bash -c "
+  grep -q -- '--require-hashes --no-deps --only-binary :all:' '$ROOT/.github/workflows/ci.yml' &&
+  v=\$(sed -n 's/^ *BANDIT_VERSION: *\\([0-9.]*\\).*/\\1/p' '$ROOT/.github/workflows/ci.yml') && grep -qx \"bandit==\$v\" '$ROOT/.github/requirements/bandit/requirements.in'"
+check "Dependabot watches every requirements folder, with a 7-day cooldown" python3 -I -c '
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+pip = [u for u in d["updates"] if u["package-ecosystem"] == "pip"]
+assert len(pip) == 1 and pip[0]["cooldown"]["default-days"] >= 7
+want = {f"/files/home/.local/lib/ws-py/{t}" for t in ("checkov", "markitdown", "pre-commit", "ruff", "uv")} | {"/.github/requirements/bandit"}
+assert set(pip[0]["directories"]) == want, pip[0]["directories"]
+' "$ROOT/.github/dependabot.yml"
+py() { env TMPDIR="$T/tmp" bash -c "source '$B/ws-tools'; py_pinned $*" > "$T/out" 2>&1; }
+pyreq demo-tool 1.0
+check "a tool whose files match their hashes is installed in its own venv, its command linked" \
+  bash -c "$(declare -f py); T='$T' B='$B'; py demo-tool demo-tool && '$HOME/.local/bin/demo-tool' | grep -qx 'demo-tool 1.0'"
+pyreq demo-tool 1.0 "$(printf '%064d' 0)"
+rm -f "$HOME/.local/bin/demo-tool"
+check "a tampered hash is refused" not py demo-tool demo-tool
+check "  pip said why (hash mismatch)" grep -qi 'hash' "$T/out"
+check "  no venv and no command are left" bash -c "! test -e '$HOME/.local/share/ws-kit/venv/demo-tool' && ! test -e '$HOME/.local/bin/demo-tool'"
+printf 'demo-tool==1.0\n' > "$PY/demo-tool/requirements.txt"
+check "a requirement without a hash is refused" not py demo-tool demo-tool
 
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

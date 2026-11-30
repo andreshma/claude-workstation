@@ -2,7 +2,8 @@
 #
 # ws-tools — inventory of the workstation's tools in WSL (what is there, which version, what
 # is missing) and installation per tool or per group from official sources: apt (signed
-# repos), pipx (PyPI, pinned versions), GitHub binaries pinned by version and sha256 in ~/.local/lib/ws-tools.lock
+# repos, keys pinned by fingerprint), Python tools in a venv each from hash-pinned requirements (~/.local/lib/ws-py),
+# GitHub binaries pinned by version and sha256 in ~/.local/lib/ws-tools.lock
 # and, where upstream signs its release, verified with cosign (WS-SEC-016), or npm packages pinned with a committed
 # package-lock.json (ws-pinned: exact version and sha512 of every tarball, install scripts off).
 #
@@ -14,6 +15,7 @@
 #   ws-tools pins                            the pinned versions (ws-tools.lock)
 # A download whose sha256 or signature does not match is refused (fail closed). WS_TOOLS_ALLOW_UNVERIFIED=1 installs
 # it anyway: each use is logged in ~/.local/state/ws-tools/overrides.log and in the audit log (ws-audit --verify-log).
+# A Python package that does not match its hash has no override.
 set -uo pipefail
 MIN_FREE_GB=10
 LOCK="${WS_TOOLS_LOCK:-$HOME/.local/lib/ws-tools.lock}"
@@ -57,20 +59,20 @@ TOOLS=(
   "compose|containers|docker compose version|manual:comes with Docker Desktop"
   "scout|containers|docker scout --help >/dev/null 2>&1 && echo available|manual:comes with Docker Desktop (docker scout cves <image>)"
   "hadolint|containers|hadolint --version|fn:hadolint"
-  "checkov|quality|checkov --version|fn:checkov"
-  "pre-commit|quality|pre-commit --version|pipx:pre-commit"
+  "checkov|quality|$HOME/.local/share/ws-kit/venv/checkov/bin/checkov --version|fn:checkov"
+  "pre-commit|quality|$HOME/.local/share/ws-kit/venv/pre-commit/bin/pre-commit --version|fn:pre_commit"
   "k6|quality|k6 version|fn:k6"
   "osv-scanner|quality|osv-scanner --version|fn:osv"
   "cosign|quality|cosign version|fn:cosign"
-  "markitdown|quality|markitdown --version|pipx:markitdown[all]"
+  "markitdown|quality|$HOME/.local/share/ws-kit/venv/markitdown/bin/markitdown --version|fn:markitdown"
   "pandoc|quality|pandoc --version|apt:pandoc"
   "pdfimages|quality|pdfimages -v 2>&1|apt:poppler-utils"
   "yamllint|quality|yamllint --version|apt:yamllint"
   "python3|python|python3 -m venv --help >/dev/null && python3 --version|apt:python3-venv"
   "chafa|base|chafa --version | head -1|apt:chafa"
   "numpy|python|python3 -c 'import numpy; print(numpy.__version__)'|apt:python3-numpy"
-  "uv|python|uv --version|pipx:uv"
-  "ruff|python|ruff --version|fn:ruff"
+  "uv|python|$HOME/.local/share/ws-kit/venv/uv/bin/uv --version|fn:uv"
+  "ruff|python|$HOME/.local/share/ws-kit/venv/ruff/bin/ruff --version|fn:ruff"
   "node-lts|web|node -e 'process.exit(+process.versions.node.split(\".\")[0] % 2)' && node --version|fn:fnm"
   "pnpm|web|pnpm --version|fn:pnpm"
   "agent-browser|web|$HOME/.local/bin/agent-browser --version|fn:agent_browser"
@@ -263,11 +265,32 @@ fn_gitleaks() {
     tar -xzf "$d/gl.tgz" -C "$d" gitleaks && install -m 755 "$d/gitleaks" "$HOME/.local/bin/gitleaks"; rc=$?
   rm -rf "$d"; return "$rc"
 }
-fn_checkov() {
-  local v; v="$(pin_of checkov | cut -d' ' -f1)"
-  [[ -n "$v" ]] || { echo "  ✖ checkov: no pin in $LOCK"; return 1; }
-  pipx install "checkov==$v"
+#######################################
+# py_pinned <tool> <command>... — a Python tool in a venv of its own (~/.local/share/ws-kit/venv/<tool>), installed
+# from the kit's ~/.local/lib/ws-py/<tool>/requirements.txt: every package, dependencies included, pinned by version
+# and sha256 (pip-compile --generate-hashes), installed with --require-hashes --no-deps --only-binary :all: (no
+# package outside the file, no build step running code at install time). A file that does not match its hash fails
+# the install, with no override. Links each command into ~/.local/bin. Returns: 0 if installed.
+#######################################
+PYREQ="${WS_TOOLS_PY_DIR:-$HOME/.local/lib/ws-py}"   # tests: fixture requirements
+py_pinned() {
+  local n="$1" req venv c; shift
+  req="$PYREQ/$n/requirements.txt" venv="$HOME/.local/share/ws-kit/venv/$n"
+  [[ -s "$req" ]] || { echo "  ✖ $n: $req is missing (bash install.sh)"; return 1; }
+  python3 -m venv --clear "$venv" >/dev/null 2>&1 \
+    || { echo "  ✖ $n: python3 -m venv failed (ws-tools install python3)"; return 1; }
+  if ! "$venv/bin/python" -m pip install --quiet --disable-pip-version-check --no-input \
+       --require-hashes --no-deps --only-binary :all: -r "$req"; then
+    rm -rf "$venv"; echo "  ✖ $n: a package is missing from $req or does not match its sha256; nothing installed"
+    return 1
+  fi
+  for c in "$@"; do ln -sfn "$venv/bin/$c" "$HOME/.local/bin/$c"; done
+  echo "  ✔ $n: $(grep -cE '^[A-Za-z0-9_.-]+==' "$req") hash-pinned packages in $venv"
 }
+fn_checkov()    { py_pinned checkov checkov; }
+fn_pre_commit() { py_pinned pre-commit pre-commit; }
+fn_markitdown() { py_pinned markitdown markitdown; }
+fn_uv()         { py_pinned uv uv uvx; }
 # Signing keys of the vendor apt repositories, pinned by fingerprint (checked by apt_repo before apt trusts them):
 #   Microsoft  packages.microsoft.com/keys/microsoft.asc, "Microsoft (Release signing)" (learn.microsoft.com, install
 #              the Azure CLI on Linux, manual steps; it also signs packages.microsoft.com/ubuntu/<release>/prod)
@@ -331,7 +354,7 @@ fn_starship() {
   gh_pinned starship "$d/s.tgz" &&
     tar -xzf "$d/s.tgz" -C "$d" && install -m 755 "$d/starship" "$HOME/.local/bin/starship"; local rc=$?; rm -rf "$d"; return "$rc"
 }
-fn_ruff() { uv tool install ruff; }
+fn_ruff() { py_pinned ruff ruff; }
 # rustup and fnm: their vendors' install scripts, run as you (never with sudo) from a private folder.
 fn_rustup() {
   local d rc; d="$(mktemp -d)"
@@ -423,6 +446,6 @@ case "${1:-}" in
   ""|inventory|check) inventory ;;
   install) shift; install_tools "$@"; exit $? ;;
   pins) grep -v '^#' "$LOCK" | awk 'NF { printf "%-13s %-9s %-36s %s\n", $1, $2, $3, $6 }' ;;
-  -h|--help) sed -n '3,16p' "$0" ;;
+  -h|--help) sed -n '3,18p' "$0" ;;
   *) echo "usage: ws-tools [install <group|set|tool>... | pins]" >&2; exit 2 ;;
 esac
