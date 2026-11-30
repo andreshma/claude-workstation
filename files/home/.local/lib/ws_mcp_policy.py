@@ -28,6 +28,8 @@ import re
 import time
 from pathlib import Path
 
+import ws_secrets
+
 H = Path.home()
 CONF = Path(os.environ.get("WS_MCP_FILTER_CONF") or H / ".config/ws-mcp/filter.json")
 PINS = Path(
@@ -41,33 +43,6 @@ NPM_ROOT = Path(os.environ.get("WS_PINNED_ROOT") or H / ".local/share/ws-kit/npm
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 LEVELS = ("full", "normal", "bare", "solo")
 PIN_MODES = ("block", "warn", "off")
-
-# The shapes ws-redact masks (same list as ws-mcp-keepalive; built in pieces so the kit's secret scanners do not
-# mistake this file for a leak). A key=value keeps its key.
-SECRETS = re.compile(
-    "|".join(
-        [
-            r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}",
-            r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
-            r"\bsk-[A-Za-z0-9_-]{20,}",
-            r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
-            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
-            r"\b[A-Za-z0-9_.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{30,}",
-            r"(?i:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}",
-            r"[?&](?i:sig)=[^&\s\"]+",
-            r"(?<=://)[^/:@\s]+:[^@\s/]+@",
-            r"-----BEGIN [A-Z ]*"
-            + "PRIV"
-            + r"ATE KEY-----[\s\S]*?(?:-----END [A-Z ]*"
-            + "PRIV"
-            + r"ATE KEY-----|$)",
-            (
-                r"((?i:password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
-                r"|connectionstring)[\"']?\s*[:=]\s*[\"']?)[^\"'\s;,&]+"
-            ),
-        ]
-    )
-)
 
 # The built-in policy, used when filter.json is missing or unreadable: no tool is hidden, caps and redaction on,
 # pinning blocks. A broken policy file never opens more than this.
@@ -86,15 +61,9 @@ DEFAULT_POLICY: dict = {
 
 
 def redact(text: str) -> tuple[str, int]:
-    """Masks the recognisable secrets of a string; returns the text and how many were masked."""
-    n = 0
-
-    def sub(m: re.Match) -> str:
-        nonlocal n
-        n += 1
-        return (m.group(1) + "***") if m.group(1) else "***"
-
-    return SECRETS.sub(sub, text), n
+    """Masks the recognisable secrets of a string with the kit's one list (ws_secrets, D-02); returns the text and
+    how many were masked."""
+    return ws_secrets.redact(text)
 
 
 def redact_tree(v, budget: list[int] | None = None):

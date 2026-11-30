@@ -109,7 +109,7 @@ def ai_summary(f: Path, data: dict) -> str:
     system = ("Summarize this software work conversation in the language the user writes in, in exactly 3 lines starting "
                "with 'Goal:', 'Done:' and 'Next:'. At most 25 words per line. No sensitive data.")
     script = ('source ~/.config/tmux-claude/ai-shell.sh 2>/dev/null; _ai_load_key; '
-              '_ai_redact | _ai_api "$1" 220 20')
+              '~/.local/bin/ws-redact | _ai_api "$1" 220 20')
     try:
         r = subprocess.run(["bash", "-c", script, "summary", system], input="\n".join(parts),  # nosec B603 B607
                            capture_output=True, text=True, timeout=30)

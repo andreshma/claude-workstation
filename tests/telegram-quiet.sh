@@ -23,6 +23,8 @@ REAL_TMUX="$(command -v tmux)"   # before the simulated tmux goes first in PATH 
 export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE WS_PROFILE CLAUDE_CONFIG_DIR
 cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"
 mkdir -p "$HOME/.claude/hooks" "$HOME/.local/lib"; cp "$ROOT/files/home/.claude/hooks/tmux-state.sh" "$HOME/.claude/hooks/"
+mkdir -p "$HOME/.local/bin" "$HOME/.local/lib"; cp "$ROOT/files/home/.local/bin/ws-redact" "$HOME/.local/bin/"   # the kit's redactor (D-02)
+cp "$ROOT/files/home/.local/lib/ws_secrets.py" "$ROOT/files/home/.local/lib/ws-secret-patterns.txt" "$HOME/.local/lib/"
 cp -a "$ROOT/files/home/.local/lib/ws-lang.sh" "$ROOT/files/home/.local/lib/ws-lang" "$HOME/.local/lib/"   # «waiting for you» detector
 printf 'chat_id=42\nbot=test_bot\n' > "$G/cfg/config"
 
@@ -331,7 +333,7 @@ printf %s "$D" > "$G/digest.json"; jq -r .text "$G/digest.json" > "$G/digest.txt
 check "  each tab: name, project, state, context, cost" bash -c "grep -q \"1 api-work password=.* · backend — ⏳ working · ctx 85% · [$]12.30\" '$G/digest.txt' && grep -q \"2 web — 💤 idle · ctx 20%\" '$G/digest.txt'"
 check "  and its last notable event" grep -q "last: ✔ finished in 4m 12s" "$G/digest.txt"
 check "  no conversation text" not grep -q SECRETWORD "$G/digest.json"
-check "  redacted like the rest of the kit" bash -c "grep -qF 'password=[REDACTED]' '$G/digest.txt' && ! grep -q hunter2 '$G/digest.json'"
+check "  redacted like the rest of the kit" bash -c "grep -qF 'password=***' '$G/digest.txt' && ! grep -q hunter2 '$G/digest.json'"
 check "  with a 🔎 button per tab" jq -e '[.options[].n] == ["d1","d2"] and (.tabs | length) == 2' <<<"$D"
 svc
 check "  sent with the buttons in one row" bash -c "grep '^sendMessage' '$G/calls' | grep 'Digest' | jq -R 'sub(\"^sendMessage \"; \"\") | fromjson | .reply_markup.inline_keyboard | length == 1' -r | grep -q true"

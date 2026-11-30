@@ -11,7 +11,7 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0 FAIL=0
 check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); echo "  ok   $d"; else FAIL=$((FAIL+1)); echo "  FAIL $d"; fi; }
 export HOME="$T/home"; mkdir -p "$HOME/.local/lib"
-cp "$ROOT/files/home/.local/lib/ws_mcp_policy.py" "$HOME/.local/lib/"
+cp "$ROOT/files/home/.local/lib/ws_mcp_policy.py" "$ROOT/files/home/.local/lib/ws_secrets.py" "$ROOT/files/home/.local/lib/ws-secret-patterns.txt" "$HOME/.local/lib/"
 R="$ROOT/files/home/.local/bin/tmux-record"
 tok="ghp_$(printf 'K%.0s' {1..36})"
 { echo '{"version": 2, "width": 80, "height": 24}'

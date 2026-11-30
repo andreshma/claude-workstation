@@ -243,8 +243,8 @@ echo "== 4. arguments and results"
 : > "$T/calls.log"
 tok="ghp_$(printf 'A%.0s' {1..36})"
 out="$(run fake FAKE_VARIANT=2 -- "$L" "$(call 2 echo "{\"text\":\"use $tok now\"}")" "$(call 3 secret)" "$(call 4 image)" "$(call 5 big)")"
-check "a secret in the arguments is masked before the server sees it" bash -c "grep -q 'use \*\*\* now' '$T/calls.log' && ! grep -q '$tok' '$T/calls.log'"
-check "a secret in a result is masked before Claude sees it" bash -c "jq -e 'select(.id==3) | .result.content[0].text == \"here: *** end\"' '$T/out'"
+check "a secret in the arguments is masked before the server sees it" bash -c "grep -q 'use ghp_\*\*\* now' '$T/calls.log' && ! grep -q '$tok' '$T/calls.log'"
+check "a secret in a result is masked before Claude sees it" bash -c "jq -e 'select(.id==3) | .result.content[0].text == \"here: ghp_*** end\"' '$T/out'"
 check "image data is left intact" bash -c "jq -e 'select(.id==4) | .result.content[0].data | startswith(\"AKIA\")' '$T/out'"
 check "redactions are audited" audit_has mcp_filter_redacted
 cat > "$T/cap.json" <<'EOF'

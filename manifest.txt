@@ -160,6 +160,8 @@
 .local/bin/ws-egress-proxy
 .local/bin/ws-settings
 .local/lib/ws_mcp_policy.py
+.local/lib/ws_secrets.py
+.local/lib/ws-secret-patterns.txt
 .config/ws-mcp/filter.json
 .config/ws-mcp/egress.json
 .config/claude-levels/network.json

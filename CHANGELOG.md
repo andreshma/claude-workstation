@@ -302,6 +302,18 @@ All notable changes to this project are documented here. The format is based on
   and signatures as mentions. Every pattern family still blocks (positive tests per family in
   `tests/hooks-prompt-screen.sh`; parity of the negative cases in `tests/otel-collector.sh`).
 
+### Security
+
+- Redaction (D-01, D-02): the kit had at least seven secret lists (`ws-redact`, `ws_mcp_policy.py`,
+  `ws-mcp-keepalive`, `ws-otel`, the copilot's `_ai_redact`, `ws-telegram`'s own sed and `audit.sh`), and `ws-redact`
+  missed 11 of 13 common token shapes. There is now one list, `~/.local/lib/ws-secret-patterns.txt`, with the shapes
+  of the gitleaks default rules for Google API, npm, PyPI, GitLab, Hugging Face, Stripe live, Telegram bot, Slack
+  webhook, Azure storage key, Azure DevOps PAT and SendGrid added to the kit's own. `ws-redact` is now a Python front
+  for `ws_secrets.py`, which every Python redactor imports; `audit.sh` reads the same file with jq; `_ai_redact` is
+  gone (the copilot, `cr`, `tmux-summary` and `ws-telegram` use `ws-redact`). Without the list the text is withheld
+  (`ws-redact` exits 2; `audit.sh` records `[not recorded …]`), never passed through. `tests/secret-patterns.sh` runs
+  about 40 fake shapes and the false-positive cases through every redactor.
+
 ## [4.1.0] - 2026-11-30
 
 This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and

@@ -16,8 +16,11 @@ not()   { ! "$@"; }
 W="$ROOT/files/home/.local/bin/ws-telegram"
 export HOME="$T/home" G="$T/g" CLAUDE_AUDIT_DIR="$T/audit" CLAUDE_AUDIT_ANCHORS="$T/anchors.txt"
 mkdir -p "$HOME/.claude/hooks" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE WS_PROFILE CLAUDE_CONFIG_DIR
+mkdir -p "$HOME/.local/bin" "$HOME/.local/lib"; cp "$ROOT/files/home/.local/bin/ws-redact" "$HOME/.local/bin/"   # the kit's redactor (D-02)
+cp "$ROOT/files/home/.local/lib/ws_secrets.py" "$ROOT/files/home/.local/lib/ws-secret-patterns.txt" "$HOME/.local/lib/"
 cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"
 cp "$ROOT/files/home/.claude/hooks/audit.sh" "$HOME/.claude/hooks/audit.sh"; chmod 755 "$HOME/.claude/hooks/audit.sh"
+mkdir -p "$HOME/.local/lib"; cp "$ROOT/files/home/.local/lib/ws-secret-patterns.txt" "$HOME/.local/lib/"
 printf 'chat_id=42\nbot=test_bot\n' > "$G/cfg/config"
 
 # Simulated tmux and Telegram API: the same as tests/telegram-approvals.sh.

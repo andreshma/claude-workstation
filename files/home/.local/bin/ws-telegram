@@ -497,13 +497,10 @@ backoff() {
   BACKOFF_S=$s
 }
 
+# redact — the kit's one list of secret shapes (ws-redact, D-02); without it nothing leaves the PC.
 redact() {
-  local f="$HOME/.config/tmux-claude/ai-shell.sh"
-  if [[ -f "$f" ]]; then
-    # shellcheck source=/dev/null
-    (source "$f" >/dev/null 2>&1; _ai_redact)
-  else cat; fi | sed -E 's/((pass(word|wd)?|pwd|secret|token|api[_-]?key)=)[^ &"'"'"']+/\1[REDACTED]/Ig' |
-    if [[ -x "$HOME/.local/bin/ws-redact" ]]; then "$HOME/.local/bin/ws-redact"; else cat; fi
+  if [[ -x "$HOME/.local/bin/ws-redact" ]]; then "$HOME/.local/bin/ws-redact"
+  else cat >/dev/null; echo "[text withheld: ws-redact is missing]"; fi
 }
 
 #######################################

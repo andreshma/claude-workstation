@@ -940,12 +940,15 @@ controls:
   - files/home/.claude/hooks/prompt-screen.sh:38-53 (block with the redacted line; the prompt is suppressed)
   - files/home/.claude/settings.json:771-779 (first UserPromptSubmit hook)
   - files/home/.local/bin/ws-redact:13-24
+  - files/home/.claude/settings.json:820-828 (first UserPromptSubmit hook)
+  - files/home/.local/lib/ws-secret-patterns.txt (the one list of secret shapes, D-01/D-02, read through ws_secrets.py and by audit.sh)
   - 'files/home/.claude/hooks/read-screen.sh (files Claude reads: a secret outside the project asks first, inside it passes
     with a note; audited)'
   - files/home/.claude/settings.json:492 (read-screen.sh on PreToolUse Read)
   check:
   - bash tests/hooks-prompt-screen.sh
   - bash tests/hooks-read-screen.sh
+  - bash tests/secret-patterns.sh
   gap: Detection is pattern-based (secrets, not personal data); whether exit 2 and suppressOriginalPrompt on UserPromptSubmit
     block a typed prompt has not been verified in a live session. Pane text is already redacted by tmux-pane and tmux-ask.
   risk: 'medium: likelihood medium (pasting a connection string or a customer record is a common slip); impact medium (data
@@ -1646,7 +1649,7 @@ controls:
   - ISO27001:A.8.12
   status: implemented
   evidence:
-  - files/home/.local/bin/ws-redact:13-24
+  - files/home/.local/lib/ws-secret-patterns.txt (the one list of secret shapes, D-01/D-02, read through ws_secrets.py and by audit.sh)
   - files/home/.local/bin/ws-handoff:40
   - docs/THREAT_MODEL.md#secrets
   - files/home/.claude/hooks/win-notify.sh:94 (the toast title and text go through ws-redact)
@@ -1656,6 +1659,7 @@ controls:
   check:
   - 'live: ws-test'
   - bash tests/redaction-out.sh
+  - bash tests/secret-patterns.sh
   gap: A secret split across two output events of a recording can slip through; detection is pattern-based.
   risk: 'low: both stay on the local machine.'
   remediation: Keep; do not record panes with secrets in view.

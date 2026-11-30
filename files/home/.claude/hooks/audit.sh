@@ -27,13 +27,20 @@ branch="$(git -C "${cwd:-.}" branch --show-current 2>/dev/null)"
 tool="$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)"
 isha=""
 [[ "$tool" == mcp__mempalace__* ]] && isha="$(jq -cS '.tool_input // {}' <<<"$input" 2>/dev/null | sha256sum | cut -c1-64)"
-line="$(jq -c --arg ev "${1:-event}" --arg reason "${2:-}" --arg ts "$(date -Is)" --arg pane "${TMUX_PANE:-}" \
+# The patterns sit beside the hooks in the kit's layout: ~/.claude/hooks/../../.local/lib (and files/home/… in the repo).
+pats="$(cat "$(dirname -- "$0")/../../.local/lib/ws-secret-patterns.txt" 2>/dev/null)"
+line="$(jq -c --arg pats "$pats" --arg ev "${1:-event}" --arg reason "${2:-}" --arg ts "$(date -Is)" --arg pane "${TMUX_PANE:-}" \
       --arg repo "$repo" --arg branch "$branch" --arg user "${USER:-}" --arg isha "$isha" '
-  def redact:
-    gsub("(?<k>password|passwd|secret|token|api[_-]?key|accountkey|client[_-]?secret|sig)(?<s>\\s*[=:]\\s*)[^\\s&;|\"'"'"']+"; "\(.k)\(.s)***"; "i")
-    | gsub("(?<k>--(password|secret|token|client-secret|api-key|sas-token))(?<s>\\s+)[^\\s&;|\"'"'"']+"; "\(.k)\(.s)***"; "i")
-    | gsub("(?<k>bearer\\s+)[A-Za-z0-9._~+/=-]+"; "\(.k)***"; "i")
-    | gsub("(?<k>\"[A-Za-z_-]*(password|passwd|secret|token|api[_-]?key|accountkey|connection[_-]?string|sig)\"\\s*:\\s*)\"(\\\\.|[^\"\\\\])*\""; "\(.k)\"***\""; "i");
+  # The one list of secret shapes of the kit (ws-secret-patterns.txt, D-02): without it a command is not recorded.
+  ($pats | split("\n") | map(select(length > 0 and (startswith("#") | not)) | split("\t") | select(length == 4))) as $rows
+  | ($rows | map(select(.[1] | contains("N"))) | .[0][3] // "") as $ns
+  # All rows as one alternation, compiled once per event: row N keeps its group kN (ignore case per row with (?i:…)).
+  | ($rows | map(select(.[1] | contains("N") | not)) | to_entries | map(.key as $i | .value as $v
+      | "(?<k\($i)>" + $v[2] + ")" + (if ($v[1] | contains("k")) and $ns != "" then "(?!" + $ns + ")" else "" end)
+        + "(?:" + $v[3] + ")" | if ($v[1] | contains("i")) then "(?i:" + . + ")" else . end) | join("|")) as $re
+  | def redact:
+      if ($rows | length) == 0 then "[not recorded: the secret pattern list is missing]"
+      else gsub($re; ([.[] | strings] | add // "") + "***") end;
   {ts: $ts, ev: $ev, user: $user, session: .session_id, pane: $pane, repo: $repo, branch: $branch, cwd: .cwd,
    tool: .tool_name,
    cmd: (.tool_input.command // null | if . then redact else . end),

@@ -66,7 +66,7 @@ conversation: prompts, files read, tool output and the instruction files.
 | `claude-fable-5-2` | Default session model; `architect` subagent; routing level `fable` | Conversation | Medium (WS-AI-022) |
 | `claude-opus-5-5` | First fallback, effort `high`; `debugger` subagent; routing level `opus` | Conversation | Medium (WS-AI-022) |
 | `claude-sonnet-5-5` | Second fallback; `sql-quick` subagent; routing level `sonnet` | Conversation | Medium (WS-AI-022) |
-| `claude-haiku-5-5` | `explorer` subagent; routing level `haiku`; `ws-audit --ai` escape tests; copilot API default (`ai-shell.sh`); `ws-copilot test` | Fixed test prompts; the command line, redacted by `_ai_redact` | Low |
+| `claude-haiku-5-5` | `explorer` subagent; routing level `haiku`; `ws-audit --ai` escape tests; copilot API default (`ai-shell.sh`); `ws-copilot test` | Fixed test prompts; the command line, redacted by `ws-redact` | Low |
 | `sonnet` (alias, resolved by Claude Code) | `ws-learn` fact and command proposals; `ws-memory` approved saves and reviews; `ws-handoff` summaries | Recent sessions and diary through MemPalace read tools; the approved facts; a redacted handoff of the tab | Medium (WS-AI-017) |
 | `opus` (alias) | `tmux-swarm` task split; `two` (open a tab with Opus, `functions.sh`) | Up to 400 file names of the repository and the goal; a full session | Low |
 | `haiku` (alias) | `tmux-ask` default (`WS_ASK_MODEL`); copilot fallback through `claude -p` (`AI_SHELL_MODEL`) | The question, plus 60 redacted pane lines with `+p`; the command line | Low |

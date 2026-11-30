@@ -44,9 +44,8 @@ SAMPLES=(
   "https://user:pa""ss$(a v 6)@host.test/x"
   "pass""word=$(a u 12)"
 )
-check "pattern sync: one sample per ws-redact rule" test "$(grep -c "^  -e '" "$ROOT/files/home/.local/bin/ws-redact")" -eq "${#SAMPLES[@]}"
 for s in "${SAMPLES[@]}"; do
-  check "ws-redact masks «${s:0:12}…»" bash -c '[[ "$(printf "%s\n" "$1" | bash "$2")" != "$1" ]]' _ "$s" "$ROOT/files/home/.local/bin/ws-redact"
+  check "ws-redact masks «${s:0:12}…»" bash -c '[[ "$(printf "%s\n" "$1" | "$2")" != "$1" ]]' _ "$s" "$ROOT/files/home/.local/bin/ws-redact"
 done
 # otel_redact <text> — the collector's own redact() on one text.
 otel_redact() {
@@ -62,14 +61,11 @@ done
 # Not secrets, in both (the prompt screen's false positives): references, masked values, permission and boolean words.
 for s in 'id-token: write' 'contents: read' 'token: write-all' 'token: true' 'secret: false' 'password=$DB_PASS' \
          'api_key: ${{ secrets.API_KEY }}' 'token: "${{ github.token }}"' 'token: ***' 'token: `write`'; do
-  check "ws-redact keeps «$s»" bash -c '[[ "$(printf "%s\n" "$1" | bash "$2")" == "$1" ]]' _ "$s" "$ROOT/files/home/.local/bin/ws-redact"
+  check "ws-redact keeps «$s»" bash -c '[[ "$(printf "%s\n" "$1" | "$2")" == "$1" ]]' _ "$s" "$ROOT/files/home/.local/bin/ws-redact"
   check "the collector keeps «$s» too" bash -c "$(declare -f otel_redact); ROOT='$ROOT'"'; [[ "$(otel_redact "$1")" == "$1" ]]' _ "$s"
 done
-check "pattern sync: the collector keeps one pattern per ws-redact rule, plus its three extras" python3 -I - "$ROOT/files/home/.local/bin/ws-otel" "${#SAMPLES[@]}" <<'EOF'
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("ws_otel", sys.argv[1]); spec = importlib.util.spec_from_loader("ws_otel", loader)
-m = importlib.util.module_from_spec(spec); loader.exec_module(m); sys.exit(len(m.SECRET_PATTERNS) != int(sys.argv[2]) + 3)
-EOF
+check "one source: the collector has no secret list of its own (it reads ws-secret-patterns.txt, D-02)" \
+  bash -c "grep -q 'import ws_secrets' '$ROOT/files/home/.local/bin/ws-otel' && ! grep -q 'SECRET_PATTERNS' '$ROOT/files/home/.local/bin/ws-otel'"
 # One export with each case, as Claude Code sends it (logs, http/json), to a collector in each mode.
 JWT="ey""J$(a a 10).$(a b 10).$(a c 6)" AAD="abc""8Q~$(a z 32)" PROJ="sk""-proj-$(a X 24)" PW="$(a u 12)" QC="$(a q 14)"
 jq -nc --arg jwt "$JWT" --arg aad "$AAD" --arg proj "$PROJ" --arg pw "$PW" --arg qc "$QC" '

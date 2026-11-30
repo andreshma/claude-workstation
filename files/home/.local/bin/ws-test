@@ -340,8 +340,8 @@ test_terminal() {
   # ws-verify and of the gate would (rightly) flag it as a possible real token.
   local tok="ghp""_ABCDEFGHIJKLMNOPQRSTUV12"
   local red; red="$(printf '%s password=Sup3r --account-key abc Bearer abcdefghijklmnop' "$tok" \
-                    | E bash -c "source ~/.config/tmux-claude/ai-shell.sh 2>/dev/null; _ai_redact")"
-  [[ "$red" == *"[REDACTED]"* && "$red" != *ghp_ABC* && "$red" != *Sup3r* && "$red" != *"key abc"* && "$red" != *abcdefghijklmnop* ]] && ok "the copilot removes secrets before sending" || fail "redaction: $red"
+                    | E "$HOME/.local/bin/ws-redact")"
+  [[ "$red" == *"***"* && "$red" != *ghp_ABC* && "$red" != *Sup3r* && "$red" != *"key abc"* && "$red" != *abcdefghijklmnop* ]] && ok "the copilot removes secrets before sending" || fail "redaction: $red"
   printf '#!/bin/bash\ncat >/dev/null; exit 1\n' > "$FB/ant.fail"; chmod +x "$FB/ant.fail"
   red="$(E bash -c "mkdir -p '$T/cb'; ln -sf '$FB/ant.fail' '$T/cb/ant'; export PATH='$T/cb':\$PATH
           source ~/.config/tmux-claude/ai-shell.sh 2>/dev/null; for i in 1 2 3; do echo x | _ai_query r 5 >/dev/null; done
