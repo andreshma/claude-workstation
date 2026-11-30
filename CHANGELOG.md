@@ -110,6 +110,10 @@ All notable changes to this project are documented here. The format is based on
   (`multiple.intoto.jsonl`, source repository and tag). The WS-SEC-016 and WS-SEC-018 texts no longer describe the
   tmux plugins or slsa-verifier as unpinned. tflint publishes no cosign bundle, so the certificate and signature
   flags stay (deprecated in cosign v3, still accepted by the pinned 3.1.4).
+- A monthly `pin-staleness` workflow compares every pin without a Dependabot path (the `ws-tools.lock` binaries
+  and PyPI tools, the tmux plugins' commits, the hash-pinned Python tools, the CI's `*_VERSION` tools) with its
+  newest final upstream release and opens or updates one issue when a pin is more than 90 days behind;
+  network errors only warn. Dependabot now holds GitHub actions for 7 days too (cooldown).
 - Releases are created as drafts, get their SBOM attached and attested with `actions/attest` (Sigstore build
   provenance, `gh attestation verify`), and are published only then; a published release is never changed again
   (`--clobber` is gone). The runbook says how to turn on immutable releases. OpenSSF Scorecard runs weekly and on

@@ -488,7 +488,10 @@ repository), and the pinned cosign is installed first when missing. TPM and the 
 | `ws-plugins apply` | Puts each plugin back at its commit; a plugin with an added script or whose commit upstream no longer has is moved to `~/.local/share/ws-kit/plugins-quarantine/` |
 
 To move a pin, change the version and sha256 (or the commit) in the lock after reading the release notes or the
-upstream diff, and run `bash tests/supply-tools.sh`. Only when you must install something that fails its check:
+upstream diff, and run `bash tests/supply-tools.sh`. Nothing moves these pins by itself: the monthly
+`pin-staleness` workflow opens (or updates) the issue "Pins more than 90 days behind upstream" listing each pin
+whose newest final upstream release is more than 90 days newer; `python3 .github/scripts/pin_staleness.py` prints
+the same report locally. Only when you must install something that fails its check:
 `WS_TOOLS_ALLOW_UNVERIFIED=1 ws-tools install <tool>` or `WS_PLUGINS_ALLOW_UNPINNED=1 ws-plugins apply`; each use is
 logged under `~/.local/state/ws-tools/` or `ws-plugins/` and recorded in the audit log.
 

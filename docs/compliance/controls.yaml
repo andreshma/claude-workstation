@@ -1828,6 +1828,8 @@ controls:
   evidence:
   - .github/workflows/ci.yml:25,76,101 (actions pinned by commit SHA with the version as a comment)
   - .github/dependabot.yml (actions, the pinned npm packages and the hash-pinned Python requirements, 7-day cooldown)
+  - .github/workflows/pin-staleness.yml (monthly, a pin without a Dependabot path more than 90 days behind its newest
+    upstream release opens or updates one issue; .github/scripts/pin_staleness.py)
   - files/home/.local/lib/ws-npm/agent-browser/package-lock.json (npm tools pinned with ws-pinned)
   - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, gitleaks and azd included; the
     Python tools by version, each with its requirements file)
@@ -1855,6 +1857,7 @@ controls:
   - bash tests/supply-chain.sh
   - bash tests/supply-tools.sh
   - bash tests/supply-claude-release.sh
+  - bash tests/pin-staleness.sh
   gap: 'Upstream: k9s, hadolint, starship, agg and azd publish no signature or provenance the kit checks (pinned by
     sha256 only); the fnm and rustup install scripts run (as the user, never as root) without a kit pin; apt packages come
     from vendor repositories whose keys are pinned but whose package versions are not; TPM''s Ctrl+b I and U can still
