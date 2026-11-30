@@ -7,17 +7,20 @@
 # it, and every one returns 0 (safe under set -e) except the predicates wsp_valid, wsp_builtin, wsp_exists and a
 # failing wsp_exports.
 #
-# A profile = a Claude config dir + the az, gh and kubectl credential dirs + options, in
+# A profile = a Claude config dir + the az, gh, kubectl and aws credential dirs + options, in
 # ~/.config/ws-profiles/<name>/profile.conf (key=value lines, read as data, never sourced):
 #   claude_dir=~/.claude-profiles/<name>   ~/.claude, ~/.claude-personal or ~/.claude-profiles/<one folder>
 #   tenant=<tenant id>   subscription=<subscription id or name>     used by the login and by ws-audit
+#   aws_profile=<name>                    AWS_PROFILE in its tabs (a profile of its own AWS config file)
 #   share_conversations=no|<profile>      no: its own conversations, history, todos… (isolated, the default)
 #   memory=off|on|wing:<wing>             MemPalace for this tab: off (default), on, or only that wing
 #   label=<text>   colour=<tmux colour>    what the status bar shows for the tab
 # Built in, with no file: work (~/.claude and your default credentials) and personal (~/.claude-personal, the same
 # conversations as work): exactly the two accounts of claude-account. The credentials of profile <name> live in
-# ~/.config/ws-agent/<name>/{azure,gh,kube/config}, the same folder as the agent identity of that name (ADR-020),
-# which the sandbox denies as a whole; the non-secret profile.conf stays readable.
+# ~/.config/ws-agent/<name>/{azure,gh,kube/config,aws/{config,credentials}}, the same folder as the agent identity of
+# that name (ADR-020), which the sandbox denies as a whole; the non-secret profile.conf stays readable. The AWS CLI's
+# SSO token cache (~/.aws/sso/cache) and its credential cache (~/.aws/cli/cache) have no override and stay shared
+# (ADR-030).
 # Names: ^[a-z0-9][a-z0-9_-]{0,31}$. Precedence for a NEW shell (tab or pane): the project pin
 # (~/.config/ws-profiles/projects.conf: «<name> <folder>», the repo and its <repo>.wt/ worktrees) > the tab's profile
 # (@cprofile, for a split) > the default for new tabs (~/.config/ws-profiles/default) > work. A restart of a tab keeps
@@ -32,8 +35,13 @@ WSP_LEGACY="$HOME/.config/claude-accounts"
 WSP_SETUP=(settings.json CLAUDE.md standards.md rules hooks agents commands skills workflows output-styles
   keybindings.json themes plugins statusline.sh statusline-present.sh)
 WSP_CONVO=(projects history.jsonl todos tasks plans file-history paste-cache agent-memory)
-# The variables a profile sets; WS_PROFILE_PANE marks the pane they were set for (a nested shell keeps them).
-WSP_VARS=(CLAUDE_CONFIG_DIR AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG AZURE_TOKEN_CREDENTIALS WS_PROFILE WS_MEMORY)
+# The variables a profile sets; WS_PROFILE_PANE marks the pane they were set for (a nested shell keeps them). Going
+# back to a built-in profile drops each one another profile left (wsp_exports).
+WSP_VARS=(CLAUDE_CONFIG_DIR AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG AZURE_TOKEN_CREDENTIALS
+  AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE WS_PROFILE WS_MEMORY)
+# Your own AWS variables that would win over a custom profile's files (keys in the environment beat AWS_PROFILE): a
+# custom profile unsets them.
+WSP_AWS_OWN=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE)
 
 wsp_valid()   { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; }
 wsp_builtin() { [[ "$1" == work || "$1" == personal ]]; }
@@ -75,6 +83,7 @@ wsp_get() {
     label) [[ -n "$REPLY" ]] || REPLY="$n"; REPLY="${REPLY//[^[:alnum:] ._@+-]/}"; REPLY="${REPLY:0:16}" ;;
     colour) [[ "$REPLY" =~ ^(colour[0-9]{1,3}|#[0-9a-fA-F]{6}|[a-z]+)$ ]] || REPLY=colour214 ;;
     tenant|subscription) REPLY="${REPLY//[^A-Za-z0-9 ._()-]/}" ;;
+    aws_profile) [[ "$REPLY" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || REPLY="" ;;
   esac
   return 0
 }
@@ -134,29 +143,41 @@ wsp_of_dir() {
 }
 
 # wsp_exports NAME — REPLY = the shell statements that give the CURRENT shell profile NAME's environment. Built-in
-# profiles keep your own az, gh and kubectl settings and only drop what another profile left (paths under
-# ~/.config/ws-agent); a custom profile sets all of them. Evaluated by accounts.sh and, typed into a pane, through
-# `eval "$(ws-profile --export NAME)"` by the launchers that restart a tab.
+# profiles keep your own az, gh, kubectl and aws settings (~/.azure, ~/.aws…) and only drop what another profile left
+# (paths under ~/.config/ws-agent; AZURE_TOKEN_CREDENTIALS and AWS_PROFILE after a custom profile); a custom profile
+# sets all of them. Evaluated by accounts.sh and, typed into a pane, through `eval "$(ws-profile --export NAME)"` by
+# the launchers that restart a tab.
 wsp_exports() {
-  local n="$1" s="" v dir mem c="$WSP_CREDS/$1"
+  local n="$1" s="" v dir mem ap c="$WSP_CREDS/$1"
   wsp_valid "$n" || { REPLY="false"; return 1; }
   if wsp_builtin "$n"; then
     if [[ "$n" == work ]]; then s="unset CLAUDE_CONFIG_DIR; "
     else printf -v s 'export CLAUDE_CONFIG_DIR=%q; ' "$HOME/.claude-personal"; fi
-    for v in AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG; do
-      [[ "${!v:-}" == "$WSP_CREDS/"* ]] && s+="unset $v; "
+    for v in "${WSP_VARS[@]}"; do
+      case "$v" in
+        CLAUDE_CONFIG_DIR|WS_PROFILE|WS_MEMORY) ;;
+        AZURE_TOKEN_CREDENTIALS|AWS_PROFILE)   # values, not paths: dropped when the shell comes from a custom profile
+          [[ -n "${WS_PROFILE:-}" ]] && ! wsp_builtin "${WS_PROFILE:-}" && s+="unset $v; " ;;
+        *) [[ "${!v:-}" == "$WSP_CREDS/"* ]] && s+="unset $v; " ;;
+      esac
     done
-    [[ -n "${WS_PROFILE:-}" ]] && ! wsp_builtin "${WS_PROFILE:-}" && s+="unset AZURE_TOKEN_CREDENTIALS; "
     printf -v REPLY '%sunset WS_MEMORY; export WS_PROFILE=%s WS_PROFILE_PANE=%q' "$s" "$n" "${TMUX_PANE:-}"
     return 0
   fi
   wsp_get "$n" claude_dir; dir="$REPLY"
   wsp_get "$n" memory; mem="$REPLY"
+  wsp_get "$n" aws_profile; ap="$REPLY"
+  # Your own AWS keys (and AWS_PROFILE, when the profile sets none) would win over the profile's files: dropped.
+  s="unset ${WSP_AWS_OWN[*]}"; [[ -n "$ap" ]] || s+=" AWS_PROFILE"; s+="; "
   # ~/.claude must be reached with CLAUDE_CONFIG_DIR unset: set, Claude reads ~/.claude/.claude.json, not ~/.claude.json.
-  if [[ "$dir" == "$HOME/.claude" ]]; then s="unset CLAUDE_CONFIG_DIR; export"
-  else printf -v s 'export CLAUDE_CONFIG_DIR=%q' "$dir"; fi
+  if [[ "$dir" == "$HOME/.claude" ]]; then s+="unset CLAUDE_CONFIG_DIR; export"
+  else printf -v s '%sexport CLAUDE_CONFIG_DIR=%q' "$s" "$dir"; fi
   printf -v REPLY '%s AZURE_CONFIG_DIR=%q GH_CONFIG_DIR=%q KUBECONFIG=%q AZURE_TOKEN_CREDENTIALS=AzureCliCredential WS_PROFILE=%s WS_MEMORY=%q WS_PROFILE_PANE=%q' \
     "$s" "$c/azure" "$c/gh" "$c/kube/config" "$n" "$mem" "${TMUX_PANE:-}"
+  # Its own AWS config and credentials files, and the `aws login` cache; the SSO caches have no override (ADR-030).
+  printf -v REPLY '%s AWS_CONFIG_FILE=%q AWS_SHARED_CREDENTIALS_FILE=%q AWS_LOGIN_CACHE_DIRECTORY=%q' "$REPLY" \
+    "$c/aws/config" "$c/aws/credentials" "$c/aws/login/cache"
+  [[ -n "$ap" ]] && printf -v REPLY '%s AWS_PROFILE=%q' "$REPLY" "$ap"
   # A profile's own SSH key (WS-AI-026): git over SSH in its tabs uses only that key, never the owner's agent or keys.
   [[ -f "$c/ssh/id_ed25519" ]] && printf -v REPLY '%s GIT_SSH_COMMAND=%q' "$REPLY" \
     "ssh -i $c/ssh/id_ed25519 -o IdentitiesOnly=yes -o IdentityAgent=none"

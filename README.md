@@ -150,7 +150,7 @@ Everything under `files/home/` is installed into `$HOME`, as listed in `manifest
 | tmux configuration | Tabs, status bar with agent state, menus, themes, tab templates, shell helpers (`tw`, `twt`, `two`, `tp`), account selection for new shells (`accounts.sh`) | `.tmux.conf`, `.config/tmux-claude/` |
 | tmux commands | Repository picker, finder (`tmux-find`: tabs, active, favorites, recent), dashboard, state painter (`tmux-status`), watcher (`tmux-watch`), protection levels (`tmux-level`, `tmux-solo`), restart (`tmux-claude-restart`), subagents, focus mode, recording, screensaver (`tmux-saver`, `tmux-art`), summaries | `.local/bin/tmux-*` |
 | Workstation commands | Health (`ws-check`, `ws-health`, `ws-verify`, `ws-audit` with `--verify-log` and `--compliance`), backups, tools, the commit gate (`ws-gate`), telemetry and reports (`ws-telemetry`, `ws-report`, `ws-otel`, `ws-hooks`), `ws-cache`, Telegram, secrets and redaction, handoff and learning, the emergency stop (`ws-stop-all`), anomaly detection (`ws-anomaly`), approved memory writes and their review (`ws-memory`), pinned npm packages (`ws-pinned`), the behavior tests (`ws-test`) | `.local/bin/ws-*`, `.local/lib/ws_compliance.py` |
-| Accounts and profiles | Per-tab profiles: each tab with its own Claude organisation, Azure tenant and subscription, gh and kubectl logins and, by default, its own conversations and no MemPalace; `work` and `personal` built in | `.local/bin/ws-profile`, `.local/lib/ws-profile.sh`, `.local/bin/claude-account` |
+| Accounts and profiles | Per-tab profiles: each tab with its own Claude organisation, Azure tenant and subscription, gh, kubectl and AWS CLI logins and, by default, its own conversations and no MemPalace; `work` and `personal` built in | `.local/bin/ws-profile`, `.local/lib/ws-profile.sh`, `.local/bin/claude-account` |
 | Claude Code settings and hooks | Model, permissions, sandbox (the strict base), OpenTelemetry export, status line and the hooks: state, audit (hash-chained), guard (fails closed), routing, traces, notifications, lint on edit, document conversion, untrusted-content labelling, prompt secret screen, configuration-change audit, memory gate and `<private>` filter, runtime gate (emergency stop and hard budget) | `.claude/settings.json`, `.claude/hooks/` |
 | Level profiles | What the normal level adds to the strict base (the commands excluded from the sandbox); the solo profile | `.config/claude-levels/normal-adds.json`, `.config/claude-solo/settings.json` |
 | Guard lists | Credential paths shared by the sandbox and the guard | `.local/lib/ws-credential-paths.txt` |
@@ -186,7 +186,7 @@ The full guide is [docs/USAGE.md](docs/USAGE.md). `Ctrl+b` is the tmux prefix: p
 | Pick the model per task | `cr "task"`, or Menu → "Claude in this tab" → "Model" |
 | Change the protection level | Menu → "Claude in this tab" → "Protection", or `tmux-level full\|normal\|bare` |
 | Switch a tab to the other account | Menu → "Claude in this tab" → "Switch this tab to the … account (same conversation)", or `claude-account tab` |
-| Run a tab as one client (Claude organisation, Azure tenant, gh, kubectl) | Menu → "Claude in this tab" → "Profile", or `ws-profile tab NAME` |
+| Run a tab as one client (Claude organisation, Azure tenant, gh, kubectl, aws) | Menu → "Claude in this tab" → "Profile", or `ws-profile tab NAME` |
 | List every shortcut | `Ctrl+b h`; full manual with `ws-menus --show` |
 
 Pinning a project to an account, restarting Claude in every tab, answering from the phone, handing work over to
@@ -241,7 +241,7 @@ of the target machine.
 | `~/.config/claude-levels/normal-adds.json` | Installed by the kit | What the normal level adds to the strict base: the commands excluded from the sandbox |
 | `~/.config/ws-guard/production.conf` | Not present; the name pattern applies alone | Production subscriptions and kube contexts the guard protects, as `subscription <id or name>` and `context <name>` lines |
 | `~/.config/ws-guard/allow-config-writes` | Not present | An epoch until which Claude may write `CLAUDE.md`, commands, agents and skills (the owner's 30-minute window); written by you only |
-| `~/.config/ws-agent/<name>/` | Not present | The `az`, `gh` and `kubectl` logins of an agent identity (`tmux-level … --agent <name>`) and of the profile `<name>` |
+| `~/.config/ws-agent/<name>/` | Not present | The `az`, `gh` and `kubectl` logins of an agent identity (`tmux-level … --agent <name>`) and of the profile `<name>`, which also has `aws/{config,credentials}` |
 | `~/.config/ws-profiles/` | Not present | Profiles (`<name>/profile.conf`), the one for new tabs (`default`) and the pinned projects (`projects.conf`), written by `ws-profile` |
 | `~/.claude-profiles/<name>/` | Not present | The Claude dir of a custom profile (its login and conversations) |
 | `~/.config/ws-kit/allowed_signers.local` | Not present | Extra release-signing keys for a fork |
@@ -277,9 +277,10 @@ A pinned project wins over the default account: every new tab opened there uses 
 ### Profiles: one client per tab
 
 For clients with their own Azure tenant or Claude organisation, `ws-profile` adds a profile per client: its own
-Claude login, Azure tenant and default subscription, `gh` and `kubectl` logins and, by default, its own conversations
-and no MemPalace, so one client's data does not flow into another's organisation
-([ADR 0021](docs/adr/0021-per-tab-profiles.md)). `work` and `personal` above are its built-in profiles.
+Claude login, Azure tenant and default subscription, `gh`, `kubectl` and AWS CLI logins and, by default, its own
+conversations and no MemPalace, so one client's data does not flow into another's organisation
+([ADR 0021](docs/adr/0021-per-tab-profiles.md), [ADR 0030](docs/adr/0030-aws-credentials-per-profile.md)). `work`
+and `personal` above are its built-in profiles.
 
 ```bash
 ws-profile new contoso --tenant 00000000-0000-0000-0000-00000000c001   # in a terminal: asks for each login
@@ -289,7 +290,10 @@ ws-profile list                                                        # profile
 ```
 
 The tab shows `⬢contoso` in the status bar. The agent cannot read any profile's logins, read another profile's
-conversations, change the tab's profile or log in. Details in [docs/USAGE.md](docs/USAGE.md#profiles-several-organisations-and-tenants).
+conversations, change the tab's profile or log in. AWS: each profile has its own `config` and `credentials`, but the
+AWS CLI's SSO token cache (`~/.aws/sso/cache`) and credential cache (`~/.aws/cli/cache`) have no override and stay
+shared; tokens are keyed by the `sso-session` name, so give each profile's session its own name (`ws-NAME`).
+Details in [docs/USAGE.md](docs/USAGE.md#profiles-several-organisations-and-tenants).
 
 ### Personal configuration
 

@@ -30,6 +30,8 @@
 #     personal, ADR-021), switching Claude, az, gh or kubectl to other credentials (CLAUDE_CONFIG_DIR,
 #     AZURE_CONFIG_DIR, GH_CONFIG_DIR, KUBECONFIG, AZURE_TOKEN_CREDENTIALS, GIT_SSH_COMMAND, tokens, --kubeconfig, env -i, logins:
 #     az login, gh auth login|switch|refresh|setup-git, claude auth login|logout, claude setup-token) (WS-AI-026);
+#     in a custom profile's tab, also the AWS CLI's (AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE, AWS_PROFILE,
+#     AWS_LOGIN_CACHE_DIRECTORY, AWS keys; aws sso login|logout, aws configure sso|sso-session, aws login|logout) (ADR-030);
 #     in any tab, setting WS_PROFILE or WS_MEMORY (the memory mode the MemPalace hooks honour), and the commands that
 #     switch or create profiles and accounts (ws-profile new|login|logout|tab|use|project|remove|setup,
 #     claude-account setup|login|logout|tab|use|project): profiles, their config (~/.config/ws-profiles) and their
@@ -268,6 +270,13 @@ case "$tool" in
         block "this tab runs as the $who: it cannot switch Claude, az, gh or kubectl to other credentials"
       grep -Eq '(^|[;&|[:space:]])(az[[:space:]]+(login|logout|account[[:space:]]+clear)|gh[[:space:]]+auth[[:space:]]+(login|logout|switch|refresh|setup-git)|claude[[:space:]]+(auth[[:space:]]+(login|logout)|setup-token))([[:space:]]|$)' <<<"$sc" &&
         block "this tab runs as the $who: logging in or switching accounts is done by you, in a terminal (ws-profile login)"
+      # A custom profile also has its own AWS files (ADR-030); an agent identity keeps your AWS setup as before.
+      if [[ "$who" == profile* ]]; then
+        grep -Eq '(^|[;&|[:space:]])(export[[:space:]]+|unset[[:space:]]+([^;&|]*[[:space:]])?|-u[[:space:]]*)?(AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE|AWS_PROFILE|AWS_DEFAULT_PROFILE|AWS_LOGIN_CACHE_DIRECTORY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN)([=[:space:]]|$)' <<<"$sc" &&
+          block "this tab runs as the $who: it cannot switch the AWS CLI to other credentials"
+        grep -Eq '(^|[;&|[:space:]])aws[[:space:]]+(sso[[:space:]]+(login|logout)|configure[[:space:]]+(sso|sso-session)|login|logout)([[:space:]]|$)' <<<"$sc" &&
+          block "this tab runs as the $who: logging in to AWS is done by you, in a terminal (ws-profile login NAME aws)"
+      fi
     fi
 
     # Paths: the words the shell will use, split into simple commands. Heredoc bodies are data (dropped); quoted

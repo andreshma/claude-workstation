@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 #
 # ws-profile — per-tab profiles (ADR-021): each tmux tab can run with its own Claude account or organisation, Azure
-# tenant and default subscription, gh and kubectl credentials and, by default, its own conversations and no MemPalace,
-# so what you do for one client never flows into another client's organisation. A profile is a Claude config dir +
-# the credential dirs ~/.config/ws-agent/NAME/{azure,gh,kube/config} + options in ~/.config/ws-profiles/NAME/
-# (see ~/.local/lib/ws-profile.sh). Built in: work (~/.claude, your usual credentials) and personal
-# (~/.claude-personal, same conversations as work), the two accounts of claude-account.
+# tenant and default subscription, gh, kubectl and AWS credentials and, by default, its own conversations and no
+# MemPalace, so what you do for one client never flows into another client's organisation. A profile is a Claude
+# config dir + the credential dirs ~/.config/ws-agent/NAME/{azure,gh,kube/config,aws} + options in
+# ~/.config/ws-profiles/NAME/ (see ~/.local/lib/ws-profile.sh). Built in: work (~/.claude, your usual credentials)
+# and personal (~/.claude-personal, same conversations as work), the two accounts of claude-account.
 #
 # Usage:
-#   ws-profile new NAME [--tenant ID] [--subscription ID] [--share-with PROFILE] [--memory off|on|wing:W]
-#                  [--label TEXT] [--colour COLOUR] [--claude-dir work|personal] [--no-login]
-#                                   creates it and guides each login here (Claude, az, gh, kubeconfig); in a
+#   ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE]
+#                  [--memory off|on|wing:W] [--label TEXT] [--colour COLOUR] [--claude-dir work|personal] [--no-login]
+#                                   creates it and guides each login here (Claude, az, gh, kubeconfig, aws); in a
 #                                   terminal, never from Claude. --share-with links its conversations to PROFILE's;
-#                                   --claude-dir reuses that account's Claude login (another Azure tenant, same org)
-#   ws-profile login NAME [claude|azure|gh|kube]   one login again (all, asking, without the second argument)
+#                                   --claude-dir reuses that account's Claude login (another Azure tenant, same org);
+#                                   --aws-profile sets AWS_PROFILE in its tabs (a profile of its own AWS config)
+#   ws-profile login NAME [claude|azure|gh|kube|aws]   one login again (all, asking, without the second argument);
+#                                   aws: aws configure sso, or aws sso login once its config has an sso-session
 #   ws-profile logout NAME            signs out of NAME's Claude session only
 #   ws-profile tab NAME [PANE]        restarts the tab's Claude with NAME (keeps its level); resumes the conversation
 #                                   when NAME shares the conversation store, otherwise starts a new one and says so
@@ -91,6 +93,48 @@ setup_profile() {
 }
 
 #######################################
+# AWS: each custom profile's own config and credentials files (ADR-030).
+#######################################
+# aws_files NAME — ~/.config/ws-agent/NAME/aws (0700) with config and credentials (0600), created when missing.
+aws_files() {
+  local a="$WSP_CREDS/$1/aws" f
+  mkdir -p "$a/login/cache" && chmod 700 "$a" "$a/login" "$a/login/cache"
+  for f in config credentials; do [[ -e "$a/$f" ]] || ( umask 077; : > "$a/$f" ); chmod 600 "$a/$f"; done
+}
+
+# aws_sections FILE KIND — the names of the [KIND name] sections of an AWS config file (profile: also [default]),
+# one per line, reduced to the characters a name can have. Names only: values are never read.
+aws_sections() {
+  local e="s/^[[:space:]]*\[$2[[:space:]]\{1,\}\([^]]*\)\].*/\1/p"
+  [[ "$2" == profile ]] && e+='; s/^[[:space:]]*\[\(default\)\].*/\1/p'
+  sed -n "$e" "$1" 2>/dev/null | tr -cd 'A-Za-z0-9._@+\n-'
+}
+
+# aws_of NAME — the AWS state of NAME, read from its files only (no aws call, no network): its sso-sessions with
+# whether the shared token cache holds an unexpired token for each (only expiresAt is read), its profiles and how many
+# entries its credentials file has. Built-in profiles: your ~/.aws.
+aws_of() {
+  local a cfg cred s f e now out="" ap
+  if wsp_builtin "$1"; then a="$HOME/.aws"; else a="$WSP_CREDS/$1/aws"; fi
+  cfg="$a/config"; cred="$a/credentials"
+  if [[ ! -s "$cfg" && ! -s "$cred" ]]; then echo "not configured"; return 0; fi
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  while IFS= read -r s; do
+    [[ -n "$s" ]] || continue
+    # The CLI names the cache file after the SHA-1 of the sso-session name (botocore SSOTokenLoader).
+    f="$HOME/.aws/sso/cache/$(printf '%s' "$s" | sha1sum | cut -c1-40).json"
+    e="$(jq -r '.expiresAt // empty' "$f" 2>/dev/null | tr -cd '0-9TZ:.+-')"
+    if [[ -z "$e" ]]; then e="signed out"; elif [[ "$e" < "$now" ]]; then e="token expired"; else e="token until $e"; fi
+    out+="sso-session $s ($e) · "
+  done < <(aws_sections "$cfg" sso-session)
+  s="$(aws_sections "$cfg" profile | paste -sd, - | sed 's/,/, /g')"
+  e="$(grep -c '^[[:space:]]*\[' "$cred" 2>/dev/null)"
+  out+="profiles: ${s:-none} · credentials file: ${e:-0} entries"
+  wsp_get "$1" aws_profile; ap="$REPLY"
+  echo "${out}${ap:+ · AWS_PROFILE $ap}"
+}
+
+#######################################
 # login NAME [what] — one or all of the logins of NAME, in this terminal, each with NAME's own folder.
 #######################################
 login_one() {
@@ -122,21 +166,45 @@ login_one() {
       if [[ -z "$p" ]]; then echo "  skipped kubeconfig (kubectl in this profile has no cluster)"
       elif [[ -f "$p" ]]; then install -m 600 "$p" "$c/kube/config" && echo "  copied  kubeconfig → ${c/#"$HOME"/\~}/kube/config"
       else echo "  skipped kubeconfig: $p does not exist"; fi ;;
-    *) die "usage: ws-profile login NAME [claude|azure|gh|kube]" 2 ;;
+    aws)
+      wsp_builtin "$n" && die "$n uses your usual AWS CLI setup (~/.aws: aws configure sso or aws sso login in a plain shell)"
+      command -v aws >/dev/null || { echo "  skipped aws: the AWS CLI is not installed"; return 0; }
+      aws_files "$n"
+      wsp_get "$n" aws_profile; p="$REPLY"
+      # The profile's environment, as its tabs get it: its files, its AWS_PROFILE, none of your own keys.
+      local -a e=(env)
+      for t in "${WSP_AWS_OWN[@]}"; do e+=(-u "$t"); done
+      [[ -n "$p" ]] || e+=(-u AWS_PROFILE)
+      e+=(AWS_CONFIG_FILE="$c/aws/config" AWS_SHARED_CREDENTIALS_FILE="$c/aws/credentials"
+          AWS_LOGIN_CACHE_DIRECTORY="$c/aws/login/cache" ${p:+AWS_PROFILE="$p"})
+      s="$(aws_sections "$c/aws/config" sso-session | head -1)"
+      if [[ -n "$s" ]]; then
+        if [[ -n "$p" ]]; then "${e[@]}" aws sso login || return 1
+        else "${e[@]}" aws sso login --sso-session "$s" || return 1; fi
+      else
+        # The token cache (~/.aws/sso/cache) is shared and named after the session: a name of this profile's own
+        # keeps another profile's login from overwriting it (ADR-030).
+        echo "AWS for «$n»: name the SSO session «ws-$n» (unique per profile: the token cache is shared, keyed by that name)."
+        "${e[@]}" aws configure sso || return 1
+      fi
+      echo "  aws: $(aws_of "$n")" ;;
+    *) die "usage: ws-profile login NAME [claude|azure|gh|kube|aws]" 2 ;;
   esac
 }
 login() {
   local n="${1:-}" w="${2:-}" x
   need "$n"; not_in_claude login; wsp_exists "$n" || die "no profile «$n»: ws-profile new $n"
   if [[ -n "$w" ]]; then login_one "$n" "$w"; return; fi
-  for x in claude azure gh kube; do
+  for x in claude azure gh kube aws; do
     wsp_builtin "$n" && [[ "$x" != claude ]] && continue
+    # Not installed: said once, without asking, and the other logins go on.
+    if [[ "$x" == aws ]] && ! command -v aws >/dev/null; then echo "  skipped aws: the AWS CLI is not installed"; continue; fi
     if ask "Log in to $x for «$n» now? [y/N]"; then login_one "$n" "$x" || echo "  $x login did not finish: ws-profile login $n $x"; fi
   done
 }
 
 new_profile() {
-  local n="${1:-}" tenant="" sub="" share=no mem=off label="" colour="" cdir="" nologin=0 f c
+  local n="${1:-}" tenant="" sub="" awsp="" share=no mem=off label="" colour="" cdir="" nologin=0 f c
   need "$n"; shift; not_in_claude new
   wsp_builtin "$n" && die "$n is built in: ws-profile login $n"
   [[ -e "$WSP_CONF/$n/profile.conf" ]] && die "«$n» already exists: ws-profile show $n · ws-profile login $n"
@@ -144,6 +212,7 @@ new_profile() {
     case "$1" in
       --tenant) tenant="${2:-}"; shift ;;
       --subscription) sub="${2:-}"; shift ;;
+      --aws-profile) awsp="${2:-}"; shift ;;
       --share-with) share="${2:-}"; shift ;;
       --memory) mem="${2:-}"; shift ;;
       --label) label="${2:-}"; shift ;;
@@ -158,6 +227,7 @@ new_profile() {
   [[ "$mem" == off || "$mem" == on || "$mem" =~ ^wing:[a-z0-9][a-z0-9_]{0,63}$ ]] || die "--memory: off, on or wing:<name> (a-z 0-9 _)" 2
   [[ -z "$tenant" || "$tenant" =~ ^[A-Za-z0-9.-]{1,64}$ ]] || die "--tenant: a tenant id or domain" 2
   [[ -z "$sub" || "$sub" =~ ^[A-Za-z0-9\ ._()-]{1,64}$ ]] || die "--subscription: an id or a name" 2
+  [[ -z "$awsp" || "$awsp" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "--aws-profile: a profile name of its AWS config (A-Z a-z 0-9 . _ -)" 2
   # shellcheck disable=SC2088  # written to profile.conf as is: ~ is expanded when it is read
   case "$cdir" in
     "") cdir="~/.claude-profiles/$n" ;;
@@ -169,9 +239,10 @@ new_profile() {
   f="$WSP_CONF/$n/profile.conf"
   ( umask 077
     printf '# profile.conf — ws-profile %s, created %s (see ~/.local/lib/ws-profile.sh)\n' "$n" "$(date +%F)"
-    printf 'claude_dir=%s\ntenant=%s\nsubscription=%s\nshare_conversations=%s\nmemory=%s\nlabel=%s\ncolour=%s\n' \
-      "$cdir" "$tenant" "$sub" "$share" "$mem" "${label:-$n}" "${colour:-colour214}" ) > "$f"; chmod 600 "$f"
+    printf 'claude_dir=%s\ntenant=%s\nsubscription=%s\naws_profile=%s\nshare_conversations=%s\nmemory=%s\nlabel=%s\ncolour=%s\n' \
+      "$cdir" "$tenant" "$sub" "$awsp" "$share" "$mem" "${label:-$n}" "${colour:-colour214}" ) > "$f"; chmod 600 "$f"
   c="$WSP_CREDS/$n"; mkdir -p "$c/azure" "$c/gh" "$c/kube"; chmod 700 "$WSP_CREDS" "$c" "$c/azure" "$c/gh" "$c/kube"
+  aws_files "$n"
   echo "Profile «$n»: settings ${f/#"$HOME"/\~} · credentials ${c/#"$HOME"/\~} · Claude ${cdir}"
   setup_profile "$n"
   (( nologin )) || login "$n"
@@ -349,22 +420,25 @@ show_profile() {
   printf '%-22s %s\n' profile "$n$(wsp_builtin "$n" && echo ' (built in)')"
   printf '%-22s %s%s\n' "claude dir" "${dir/#"$HOME"/\~}" "$([[ -f "$dir/.credentials.json" || "$dir" == "$HOME/.claude" ]] || echo ' (not signed in)')"
   printf '%-22s %s\n' conversations "$([[ "$store" == "$dir" ]] && echo own || echo "shared: ${store/#"$HOME"/\~}")"
-  for k in memory tenant subscription label colour; do wsp_get "$n" "$k"; [[ -n "$REPLY" ]] && printf '%-22s %s\n' "$k" "$REPLY"; done
-  if wsp_builtin "$n"; then printf '%-22s %s\n' credentials "your usual ones (~/.azure, ~/.config/gh, ~/.kube)"
-  else printf '%-22s %s\n' credentials "${WSP_CREDS/#"$HOME"/\~}/$n/{azure,gh,kube/config}"; fi
+  for k in memory tenant subscription aws_profile label colour; do wsp_get "$n" "$k"; [[ -n "$REPLY" ]] && printf '%-22s %s\n' "$k" "$REPLY"; done
+  if wsp_builtin "$n"; then printf '%-22s %s\n' credentials "your usual ones (~/.azure, ~/.config/gh, ~/.kube, ~/.aws)"
+  else printf '%-22s %s\n' credentials "${WSP_CREDS/#"$HOME"/\~}/$n/{azure,gh,kube/config,aws/{config,credentials}}"; fi
   printf '%-22s %s\n' "az default" "$(az_of "$n")"
+  printf '%-22s %s\n' aws "$(aws_of "$n")"
   printf '%-22s %s\n' pinned "$(awk -v n="$n" '$1 == n { sub(/^[^ \t]+[ \t]+/, ""); printf "%s ", $0 }' "$WSP_CONF/projects.conf" 2>/dev/null)"
 }
 
 list() {
-  local n d m s
+  local n d m s a
   wsp_names; wsp_default; d="$REPLY"
-  printf '  %-12s %-10s %-14s %s\n' PROFILE MEMORY CONVERSATIONS "AZURE TENANT"
+  printf '  %-12s %-10s %-14s %-14s %s\n' PROFILE MEMORY CONVERSATIONS AWS "AZURE TENANT"
   for n in "${WSP_NAMES[@]}"; do
     wsp_get "$n" memory; m="$REPLY"; wsp_store "$n"; s="$REPLY"; wsp_get "$n" claude_dir
     [[ "$s" == "$REPLY" ]] && s=own || { wsp_of_dir "$s"; s="with ${REPLY:-?}"; }
+    # AWS: its AWS_PROFILE, «own» for its own files without one, your ~/.aws for the built-in ones.
+    if wsp_builtin "$n"; then a="(your usual)"; else wsp_get "$n" aws_profile; a="${REPLY:-own}"; fi
     wsp_get "$n" tenant
-    printf '%s %-12s %-10s %-14s %s\n' "$([[ "$n" == "$d" ]] && echo '*' || echo ' ')" "$n" "$m" "$s" "${REPLY:-$(wsp_builtin "$n" && echo '(your usual)' || echo '-')}"
+    printf '%s %-12s %-10s %-14s %-14s %s\n' "$([[ "$n" == "$d" ]] && echo '*' || echo ' ')" "$n" "$m" "$s" "$a" "${REPLY:-$(wsp_builtin "$n" && echo '(your usual)' || echo '-')}"
   done
   echo "  * new tabs · ws-profile show NAME · ws-profile status (logins)"
 }
@@ -381,7 +455,7 @@ status() {
     if (( rc == 124 || rc == 137 )); then printf 'no answer in 15 s'
     elif grep -qi '^Organization:' <<<"$t"; then grep -iE '^(Organization|Email):' <<<"$t" | tr '\n' ' '
     else printf '%s' "$(head -1 <<<"$t")"; fi
-    wsp_builtin "$n" || printf '· az: %s' "$(az_of "$n")"
+    wsp_builtin "$n" || printf '· az: %s · aws: %s' "$(az_of "$n")" "$(aws_of "$n")"
     echo
   done
   echo "Projects with a pinned profile:"; projects
@@ -402,7 +476,7 @@ remove() {
   wsp_default; [[ "$REPLY" == "$n" ]] && use work quiet
   echo "Removed the settings of «$n»."
   dir="$WSP_CLAUDE_ROOT/$n"
-  echo "Still on disk: ${WSP_CREDS/#"$HOME"/\~}/$n (az, gh and kubectl logins)$([[ -d "$dir" ]] && echo " and ${dir/#"$HOME"/\~} (Claude login and conversations)")."
+  echo "Still on disk: ${WSP_CREDS/#"$HOME"/\~}/$n (az, gh, kubectl and aws logins)$([[ -d "$dir" ]] && echo " and ${dir/#"$HOME"/\~} (Claude login and conversations)")."
   read -rp "To delete them too, type the profile name (anything else keeps them): " t || t=""
   if [[ "$t" == "$n" ]]; then
     rm -rf -- "${WSP_CREDS:?}/$n" "${WSP_CLAUDE_ROOT:?}/$n"; echo "Deleted its credentials and conversations."
@@ -447,13 +521,16 @@ covered() {   # covered <path> <pattern…> — the path is a pattern, under one
   return 1
 }
 audit_checks() {
-  local n m t s key dir f c line w p
+  local n m t s key dir f c line w p a r x own
   local -a deny=() cred=() custom=()
-  local -A seen=()
+  local -A seen=() sso=()
   out() { printf '%s\t%s\t%s\t%s\n' "$@"; }
   wsp_names
   for n in "${WSP_NAMES[@]}"; do wsp_builtin "$n" || custom+=("$n"); done
   out info "profiles: ${#WSP_NAMES[@]} (custom: ${#custom[@]})" "${custom[*]}" ""
+  own="$(realpath -m "$HOME/.aws")"
+  # The SSO token cache is shared and named after the sso-session (ADR-030): your own sessions count too.
+  while IFS= read -r s; do [[ -n "$s" ]] && sso[$s]="your ~/.aws"; done < <(aws_sections "$HOME/.aws/config" sso-session)
   mapfile -t deny < <(jq -r '(.sandbox.filesystem.denyRead // [])[]' "$HOME/.claude/settings.json" 2>/dev/null)
   mapfile -t cred < <(grep -vhE '^[[:space:]]*(#|$)' "$HOME/.local/lib/ws-credential-paths.txt" /etc/claude-code/ws-credential-paths.txt 2>/dev/null | sed 's/[[:space:]]*#.*//')
   for n in "${custom[@]}"; do
@@ -479,9 +556,34 @@ audit_checks() {
         "$dir/.credentials.json" "Reinstall the kit (~/.local/lib/ws-credential-paths.txt)"
     fi
     covered "$c/azure/msal_token_cache.json" "${deny[@]}" && covered "$c/gh/hosts.yml" "${deny[@]}" && covered "$c/kube/config" "${deny[@]}" \
-      && out ok "profile $n: the sandbox cannot read its az, gh and kubectl credentials" "" "" \
-      || out fail "profile $n: its az, gh or kubectl credentials are readable by sandboxed commands" "$c" "Add ~/.config/ws-agent to sandbox.filesystem.denyRead"
+      && covered "$c/aws/credentials" "${deny[@]}" \
+      && out ok "profile $n: the sandbox cannot read its az, gh, kubectl and aws credentials" "" "" \
+      || out fail "profile $n: its az, gh, kubectl or aws credentials are readable by sandboxed commands" "$c" "Add ~/.config/ws-agent to sandbox.filesystem.denyRead"
     [[ ! -d "$c" || "$(stat -c %a "$c")" == 700 ]] || out warn "profile $n: ${c/#"$HOME"/\~} is not 0700" "$(stat -c %a "$c")" "chmod 700 $c"
+    # AWS (ADR-030): its own files, never a link or hard link to your ~/.aws, 0700 and 0600.
+    a="$c/aws"
+    if [[ ! -e "$a" && ! -L "$a" ]]; then out warn "profile $n has no AWS files yet" "${a/#"$HOME"/\~}" "ws-profile setup $n"
+    else
+      line=""
+      for x in config credentials; do
+        r="$(realpath -m "$a/$x")"
+        if [[ "$r" == "$own" || "$r" == "$own"/* ]] || [[ -e "$HOME/.aws/$x" && "$a/$x" -ef "$HOME/.aws/$x" ]]; then line+="$x "; fi
+      done
+      [[ -z "$line" ]] && out ok "profile $n: its AWS config and credentials are its own, not ~/.aws" "" "" \
+        || out fail "profile $n: its AWS files are your own ~/.aws" "$line→ $own" \
+               "Remove the link (rm ${a/#"$HOME"/\~}/<file>), then ws-profile setup $n and ws-profile login $n aws"
+      [[ "$(stat -L -c %a "$a" 2>/dev/null)" == 700 ]] || out warn "profile $n: ${a/#"$HOME"/\~} is not 0700" "$(stat -L -c %a "$a" 2>/dev/null)" "chmod 700 $a"
+      for x in config credentials; do
+        [[ ! -e "$a/$x" || "$(stat -L -c %a "$a/$x")" =~ ^[0-6]00$ ]] \
+          || out warn "profile $n: ${a/#"$HOME"/\~}/$x is readable by others" "$(stat -L -c %a "$a/$x")" "chmod 600 $a/$x"
+      done
+      while IFS= read -r s; do
+        [[ -n "$s" ]] || continue
+        [[ -n "${sso[$s]:-}" ]] && out warn "profiles ${sso[$s]} and $n name an sso-session «$s»: they share one SSO token" \
+          "the SSO token cache (.aws/sso/cache) is keyed by the session name" "Rename the session of $n to one only it uses (e.g. ws-$n) in ${a/#"$HOME"/\~}/config, then ws-profile login $n aws"
+        sso[$s]="${sso[$s]:+${sso[$s]}, }$n"
+      done < <(aws_sections "$a/config" sso-session)
+    fi
     [[ -d "$dir" ]] || out warn "profile $n has no Claude dir yet" "$dir" "ws-profile login $n claude"
   done
   if [[ -f "$WSP_CONF/projects.conf" ]]; then
@@ -540,8 +642,9 @@ case "${1:-}" in
   list|"")  list ;;
   status)   status ;;
   show)     show_profile "${2:-}" ;;
-  setup)    if [[ -n "${2:-}" ]]; then need "$2"; wsp_exists "$2" || die "no profile «$2»"; setup_profile "$2"
-            else wsp_names; for n in "${WSP_NAMES[@]}"; do [[ "$n" == work ]] && continue; echo "== $n"; setup_profile "$n"; done; fi ;;
+  # setup also gives a custom profile made before ADR-030 its AWS files.
+  setup)    if [[ -n "${2:-}" ]]; then need "$2"; wsp_exists "$2" || die "no profile «$2»"; setup_profile "$2"; wsp_builtin "$2" || aws_files "$2"
+            else wsp_names; for n in "${WSP_NAMES[@]}"; do [[ "$n" == work ]] && continue; echo "== $n"; setup_profile "$n"; wsp_builtin "$n" || aws_files "$n"; done; fi ;;
   remove)   shift; remove "$@" ;;
   audit)    audit_checks ;;
   menu)     shift; menu "$@" ;;
@@ -550,6 +653,7 @@ case "${1:-}" in
             wsp_resolve "${2:-$PWD}" "$w"; echo "$REPLY" ;;
   --of-pane) of_pane "${2:?pane}"; echo "$REPLY" ;;
   --fence)  need "${2:-}"; fence "$2" ;;
-  -h|--help|help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) sed -n '9,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  # The header comment, up to its first code line (the usage alone after an unknown command).
+  -h|--help|help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0" ;;
+  *) awk '/^# Usage:/ { p = 1 } p && !/^#/ { exit } p { sub(/^# ?/, ""); print }' "$0"; exit 2 ;;
 esac

@@ -1028,25 +1028,27 @@ controls:
   evidence:
   - 'files/home/.local/bin/tmux-level:32-56,166-189 (--agent NAME: WS_AGENT, AZURE_CONFIG_DIR, GH_CONFIG_DIR and KUBECONFIG
     under ~/.config/ws-agent/NAME, the credentials-only case of a profile; a restart keeps the tab''s profile)'
-  - 'files/home/.local/lib/ws-profile.sh:1-24,140-164 (per-tab profiles: a profile''s credentials are its agent identity
-    folder; wsp_exports gives a tab its Claude dir, az, gh and kubectl folders, AZURE_TOKEN_CREDENTIALS=AzureCliCredential)'
-  - files/home/.local/bin/ws-profile:2-29,138-180,242-278 (ws-profile new with a login per CLI in its own folder, refused
-    inside Claude; ws-profile tab restarts a tab with a profile, a new conversation when the store differs)
-  - files/home/.config/tmux-claude/accounts.sh:1-38 (every new shell exports its tab's profile, so hand-typed az, gh and
-    kubectl use the same identity)
-  - files/home/.claude/hooks/guard.sh:260-269 (in an agent or custom-profile tab, switching Claude, az, gh or kubectl to
-    other credentials, env -i, or logging in is blocked)
-  - files/home/.claude/hooks/guard.sh:209-210,327-331 (WS_PROFILE and WS_MEMORY, and ws-profile or claude-account commands
+  - 'files/home/.local/lib/ws-profile.sh:1-27,150-185 (per-tab profiles: a profile''s credentials are its agent identity
+    folder; wsp_exports gives a tab its Claude dir, az, gh, kubectl and aws files, AZURE_TOKEN_CREDENTIALS=AzureCliCredential,
+    and unsets the owner''s AWS keys and profile; going back to work drops every WSP_VARS entry another profile left)'
+  - files/home/.local/bin/ws-profile:2-31,95-251,313-349 (ws-profile new with a login per CLI in its own folder, aws
+    included, refused inside Claude; ws-profile tab restarts a tab with a profile, a new conversation when the store differs)
+  - files/home/.config/tmux-claude/accounts.sh:1-38 (every new shell exports its tab's profile, so hand-typed az, gh,
+    kubectl and aws use the same identity)
+  - files/home/.claude/hooks/guard.sh:263-281 (in an agent or custom-profile tab, switching Claude, az, gh or kubectl to
+    other credentials, env -i, or logging in is blocked; in a custom-profile tab also the AWS variables and AWS logins)
+  - files/home/.claude/hooks/guard.sh:211-213,336-341 (WS_PROFILE and WS_MEMORY, and ws-profile or claude-account commands
     that switch accounts, are blocked from Claude in any tab)
+  - docs/adr/0030-aws-credentials-per-profile.md
   - files/home/.claude/settings.json:185,1059 (~/.config/ws-agent denied to Read and to sandboxed reads)
   - docs/adr/0020-agent-scoped-identities.md
   - docs/adr/0021-per-tab-profiles.md
   - 'files/home/.local/bin/ws-gate:92-123 (commits from a Claude Code session get Agent-Session: <profile>/<session> and
     Agent: <WS_AGENT>; a forged trailer is replaced; never Co-authored-by)'
   - docs/adr/0023-git-gate-agent-trailer-and-throwaway-repositories.md
-  - 'files/home/.local/bin/tmux-level:175 and files/home/.local/lib/ws-profile.sh:161 (an identity or profile with ssh/id_ed25519
+  - 'files/home/.local/bin/tmux-level:175 and files/home/.local/lib/ws-profile.sh:182 (an identity or profile with ssh/id_ed25519
     pushes with only that key: IdentitiesOnly, no agent)'
-  - files/home/.claude/hooks/guard.sh:267 (in such a tab Claude cannot switch GIT_SSH_COMMAND, GIT_SSH or SSH_AUTH_SOCK)
+  - files/home/.claude/hooks/guard.sh:269 (in such a tab Claude cannot switch GIT_SSH_COMMAND, GIT_SSH or SSH_AUTH_SOCK)
   check:
   - bash tests/guard.sh
   - bash tests/profiles.sh
@@ -2004,15 +2006,16 @@ controls:
   status: implemented
   evidence:
   - files/home/.local/bin/claude-account:2-18 (work and personal, now the built-in profiles of ws-profile)
-  - 'files/home/.local/lib/ws-profile.sh:1-24,84-123 (profiles, conversation stores, precedence: project pin > tab >
+  - 'files/home/.local/lib/ws-profile.sh:1-27,93-132 (profiles, conversation stores, precedence: project pin > tab >
     default)'
-  - files/home/.local/bin/ws-profile:55-91,419-435 (an isolated profile links the kit setup but not conversations; the
+  - files/home/.local/bin/ws-profile:57-93,493-509 (an isolated profile links the kit setup but not conversations; the
     fence of other stores' conversations and every Claude login)
   - files/home/.local/bin/tmux-level:191-213 (the fence merged into each level's settings as denyRead and Read deny
     rules)
   - files/home/.local/bin/claude-resume:11-29 (every kit launcher starts Claude with the fenced settings)
-  - 'files/home/.local/bin/ws-profile:440-503 and files/home/.local/bin/ws-audit:465-479 (ws-audit: same tenant and
-    subscription twice, links in an isolated profile, credentials readable by the sandbox, tabs with a missing profile)'
+  - 'files/home/.local/bin/ws-profile:523-605 and files/home/.local/bin/ws-audit:465-479 (ws-audit: same tenant and
+    subscription twice, links in an isolated profile, credentials readable by the sandbox, tabs with a missing profile,
+    a profile''s AWS files that are the owner''s ~/.aws or have loose modes, and a repeated sso-session name)'
   - '''ws-test: tab → acme: a NEW conversation (another store) with acme''''s login and its fence'''
   check:
   - bash tests/profiles.sh

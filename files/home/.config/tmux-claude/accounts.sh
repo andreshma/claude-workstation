@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 #
 # accounts.sh — gives every new shell the PROFILE of its tab (ADR-021, ~/.local/lib/ws-profile.sh): its Claude
-# account (CLAUDE_CONFIG_DIR) and, for a custom profile, its az, gh and kubectl credentials (AZURE_CONFIG_DIR,
-# GH_CONFIG_DIR, KUBECONFIG), WS_PROFILE and WS_MEMORY. So a Claude, an az, a gh or a kubectl typed by hand in a tab
-# runs with the same identity as the tab's Claude.
+# account (CLAUDE_CONFIG_DIR) and, for a custom profile, its az, gh, kubectl and aws credentials (AZURE_CONFIG_DIR,
+# GH_CONFIG_DIR, KUBECONFIG, AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE, AWS_PROFILE), WS_PROFILE and WS_MEMORY. So
+# a Claude, an az, a gh, a kubectl or an aws typed by hand in a tab runs with the same identity as the tab's Claude.
 # Which profile: the project pin of the folder the shell opens in (its repo or a repo.wt/… worktree:
 # ws-profile project NAME [folder]) > the tab's profile (a split of a tab switched with ws-profile tab) > a nested
 # shell of a profiled pane keeps it > the default for new tabs (ws-profile use NAME) > work.

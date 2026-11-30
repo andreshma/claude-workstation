@@ -5,7 +5,8 @@
 # with --share-with), the logins with each profile's own folders, refusing to run inside Claude, the environment a
 # shell or a restarted tab gets (project pin > tab > default), the fence against other profiles' conversations and
 # logins, the MemPalace modes (off blocks, wing:W rewrites the wing), switching a tab (resume only with a shared
-# store), claude-account as a wrapper, removing, the audit checks and the migration from claude-accounts.
+# store), claude-account as a wrapper, removing, the audit checks, the migration from claude-accounts and the AWS
+# CLI's own files per profile (ADR-030, with a fake aws).
 # No tmux server is started, nothing outside the temporary folder is read or written.
 #
 # Usage: bash tests/profiles.sh      (exit 0 = all OK)
@@ -59,7 +60,8 @@ EOF
 chmod +x "$F/tmux"
 export FAKE_DIR="$T"
 unset TMUX TMUX_PANE CLAUDECODE CLAUDE_CONFIG_DIR WS_PROFILE WS_PROFILE_PANE WS_MEMORY WS_AGENT AZURE_CONFIG_DIR GH_CONFIG_DIR \
-      KUBECONFIG AZURE_TOKEN_CREDENTIALS XDG_CONFIG_HOME XDG_CACHE_HOME
+      KUBECONFIG AZURE_TOKEN_CREDENTIALS XDG_CONFIG_HOME XDG_CACHE_HOME AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_PROFILE \
+      AWS_LOGIN_CACHE_DIRECTORY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE
 run() { env HOME="$H" PATH="$H/.local/bin:$F:/usr/bin:/bin" WS_LEVELS_DIR="$T/levels" "$@"; }
 WP() { run ws-profile "$@"; }
 TEN=00000000-0000-0000-0000-0000000000aa SUB=00000000-0000-0000-0000-0000000000bb   # placeholders, not real ids
@@ -233,7 +235,7 @@ run claude-account use work >/dev/null 2>&1
 
 echo "9) The audit checks (ws-audit → ws-profile audit)"
 out="$(WP audit)"
-check "the kit's settings keep every profile's logins out of the sandbox" bash -c "grep -q \$'^ok\tprofile acme: the sandbox cannot read its Claude login' <<<'$out' && grep -q \$'^ok\tprofile acme: the sandbox cannot read its az, gh and kubectl' <<<'$out'"
+check "the kit's settings keep every profile's logins out of the sandbox" bash -c "grep -q \$'^ok\tprofile acme: the sandbox cannot read its Claude login' <<<'$out' && grep -q \$'^ok\tprofile acme: the sandbox cannot read its az, gh, kubectl and aws' <<<'$out'"
 WP new gamma --tenant "$TEN" --subscription "$SUB" --no-login >/dev/null 2>&1
 ln -s "$H/.claude/projects" "$H/.claude-profiles/gamma/projects"
 out="$(WP audit)"
@@ -242,7 +244,7 @@ check "an isolated profile with a conversation link fails" grep -q $'^fail\tprof
 jq '.sandbox.filesystem.denyRead -= ["~/.claude-profiles/*/.credentials.json", "~/.config/ws-agent"]' "$K/.claude/settings.json" > "$H/.claude/settings.json"
 out="$(WP audit)"
 check "a profile login the sandbox could read fails" grep -q $'^fail\tprofile acme: its Claude login is readable by sandboxed commands' <<<"$out"
-check "…and so do its az, gh and kubectl credentials" grep -q $'^fail\tprofile acme: its az, gh or kubectl credentials are readable' <<<"$out"
+check "…and so do its az, gh, kubectl and aws credentials" grep -q $'^fail\tprofile acme: its az, gh, kubectl or aws credentials are readable' <<<"$out"
 cp "$K/.claude/settings.json" "$H/.claude/settings.json"
 WP setup gamma >/dev/null 2>&1
 check "ws-profile setup removes the link of an isolated profile (the data stays)" bash -c "[[ ! -e '$H/.claude-profiles/gamma/projects' && -d '$H/.claude/projects/-repo' ]]"
@@ -271,7 +273,97 @@ check "moves the default and the pinned projects (an old value means work)" bash
 echo work > "$M/.config/claude-accounts/active"; out="$(mig 0)"
 check "a second run changes nothing (the new files win)" bash -c "[[ -z '$out' && \$(cat '$M/.config/ws-profiles/default') == personal ]]"
 
-echo "12) Static: the sandbox, the guard and the managed policy cover every profile's credentials"
+echo "12) AWS per profile (ADR-030): its own config and credentials files, a fake aws"
+FA="$T/fake-aws"; mkdir -p "$FA"
+cat > "$FA/aws" <<EOF
+#!/bin/bash
+echo "aws \$* | AWS_CONFIG_FILE=\${AWS_CONFIG_FILE:-} AWS_SHARED_CREDENTIALS_FILE=\${AWS_SHARED_CREDENTIALS_FILE:-} AWS_PROFILE=\${AWS_PROFILE:-} AWS_LOGIN_CACHE_DIRECTORY=\${AWS_LOGIN_CACHE_DIRECTORY:-} AWS_ACCESS_KEY_ID=\${AWS_ACCESS_KEY_ID:-}" >> "$L"
+exit 0
+EOF
+chmod +x "$FA/aws"
+# Without aws: the system dirs, minus any aws they have (a farm of links only when one is there).
+NOAWS="/usr/bin:/bin"
+if [[ -e /usr/bin/aws || -e /bin/aws ]]; then
+  mkdir -p "$T/sys"; find /usr/bin /bin -maxdepth 1 \( -type f -o -type l \) ! -name aws -exec ln -sf {} "$T/sys/" + 2>/dev/null; NOAWS="$T/sys"
+fi
+runa() { env HOME="$H" PATH="$H/.local/bin:$F:$FA:/usr/bin:/bin" WS_LEVELS_DIR="$T/levels" "$@"; }
+WP new awsy --aws-profile dev-ro --no-login >/dev/null 2>&1
+Y="$H/.config/ws-agent/awsy"
+check "--aws-profile is stored like the tenant; an invalid one is refused" bash -c "
+  grep -qx 'aws_profile=dev-ro' '$H/.config/ws-profiles/awsy/profile.conf' && grep -qx 'aws_profile=' '$H/.config/ws-profiles/acme/profile.conf' \
+  && ! HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' ws-profile new bad2 --aws-profile 'x;rm' --no-login && [[ ! -e '$H/.config/ws-profiles/bad2' ]]"
+check "new gives it ~/.config/ws-agent/NAME/aws (0700) with config and credentials (0600)" bash -c "
+  [[ \$(stat -c %a '$Y/aws') == 700 && \$(stat -c %a '$Y/aws/config') == 600 && \$(stat -c %a '$Y/aws/credentials') == 600 ]]"
+awsof() { runa "${@:2}" bash -c 'eval "$(ws-profile --export '"$1"')" && echo "${AWS_CONFIG_FILE:-unset}|${AWS_SHARED_CREDENTIALS_FILE:-unset}|${AWS_LOGIN_CACHE_DIRECTORY:-unset}|${AWS_PROFILE:-unset}|${AWS_ACCESS_KEY_ID:-unset}"'; }
+check "a custom profile: its own AWS files and login cache, no AWS_PROFILE without --aws-profile" \
+  test "$(awsof acme)" == "$C/aws/config|$C/aws/credentials|$C/aws/login/cache|unset|unset"
+check "--aws-profile: AWS_PROFILE in its tabs" test "$(awsof awsy)" == "$Y/aws/config|$Y/aws/credentials|$Y/aws/login/cache|dev-ro|unset"
+check "your own AWS_PROFILE and keys in the environment do not reach a custom profile (they would win over its files)" \
+  test "$(awsof acme env AWS_PROFILE=mine AWS_ACCESS_KEY_ID=placeholder-key-id)" == "$C/aws/config|$C/aws/credentials|$C/aws/login/cache|unset|unset"
+check "work keeps your usual ~/.aws: nothing set, your own AWS_PROFILE and AWS_CONFIG_FILE left alone" \
+  test "$(awsof work env AWS_PROFILE=mine AWS_CONFIG_FILE=/my/aws/config)" == "/my/aws/config|unset|unset|mine|unset"
+check "personal too" test "$(awsof personal)" == "unset|unset|unset|unset|unset"
+r="$(runa bash -c 'eval "$(ws-profile --export awsy)"; eval "$(ws-profile --export work)"; echo "${AWS_CONFIG_FILE:-unset}|${AWS_SHARED_CREDENTIALS_FILE:-unset}|${AWS_LOGIN_CACHE_DIRECTORY:-unset}|${AWS_PROFILE:-unset}"')"
+check "a switch back to work clears every AWS variable the profile set" test "$r" == "unset|unset|unset|unset"
+r="$(runa bash -c 'eval "$(ws-profile --export awsy)"; eval "$(ws-profile --export acme)"; echo "${AWS_CONFIG_FILE:-unset}|${AWS_PROFILE:-unset}"')"
+check "a switch to another custom profile takes its files and drops the previous AWS_PROFILE" test "$r" == "$C/aws/config|unset"
+check "the AWS variables are in WSP_VARS" bash -c ". '$K/.local/lib/ws-profile.sh'; for v in AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE; do [[ \" \${WSP_VARS[*]} \" == *\" \$v \"* ]] || exit 1; done"
+: > "$L"
+runa env AWS_ACCESS_KEY_ID=placeholder-key-id ws-profile login awsy aws >/dev/null 2>&1
+check "login aws without an sso-session: aws configure sso with the profile's files and AWS_PROFILE, none of your keys" \
+  grep -q "^aws configure sso | AWS_CONFIG_FILE=$Y/aws/config AWS_SHARED_CREDENTIALS_FILE=$Y/aws/credentials AWS_PROFILE=dev-ro AWS_LOGIN_CACHE_DIRECTORY=$Y/aws/login/cache AWS_ACCESS_KEY_ID=\$" "$L"
+printf '[sso-session ws-acme]\nsso_start_url = https://example.test/start\nsso_region = us-east-1\n[profile dev]\nsso_session = ws-acme\n' > "$C/aws/config"
+printf '[static]\naws_secret_access_key = placeholder-not-a-secret\n' > "$C/aws/credentials"
+printf '[sso-session ws-y]\n[profile dev-ro]\nsso_session = ws-y\n' > "$Y/aws/config"
+: > "$L"; runa ws-profile login acme aws >/dev/null 2>&1; runa ws-profile login awsy aws >/dev/null 2>&1
+check "with an sso-session: aws sso login (--sso-session when the profile has no AWS_PROFILE)" bash -c "
+  grep -q '^aws sso login --sso-session ws-acme | AWS_CONFIG_FILE=$C/aws/config .*AWS_PROFILE= ' '$L' && grep -q '^aws sso login | AWS_CONFIG_FILE=$Y/aws/config .*AWS_PROFILE=dev-ro ' '$L'"
+check "login aws is refused inside Claude and for a built-in profile (your usual ~/.aws)" bash -c "
+  ! CLAUDECODE=1 HOME='$H' PATH='$H/.local/bin:$F:$FA:/usr/bin:/bin' ws-profile login acme aws </dev/null && ! HOME='$H' PATH='$H/.local/bin:$F:$FA:/usr/bin:/bin' ws-profile login work aws </dev/null"
+r="$(env HOME="$H" PATH="$H/.local/bin:$F:$NOAWS" ws-profile login acme aws 2>&1)"; rc=$?
+check "without aws installed, login aws says so and succeeds" bash -c "[[ $rc == 0 && '$r' == *'skipped aws: the AWS CLI is not installed'* ]]"
+: > "$L"
+r="$(printf 'y\ny\ny\ny\n\n' | env HOME="$H" PATH="$H/.local/bin:$F:$NOAWS" ws-profile login acme 2>&1)"; rc=$?
+check "…and in the full sequence: aws skipped, the other logins still run" bash -c "
+  [[ $rc == 0 && '$r' == *'skipped aws: the AWS CLI is not installed'* && '$r' == *'skipped kubeconfig'* ]] \
+  && grep -q '^claude auth login' '$L' && grep -q '^az login' '$L' && grep -q '^gh auth login' '$L'"
+mkdir -p "$H/.aws/sso/cache"
+echo '{"expiresAt":"2099-01-01T00:00:00Z","accessToken":"placeholder"}' > "$H/.aws/sso/cache/$(printf ws-acme | sha1sum | cut -c1-40).json"
+echo '{"expiresAt":"2001-01-01T00:00:00Z"}' > "$H/.aws/sso/cache/$(printf ws-y | sha1sum | cut -c1-40).json"
+o="$(WP show acme)"; oy="$(WP show awsy)"
+check "show: the sso-session and whether its cached token is valid, the profiles, read from files only" bash -c "
+  [[ '$o' == *'sso-session ws-acme (token until 2099-01-01T00:00:00Z)'*'profiles: dev'*'credentials file: 1 entries'* && '$oy' == *'sso-session ws-y (token expired)'*'AWS_PROFILE dev-ro'* ]]"
+check "…never a value of the credentials file, nor the token" bash -c "[[ '$o' != *placeholder* ]]"
+check "status shows each custom profile's AWS state; list its AWS_PROFILE" bash -c "
+  WP() { env HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' ws-profile \"\$@\"; }; s=\$(WP status); l=\$(WP list)
+  [[ \$s == *'aws: sso-session ws-acme'* && \$s == *'aws: not configured'* && \$l == *awsy*dev-ro* ]]"
+check "a built-in profile shows your ~/.aws" bash -c "HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' ws-profile show work | grep -Eq '^aws +not configured$'"
+out="$(WP audit)"
+check "audit: a profile's AWS files are its own" grep -q $'^ok\tprofile acme: its AWS config and credentials are its own, not ~/.aws' <<<"$out"
+check "…and no warning while the modes are right and the sso-sessions differ" bash -c "! grep -q 'aws.*not 0700\|AWS.*readable by others\|sso-session' <<<'$out'"
+printf '[sso-session ws-acme]\n' > "$Y/aws/config"; chmod 644 "$Y/aws/credentials"
+out="$(WP audit)"
+check "audit: two profiles with the same sso-session name share one SSO token: warned" \
+  grep -q $'^warn\tprofiles acme and awsy name an sso-session «ws-acme»: they share one SSO token' <<<"$out"
+check "audit: a credentials file readable by others is warned" grep -q $'^warn\tprofile awsy: ~/.config/ws-agent/awsy/aws/credentials is readable by others' <<<"$out"
+mkdir -p "$H/.aws"; : > "$H/.aws/credentials"; rm -f "$Y/aws/credentials"; ln -s "$H/.aws/credentials" "$Y/aws/credentials"
+out="$(WP audit)"
+check "audit: a profile pointing at your ~/.aws fails" grep -q $'^fail\tprofile awsy: its AWS files are your own ~/.aws\tcredentials' <<<"$out"
+rm -f "$Y/aws/credentials"; ln "$H/.aws/credentials" "$Y/aws/credentials"
+check "…also through a hard link" grep -q $'^fail\tprofile awsy: its AWS files are your own' <<<"$(WP audit)"
+rm -rf "$Y/aws"; ln -s "$H/.aws" "$Y/aws"
+check "…and when its whole aws folder is a link to ~/.aws" grep -q $'^fail\tprofile awsy: its AWS files are your own ~/.aws\tconfig credentials' <<<"$(WP audit)"
+rm -f "$Y/aws"
+check "a profile made before AWS support is warned, and ws-profile setup gives it its files" bash -c "
+  grep -q \$'^warn\tprofile awsy has no AWS files yet' <<<\"\$(HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' ws-profile audit)\" \
+  && HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' ws-profile setup awsy >/dev/null 2>&1 \
+  && [[ \$(stat -c %a '$Y/aws') == 700 && \$(stat -c %a '$Y/aws/credentials') == 600 && ! -L '$Y/aws' ]]"
+check "the user's ~/.aws was never written by the profile commands" bash -c "[[ ! -s '$H/.aws/credentials' && ! -e '$H/.aws/config' ]]"
+G="$K/.claude/hooks/guard.sh"
+check "the guard keeps a profile's tab on its AWS files and logins (tests/guard.sh has the cases)" bash -c "
+  jq -nc '{tool_name:\"Bash\",tool_input:{command:\"AWS_PROFILE=other aws s3 ls\"},cwd:\"/tmp\"}' | HOME='$H' WS_PROFILE=acme bash '$G' >/dev/null 2>&1; [[ \$? == 2 ]]"
+
+echo "13) Static: the sandbox, the guard and the managed policy cover every profile's credentials"
 S="$K/.claude/settings.json"
 check "denyRead has ~/.config/ws-agent (every profile's az, gh and kube) and the glob of every profile's Claude login" \
   jq -e '.sandbox.filesystem.denyRead | index("~/.config/ws-agent") and index("~/.claude-profiles/*/.credentials.json")' "$S"
