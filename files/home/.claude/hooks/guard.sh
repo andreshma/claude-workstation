@@ -42,9 +42,11 @@
 #     Claude dirs (~/.claude-profiles/*: settings, hooks, .claude.json; the login is a credential store) are yours
 #   · per-tab isolation (its own block below, the review's B-04…B-20): the same switches written as env --unset=VAR,
 #     env -u"VAR" or inside bash -c "…" and eval "…"; ws-profile --export and claude-as|claude-work|claude-personal
-#     (another profile's environment) in any tab; gh auth status --show-token; tmux beyond reading (send-keys,
-#     run-shell, a popup or capture-pane of another pane, another server with -L/-S, chained «\;»): the tmux server
-#     runs it outside the sandbox. In a custom profile's or agent's tab also GIT_CONFIG_* and git -c credential.*
+#     (another profile's environment) in any tab; gh auth status --show-token; on your LIVE tmux server (the tab's
+#     $TMUX, your default socket) anything beyond reading: send-keys, run-shell, pipe-pane, respawn, kill, source-file,
+#     the kit's tab options, set-environment, set-hook, bind, new windows and panes, capture-pane of another pane,
+#     chained «\;»; the server runs it outside the sandbox. A private server (-L NAME, -S PATH, another TMUX_TMPDIR)
+#     takes any command. In a custom profile's or agent's tab also GIT_CONFIG_* and git -c credential.*
 #     (the profile's git helpers), kubectl config set-*|unset|delete-* and, in a custom profile's tab, aws configure
 #     set|import (the shared SSO cache) and a Windows program (*.exe, *.cmd, *.bat, *.ps1), which runs as your
 #     Windows identity: it asks (blocked in solo)
@@ -381,38 +383,100 @@ case "$tool" in
     [[ "$sx" == *gh*auth*status* ]] && grep -Eq '(^|[;&|[:space:](])gh[[:space:]]+auth[[:space:]]+status([^|;&]*)[[:space:]](--show-token|-t)([[:space:]=]|$)' <<<"$sx" &&
       block "gh auth status --show-token prints a credential: gh auth status alone says who is signed in"   # B-20
     # tmux (B-10): without the seccomp filter a sandboxed command reaches the tmux socket, and the server runs what it
-    # is told OUTSIDE the sandbox, in any tab. Reading passes (display, list-*, show, has-session, capture-pane of this
-    # pane); typing into, capturing or running in another pane, another server, a chain of commands do not.
+    # is told OUTSIDE the sandbox, in any tab. Only the LIVE server matters: the one in $TMUX and your default socket
+    # (${TMUX_TMPDIR:-/tmp}/tmux-UID/default). A private server (-L NAME, -S PATH or another TMUX_TMPDIR, as the
+    # kit's tests use) takes any command. On the live server reading passes (display, list-*, show, has-session,
+    # capture-pane of this pane, setting an unprotected @option); typing into, capturing or running in another pane,
+    # killing, sourcing, hooks, keys, the environment and new windows or panes do not.
     if [[ "$sx" == *tmux* ]] && grep -Eq '(^|[;&|[:space:](])tmux([[:space:]]|$)' <<<"$sx"; then
-      [[ "$sx" == *'\;'* ]] && block "a chain of tmux commands («\\;») from Claude: run it yourself"
+      # sq: like sx, but a quoted single word keeps its text (TMUX_TMPDIR="$T/tm", -L "fw"); quoted text with spaces goes.
+      sq="$(sed -E "s/'([^' ]*)'/\1/g; s/\"([^\" ]*)\"/\1/g" <<<"$cmd" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
+      [[ "$cmd" == *sh*-*[\"\']* || "$cmd" == *eval* ]] && sq+=$'\n'"${sx#*$'\n'}"
+      live=() tl_live=0 g_td="" g_tdset=0 g_unset=0
+      for x in "${TMUX%%,*}" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/default" "/tmp/tmux-$UID/default"; do
+        [[ -n "$x" ]] && live+=("$(realpath -m -- "$x")")
+      done
+      # tmux_sock_live <socket> — 0 when the socket is the live server's (or cannot be told apart from it).
+      tmux_sock_live() {
+        local s="$1" l
+        [[ "$s" == *[\$\`]* || -z "$s" ]] && return 0
+        [[ "$s" == /* ]] || s="${cwd:-$PWD}/$s"
+        s="$(realpath -m -- "$s")"
+        for l in "${live[@]}"; do [[ "$s" == "$l" ]] && return 0; done
+        return 1
+      }
       while IFS= read -r tl; do
-        read -ra tw <<<"$tl"; verb="" tgt="" k=1
+        read -ra tw <<<"$tl"
+        (( ${#tw[@]} )) || continue
+        # What the command before tmux changes: TMUX_TMPDIR=…, TMUX unset (env -u TMUX, TMUX=), or a plain
+        # «export TMUX_TMPDIR=…» / «unset TMUX» in an earlier part of the command.
+        td="$g_td" tdset=$g_tdset unset_t=$g_unset k=0 at=-1
+        while (( k < ${#tw[@]} )); do
+          t="${tw[k]}"
+          case "$t" in
+            tmux|*/tmux) at=$k; break ;;
+            TMUX_TMPDIR=*) td="${t#TMUX_TMPDIR=}"; tdset=1 ;;
+            TMUX=) unset_t=1 ;;
+            -uTMUX|--unset=TMUX) unset_t=1 ;;
+            -u|--unset) [[ "${tw[k+1]:-}" == TMUX ]] && unset_t=1 ;;
+          esac
+          k=$((k + 1))
+        done
+        if (( at < 0 )); then
+          case "${tw[0]} ${tw[1]:-}" in
+            "export TMUX_TMPDIR="*|TMUX_TMPDIR=*" ") t="${tl#*TMUX_TMPDIR=}"; g_td="${t%% *}"; g_tdset=1 ;;
+          esac
+          [[ "${tw[0]}" == unset && " ${tw[*]} " == *" TMUX "* ]] && g_unset=1
+          continue
+        fi
+        sock="" name="" verb="" tgt="" opt="" k=$((at + 1))
         while (( k < ${#tw[@]} )); do
           case "${tw[k]}" in
-            -L|-S|-L?*|-S?*) block "tmux on another server (-L/-S) from Claude: that is another set of tabs" ;;
+            -L) name="${tw[k+1]:-}"; k=$((k + 2)); continue ;;
+            -L?*) name="${tw[k]#-L}" ;;
+            -S) sock="${tw[k+1]:-}"; k=$((k + 2)); continue ;;
+            -S?*) sock="${tw[k]#-S}" ;;
             -f|-c|-T) k=$((k + 2)); continue ;;
             -*) ;;
             *) verb="${tw[k]}"; break ;;
           esac
           k=$((k + 1))
         done
+        # Which socket: -S; else -L NAME in TMUX_TMPDIR; else $TMUX (when the command keeps it), else the default.
+        if [[ -n "$sock" ]]; then tmux_sock_live "$sock" || continue
+        elif [[ -n "$name" ]]; then
+          if [[ "$name" != default && "$name" != "${live[0]##*/}" && "$name" != *[\$\`]* ]]; then continue; fi
+          (( tdset )) && [[ -n "$td" ]] && ! tmux_sock_live "$td/tmux-$UID/$name" && continue
+        elif (( unset_t )) || [[ -z "${TMUX:-}" ]]; then
+          (( tdset )) && [[ -n "$td" ]] && ! tmux_sock_live "$td/tmux-$UID/default" && continue
+        fi
+        tl_live=1
         for (( k = k + 1; k < ${#tw[@]}; k++ )); do
-          case "${tw[k]}" in -t) tgt="${tw[k+1]:-}" ;; -t?*) tgt="${tw[k]#-t}" ;; esac
+          case "${tw[k]}" in
+            -t) tgt="${tw[k+1]:-}"; k=$((k + 1)) ;;
+            -t?*) tgt="${tw[k]#-t}" ;;
+            -*) ;;
+            *) [[ -z "$opt" ]] && opt="${tw[k]}" ;;
+          esac
         done
         case "$verb" in
-          "") [[ " ${tw[*]} " == *" -V "* ]] || block "tmux with no command starts a new session from Claude: run it yourself" ;;
+          "") [[ " ${tw[*]} " == *" -V "* ]] || block "tmux with no command starts a session on your live server from Claude: use a private one (tmux -L NAME)" ;;
           display-message|display|list-sessions|ls|list-windows|lsw|list-panes|lsp|list-clients|lsc|list-keys|lsk|list-commands|lscm|show-options|show|show-window-options|showw|has-session|has|info) ;;
           capture-pane|capturep)
             [[ -z "$tgt" || "$tgt" == "${TMUX_PANE:-}" ]] ||
               block "tmux capture-pane of another pane ($tgt) reads another tab's screen: run it yourself" ;;
-          *) block "tmux $verb from Claude: the tmux server runs it outside the sandbox, and it can reach other tabs (send-keys, run-shell, popups); run it yourself" ;;
+          set|set-option|setw|set-window-option)
+            [[ "$opt" == @* && ! "$opt" =~ ^@(clevel|cprofile|csolo|cs|caccount) ]] ||
+              block "tmux $verb ${opt:-…} on your live server: the kit's tab options and tmux's own options are yours (a private server: tmux -L NAME)" ;;
+          *) block "tmux $verb on your live server from Claude: the server runs it outside the sandbox and reaches every tab; run it yourself, or use a private server (tmux -L NAME)" ;;
         esac
-      done < <(grep -Eo '(^|[;&|[:space:](])tmux([[:space:]]+[^;&|()]*)?' <<<"$sx" | sed -E 's/^[;&|[:space:](]+//')
+      done < <(tr ';&|()' '\n\n\n\n\n' <<<"$sq")
+      (( tl_live )) && [[ "$sq" == *'\;'* ]] && block "a chain of tmux commands («\\;») on your live server from Claude: run it yourself"
     fi
     if [[ -n "$who" ]]; then
       # The same switches as above, written so the quoted text hides them (B-12), and git's command-scope config,
       # which would bring back the helpers the profile clears (B-05).
-      grep -Eq "(^|[;&|[:space:](])${UNSET}(CLAUDE_CONFIG_DIR|AZURE_CONFIG_DIR|GH_CONFIG_DIR|KUBECONFIG|AZURE_TOKEN_CREDENTIALS|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|AZURE_CLIENT_SECRET|ARM_CLIENT_SECRET|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|GIT_SSH_COMMAND|GIT_SSH|SSH_AUTH_SOCK|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[0-9]+|GIT_CONFIG_VALUE_[0-9]+|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM|TMUX_TMPDIR)([=[:space:];&|)]|\$)" <<<"$sx" &&
+      grep -Eq "(^|[;&|[:space:](])${UNSET}(CLAUDE_CONFIG_DIR|AZURE_CONFIG_DIR|GH_CONFIG_DIR|KUBECONFIG|AZURE_TOKEN_CREDENTIALS|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|AZURE_CLIENT_SECRET|ARM_CLIENT_SECRET|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|GIT_SSH_COMMAND|GIT_SSH|SSH_AUTH_SOCK|GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_[0-9]+|GIT_CONFIG_VALUE_[0-9]+|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM)([=[:space:];&|)]|\$)" <<<"$sx" &&
         block "this tab runs as the $who: it cannot switch Claude, az, gh, kubectl or git to other credentials"
       [[ "$sx" == *git* && "$sx" == *credential* ]] && grep -Eq '(^|[;&|[:space:](])git([[:space:]]+[^;&|]*)?[[:space:]](-c[[:space:]]*|--config-env[=[:space:]]*)credential\.' <<<"$sx" &&
         block "this tab runs as the $who: git -c credential.* would bring back helpers another profile shares"

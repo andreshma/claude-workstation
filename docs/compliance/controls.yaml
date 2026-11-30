@@ -1100,11 +1100,12 @@ controls:
     GIT_SSH_COMMAND is unset when the next profile has no key)'
   - 'files/home/.local/bin/ws-profile:261-263,752-758 (gh login with --insecure-storage in the profile''s folder, B-18;
     the audit warns about a global git credential helper every profile shares)'
-  - 'files/home/.claude/hooks/guard.sh:337-426,561-565 (per-tab isolation block: switches hidden in quotes, env --unset=,
-    bash -c and eval; ws-profile --export and claude-as; tmux beyond reading; in a custom profile''s tab GIT_CONFIG_*,
-    git -c credential.*, kubectl config set-*, aws configure set|import, and an ask before a Windows program)'
+  - 'files/home/.claude/hooks/guard.sh:339-490,625-629 (per-tab isolation block: switches hidden in quotes, env --unset=,
+    bash -c and eval; ws-profile --export and claude-as; tmux beyond reading on the live server, while private -L, -S
+    and TMUX_TMPDIR servers take any command; in a custom profile''s tab GIT_CONFIG_*, git -c credential.*,
+    kubectl config set-*, aws configure set|import, and an ask before a Windows program)'
   - 'files/home/.config/tmux-claude/accounts.sh:35-62, files/home/.local/bin/claude-resume:15-33 and
-    files/home/.claude/hooks/guard.sh:414-425 (project pins at use time, B-07: claude, az, gh, aws, claude-resume and
+    files/home/.claude/hooks/guard.sh:478-489 (project pins at use time, B-07: claude, az, gh, aws, claude-resume and
     Claude''s cloud and git commands refuse in a folder pinned to another profile)'
   - 'files/home/.local/bin/ws-profile:605-650 (the fence, B-09: other Claude dirs'' .claude.json, snapshots, debug logs,
     session env and backups; with a custom profile, the MemPalace copies, audit log, resurrect pane contents and ~/logs

@@ -201,6 +201,12 @@ All notable changes to this project are documented here. The format is based on
   cache (B-04).
 - docs/USAGE.md: convert a profile's kubeconfig with `kubelogin convert-kubeconfig -l azurecli`, so the token comes
   from the profile's az login and not from kubelogin's shared cache (B-19).
+- The guard's tmux rule only covers your live server: the tab's `$TMUX` socket and your default socket. A private
+  server (`tmux -L NAME`, `-S PATH`, or another `TMUX_TMPDIR`, as the kit's tests use) takes any command again. The
+  live server still takes reads only: display, show, `list-*`, `capture-pane` of the tab's own pane, and setting an
+  unprotected `@option`. Everything else is blocked there, including send-keys, run-shell, pipe-pane, respawn, kill,
+  source-file, the kit's tab options (`@clevel`, `@cprofile*`, `@csolo*`, `@cs*`), set-environment, set-hook,
+  bind, new windows or panes and chained `\;`. `TMUX_TMPDIR` is no longer a blocked switch in custom tabs.
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30

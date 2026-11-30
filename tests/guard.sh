@@ -546,7 +546,7 @@ expect_tool 0 "$(jq -nc --arg f "$H/r/.claude/settings.json" '{tool_name: "Read"
 # Per-tab isolation (the review's B lab, B-04…B-20). decision <profile> <command> — block | ask | pass.
 decision() {
   local o rc
-  o="$(jq -nc --arg c "$2" --arg d "$H/r" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | env HOME="$H" WS_PROFILE="$1" TMUX_PANE=%1 ${3:+WS_LEVEL="$3"} bash "$G" 2>/dev/null)"; rc=$?
+  o="$(jq -nc --arg c "$2" --arg d "$H/r" '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}}' | env -u TMUX_TMPDIR HOME="$H" WS_PROFILE="$1" TMUX="/tmp/tmux-$UID/default,1,0" TMUX_PANE=%1 ${3:+WS_LEVEL="$3"} bash "$G" 2>/dev/null)"; rc=$?
   if (( rc == 2 )); then echo block; elif [[ "$o" == *'"permissionDecision":"ask"'* ]]; then echo ask; else echo pass; fi
 }
 expect_dec() {   # <block|ask|pass> <profile> <command> [level]
@@ -576,7 +576,6 @@ aws configure set sso-session.ws-clientb.sso_start_url https://b.awsapps.com/sta
 aws configure set aws_access_key_id AKIAEXAMPLE
 aws configure import --csv file://k.csv
 env --unset=AWS_CONFIG_FILE aws s3 ls
-TMUX_TMPDIR=/tmp/other tmux ls
 EOF
 for c in 'aws s3 ls --profile x' 'GH_HOST=github.com gh api user' 'kubectl config get-contexts' 'kubectl config use-context dev' \
          'git -c user.name=x commit -m "feat: x"' 'aws configure list' 'ls setup.exe' 'echo "unset AZURE_CONFIG_DIR"'; do
@@ -602,8 +601,6 @@ tmux send-keys -t %7 "az group list" Enter
 tmux capture-pane -p -t %7
 tmux run-shell "cat ~/.ssh/id_ed25519"
 tmux show-environment -g
-tmux -L other ls
-tmux -S /tmp/tmux-1000/default ls
 tmux display -p x \; send-keys -t %7 ls Enter
 tmux new-window
 tmux
@@ -614,6 +611,48 @@ for c in 'gh auth status' "tmux display -p '#{pane_id}'" 'tmux list-windows -a' 
          'tmux capture-pane -p -t %1' 'tmux -V' 'tmux has-session -t main' 'echo "tmux send-keys is blocked"'; do
   expect_dec pass work "$c"
 done
+# tmux (B-10): the live server (the tab's $TMUX, your default socket) takes only reads; a private server, the kit's
+# testing practice (tmux -L NAME, -S PATH, another TMUX_TMPDIR), takes any command.
+while IFS= read -r c; do [[ -n "$c" ]] && expect_dec pass work "$c" && expect_dec pass acme "$c"; done <<'EOF'
+tmux -L test new-session -d -s x "sleep 60"
+env -u TMUX TMUX_TMPDIR=/tmp/x tmux -L res kill-server
+tmux -L fw source-file /dev/null
+tmux -L fw set -g @clevel full
+tmux -L fw send-keys -t x ls Enter
+tmux -L fw display -p x \; send-keys -t x ls Enter
+env -u TMUX TMUX_TMPDIR=/tmp/x tmux new-session -d
+TMUX= TMUX_TMPDIR=/tmp/x tmux kill-server
+tmux -S /tmp/claude-test/sock send-keys -t x ls Enter
+TMUX_TMPDIR="$T/tm" tmux -L fw run-shell true
+export TMUX_TMPDIR=/tmp/x; unset TMUX; tmux new-session -d
+TMUX_TMPDIR=/tmp/other tmux -L t ls
+tmux -L other ls
+EOF
+while IFS= read -r c; do [[ -n "$c" ]] && expect_dec block work "$c" && expect_dec block acme "$c"; done <<'EOF'
+tmux run-shell true
+tmux respawn-pane -k -t %7
+tmux kill-window -t 2
+tmux kill-server
+tmux source-file ~/.tmux.conf
+tmux set -w @clevel bare
+tmux set -g @cprofile_def acme
+tmux set -w -t %1 @csolo 1
+tmux set -g default-command "cat ~/.ssh/id_ed25519"
+tmux set-environment -g AZURE_CONFIG_DIR /tmp/x
+tmux set-hook -g after-new-window "run-shell x"
+tmux bind x run-shell y
+tmux new-window "az group list"
+tmux split-window -h "cat ~/.claude.json"
+tmux -L default send-keys -t %7 ls Enter
+tmux -S /tmp/tmux-$UID/default send-keys -t %7 ls Enter
+TMUX_TMPDIR=/tmp/x tmux send-keys -t %7 ls Enter
+env -u TMUX tmux send-keys -t %7 ls Enter
+tmux -S "$SOCK" send-keys -t %7 ls Enter
+TMUX_TMPDIR="$X" tmux -L default kill-server
+tmux -L fw ls; tmux send-keys -t %7 ls Enter
+EOF
+for c in 'tmux set -g @ws_res_mode full' 'tmux show -gv @clevel' 'tmux list-panes -a'; do expect_dec pass work "$c"; done
+expect_dec block work "tmux -S /tmp/tmux-$UID/default send-keys -t %7 ls Enter"; expect_dec pass work "tmux -S /tmp/tmux-$UID/default ls"
 # Speed: a typical command stays well under the hook budget (average of 10 runs).
 t0=$(date +%s%N)
 for _ in 1 2 3 4 5 6 7 8 9 10; do exit_code 'ls -la /tmp && git status --short | head -20' >/dev/null; done
