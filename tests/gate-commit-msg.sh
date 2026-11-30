@@ -107,6 +107,32 @@ CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CODE_SESSION_ID=s-3 commit "$A" "chore: opted
 check "ws.gate.agentTrailer=false leaves it out" not grep -q '^Agent-Session:' <(body "$A")
 check "  and the opt-out is logged" grep -q 'agentTrailer' "$HOME/.local/state/ws-gate/opt-outs.log"
 
+echo "4b) the trailer is always a paragraph of its own (R42: git merge -m gives a message without its final newline)"
+M="$T/mergerepo"; git init -q "$M"; git -C "$M" remote add origin "$T/bare.git"
+commit "$M" "chore: base" >/dev/null 2>&1
+# second <repo> — line 2 of the last commit's message is blank and line 3 is the trailer; the subject is one line.
+second() { local m; m="$(body "$1")"; [[ "$(sed -n 2p <<<"$m")" == "" && "$(sed -n 3p <<<"$m")" == Agent-Session:* && "$(git -C "$1" log -1 --format=%s)" != *Agent-Session* ]]; }
+# side <branch> — a branch with one commit off the base, back on main.
+side() { git -C "$M" switch -qc "$1" main; commit "$M" "feat: $1" >/dev/null 2>&1; git -C "$M" switch -q main; }
+export CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CODE_SESSION_ID=s-merge
+side m1; git -C "$M" merge -q --no-ff -m "chore: merge m1" m1 2>"$T/err"
+check "a merge commit made with -m" second "$M"
+side m2; git -C "$M" merge -q --no-ff --no-edit m2 2>"$T/err"
+check "a merge commit with the default message (--no-edit)" second "$M"
+commit "$M" "fix: plain -m"
+check "a commit made with -m" second "$M"
+printf 'fix: from a file without a final newline' > "$T/msg"; echo "$RANDOM" >> "$M/f.txt"; git -C "$M" add f.txt
+git -C "$M" commit -q -F "$T/msg" 2>"$T/err"
+check "a commit made with -F" second "$M"
+git -C "$M" commit -q --amend -m "fix: amended" 2>"$T/err"
+check "an amended commit" second "$M"
+check "  with one trailer, not two" test "$(body "$M" | grep -c '^Agent-Session:')" = 1
+side m3; git -C "$M" merge -q --squash m3 >/dev/null 2>&1; git -C "$M" commit -q -m "feat: squashed m3" 2>"$T/err"
+check "a squash merge committed with -m" second "$M"
+echo "$RANDOM" >> "$M/f.txt"; git -C "$M" add f.txt; git -C "$M" commit -q --squash=HEAD --no-edit 2>"$T/err"
+check "a squash! commit (--squash)" second "$M"
+unset CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID
+
 echo "5) ws.gate.skip=yaml: only yamllint is skipped (a repo whose YAML is a dialect checked by its own CI)"
 Y="$T/yamlrepo"; git init -q "$Y"; git -C "$Y" remote add origin "$T/bare.git"
 printf '#!/bin/sh\necho "syntax error: mapping values are not allowed here"; exit 1\n' > "$B/yamllint"; chmod 755 "$B/yamllint"

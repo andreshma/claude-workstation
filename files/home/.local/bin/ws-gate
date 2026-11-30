@@ -119,6 +119,9 @@ agent_trailer() {
   agent="${WS_AGENT:-}"
   [[ "$agent" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] && args+=(--trailer "Agent: $agent")
   sed -i -E '/^(agent-session|agent)[[:space:]]*:/Id' "$file" 2>/dev/null
+  # git merge -m (and --no-edit) hands the hook a message without its final newline; interpret-trailers then puts the
+  # trailer right under the subject, with no blank line, and it becomes part of the subject (R42).
+  [[ -s "$file" && -n "$(tail -c 1 -- "$file")" ]] && printf '\n' >> "$file"
   git interpret-trailers --in-place --if-exists add "${args[@]}" "$file" 2>/dev/null \
     || wrn "could not add the Agent-Session trailer"
 }

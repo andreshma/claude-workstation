@@ -281,6 +281,12 @@ All notable changes to this project are documented here. The format is based on
 - `tests/mcp-filter.sh` checks that an MCP tool whose `annotations` change (`readOnlyHint`, `destructiveHint`) is
   withheld and left pending review, like a changed description or schema (E-07). Before, removing `annotations` from
   the pinned hash passed every test.
+### Fixed
+
+- Git gate (R42): a merge commit made with `git merge -m` (or `--no-edit`) from a Claude session got its
+  `Agent-Session:` trailer right under the subject, with no blank line, so the trailer became part of the subject.
+  git hands the hook that message without its final newline; the gate now adds it before `git interpret-trailers`.
+  Merge, `-m`, `-F`, amend and squash commits are covered by `tests/gate-commit-msg.sh`.
 
 ## [4.1.0] - 2026-11-30
 
