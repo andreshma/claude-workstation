@@ -1095,6 +1095,11 @@ controls:
   - 'files/home/.local/bin/tmux-level:175 and files/home/.local/lib/ws-profile.sh:182 (an identity or profile with ssh/id_ed25519
     pushes with only that key: IdentitiesOnly, no agent)'
   - files/home/.claude/hooks/guard.sh:269 (in such a tab Claude cannot switch GIT_SSH_COMMAND, GIT_SSH or SSH_AUTH_SOCK)
+  - 'files/home/.local/lib/ws-profile.sh:43-50,160-208 (B-05, B-06: a custom profile''s command-scope git config clears
+    every credential helper and leaves gh''s, and Azure DevOps through its az login with git_ado=az; a profile''s
+    GIT_SSH_COMMAND is unset when the next profile has no key)'
+  - 'files/home/.local/bin/ws-profile:199-201,644-651 (gh login with --insecure-storage in the profile''s folder, B-18;
+    the audit warns about a global git credential helper every profile shares)'
   check:
   - bash tests/guard.sh
   - bash tests/profiles.sh

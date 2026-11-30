@@ -96,7 +96,7 @@ check "az login --tenant and az account set --subscription run with the profile'
   grep -q '^az login --tenant $TEN | .*AZURE_CONFIG_DIR=$C/azure' '$L' && grep -q '^az account set --subscription $SUB | .*AZURE_CONFIG_DIR=$C/azure' '$L'"
 WP login acme gh >/dev/null 2>&1; WP login acme claude >/dev/null 2>&1
 check "gh auth login runs with its GH_CONFIG_DIR, claude auth login with its CLAUDE_CONFIG_DIR" bash -c "
-  grep -q '^gh auth login | .*GH_CONFIG_DIR=$C/gh' '$L' && grep -q '^claude auth login | CLAUDE_CONFIG_DIR=$A ' '$L'"
+  grep -q '^gh auth login --insecure-storage | .*GH_CONFIG_DIR=$C/gh' '$L' && grep -q '^claude auth login | CLAUDE_CONFIG_DIR=$A ' '$L'"
 printf 'apiVersion: v1\n' > "$T/kc"; printf '%s\n' "$T/kc" | WP login acme kube >/dev/null 2>&1
 check "the kubeconfig is copied into the profile (0600)" bash -c "[[ \$(stat -c %a '$C/kube/config') == 600 ]]"
 check "a login from inside Claude is refused" not env CLAUDECODE=1 HOME="$H" PATH="$H/.local/bin:$F:/usr/bin:/bin" ws-profile login acme claude
@@ -430,5 +430,42 @@ check "without the kit's list, setup leaves the servers alone and says so" \
 # shellcheck disable=SC2016  # the literal line of install.sh
 check "install.sh hands ws-profile setup its rendered mcp-servers.json" grep -qF 'WS_KIT_MCP="$MCP_FILE" "$HOME/.local/bin/ws-profile" setup' "$ROOT/install.sh"
 
+
+echo "15) git credentials and the SSH key per profile (B-05, B-06, B-18), with real git and fake helpers"
+GH="$T/githome"; mkdir -p "$GH"
+for n in gcm hostgcm; do printf '#!/bin/sh\necho "%s $1" >> "%s/cred.log"\n' "$n" "$T" > "$F/git-credential-$n"; chmod +x "$F/git-credential-$n"; done
+printf '[credential]\n\thelper = %s/git-credential-gcm\n[credential "https://github.com"]\n\thelper =\n\thelper = %s/git-credential-hostgcm\n' "$F" "$F" > "$H/.gitconfig"
+# credfill <profile> <host> — which helpers git asks for <host> in a shell with that profile's environment.
+credfill() {
+  : > "$T/cred.log"; : > "$L"
+  printf 'protocol=https\nhost=%s\n\n' "$2" | run env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 bash -c 'eval "$(ws-profile --export '"$1"')" && git credential fill' >/dev/null 2>&1
+  { cat "$T/cred.log"; grep -o '^gh auth git-credential get | .*GH_CONFIG_DIR=[^ ]*' "$L" | sed 's/ | .*GH_CONFIG_DIR=/ /'; grep -o '^az account get-access-token --resource [^ ]*' "$L"; } | tr '\n' ';'
+}
+check "work: your own helpers, as before (GCM for any host, the host's own for github.com)" \
+  bash -c "[[ '$(credfill work gitlab.example)' == 'gcm get;' && '$(credfill work github.com)' == 'hostgcm get;' ]]"
+check "acme: only gh's helper, with acme's GH_CONFIG_DIR; GCM is never asked, for any host" \
+  bash -c "[[ '$(credfill acme github.com)' == 'gh auth git-credential get $C/gh;' && '$(credfill acme gitlab.example)' == 'gh auth git-credential get $C/gh;' ]]"
+r="$(run bash -c 'eval "$(ws-profile --export acme)"; eval "$(ws-profile --export work)"; echo "${GIT_CONFIG_COUNT:-unset}|${GIT_CONFIG_VALUE_1:-unset}"')"
+check "back to work drops the helper reset (your helpers again)" test "$r" == "unset|unset"
+WP new adoco --git-ado az --no-login >/dev/null 2>&1
+check "--git-ado az is stored; another value is refused" bash -c "
+  grep -qx 'git_ado=az' '$H/.config/ws-profiles/adoco/profile.conf' && ! HOME='$H' PATH='$H/.local/bin:$F:/usr/bin:/bin' ws-profile new bad3 --git-ado gcm --no-login"
+check "git_ado=az: Azure DevOps asks the profile's az login for a token (the Azure DevOps resource), never GCM" \
+  test "$(credfill adoco dev.azure.com)" == "gh auth git-credential get $H/.config/ws-agent/adoco/gh;az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798;"
+check "  and a profile without it does not" test "$(credfill acme dev.azure.com)" == "gh auth git-credential get $C/gh;"
+mkdir -p "$C/ssh"; : > "$C/ssh/id_ed25519"
+sshof() { run "${@:3}" bash -c 'eval "$(ws-profile --export '"$1"')"; eval "$(ws-profile --export '"$2"')"; echo "${GIT_SSH_COMMAND:-unset}"'; }
+check "acme with a key → beta without one: the key does not stay (B-06)" test "$(sshof acme beta)" == unset
+check "acme with a key → work: the key does not stay" test "$(sshof acme work)" == unset
+check "your own GIT_SSH_COMMAND is left alone in work and in a profile without a key" \
+  bash -c "[[ \"$(sshof work work env GIT_SSH_COMMAND='ssh -i /my/key')\" == 'ssh -i /my/key' && \"$(sshof work beta env GIT_SSH_COMMAND='ssh -i /my/key')\" == 'ssh -i /my/key' ]]"
+check "GIT_SSH_COMMAND is in WSP_VARS" bash -c ". '$K/.local/lib/ws-profile.sh'; [[ \" \${WSP_VARS[*]} \" == *' GIT_SSH_COMMAND '* ]]"
+rm -rf "$C/ssh"; : > "$L"
+WP login acme gh >/dev/null 2>&1
+check "gh login stores the token in the profile's folder, not the shared keyring (B-18)" grep -q "^gh auth login --insecure-storage | .*GH_CONFIG_DIR=$C/gh" "$L"
+out="$(run env GIT_CONFIG_NOSYSTEM=1 ws-profile audit)"
+check "the audit warns about a global helper every profile shares (GCM)" \
+  grep -q $'^warn\tyour global git config has a credential helper shared by every profile\t.*git-credential-gcm' <<<"$out"
+rm -f "$H/.gitconfig"
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

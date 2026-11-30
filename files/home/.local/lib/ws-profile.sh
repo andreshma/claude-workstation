@@ -12,6 +12,7 @@
 #   claude_dir=~/.claude-profiles/<name>   ~/.claude, ~/.claude-personal or ~/.claude-profiles/<one folder>
 #   tenant=<tenant id>   subscription=<subscription id or name>     used by the login and by ws-audit
 #   aws_profile=<name>                    AWS_PROFILE in its tabs (a profile of its own AWS config file)
+#   git_ado=az                            git to Azure DevOps (dev.azure.com) with a token of the profile's az login
 #   share_conversations=no|<profile>      no: its own conversations, history, todos… (isolated, the default)
 #   memory=off|on|wing:<wing>             MemPalace for this tab: off (default), on, or only that wing
 #   label=<text>   colour=<tmux colour>    what the status bar shows for the tab
@@ -38,7 +39,15 @@ WSP_CONVO=(projects history.jsonl todos tasks plans file-history paste-cache age
 # The variables a profile sets; WS_PROFILE_PANE marks the pane they were set for (a nested shell keeps them). Going
 # back to a built-in profile drops each one another profile left (wsp_exports).
 WSP_VARS=(CLAUDE_CONFIG_DIR AZURE_CONFIG_DIR GH_CONFIG_DIR KUBECONFIG AZURE_TOKEN_CREDENTIALS
-  AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE WS_PROFILE WS_MEMORY)
+  AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_LOGIN_CACHE_DIRECTORY AWS_PROFILE GIT_SSH_COMMAND WS_PROFILE WS_MEMORY)
+# git's command-scope config (B-05): a custom profile sets it to clear every credential helper of your git config (Git
+# Credential Manager, wincred, a store) and to leave only its own; a built-in profile drops it after a custom one.
+WSP_GITCFG=(GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
+  GIT_CONFIG_KEY_2 GIT_CONFIG_VALUE_2)
+# The git credential helper of a custom profile with git_ado=az: a token of the profile's own az login (the Azure
+# DevOps resource) as the password, never a stored one. git runs it with the tab's environment (AZURE_CONFIG_DIR).
+# shellcheck disable=SC2016  # expanded by the shell git starts for the helper, not here
+WSP_ADO_HELPER='!f() { test "$1" = get || return 0; t="$(az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv)" || return 0; printf "username=ws-profile\npassword=%s\n" "$t"; }; f'
 # Your own AWS variables that would win over a custom profile's files (keys in the environment beat AWS_PROFILE): a
 # custom profile unsets them.
 WSP_AWS_OWN=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_PROFILE)
@@ -84,6 +93,7 @@ wsp_get() {
     colour) [[ "$REPLY" =~ ^(colour[0-9]{1,3}|#[0-9a-fA-F]{6}|[a-z]+)$ ]] || REPLY=colour214 ;;
     tenant|subscription) REPLY="${REPLY//[^A-Za-z0-9 ._()-]/}" ;;
     aws_profile) [[ "$REPLY" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || REPLY="" ;;
+    git_ado) [[ "$REPLY" == az ]] || REPLY="" ;;
   esac
   return 0
 }
@@ -148,7 +158,7 @@ wsp_of_dir() {
 # sets all of them. Evaluated by accounts.sh and, typed into a pane, through `eval "$(ws-profile --export NAME)"` by
 # the launchers that restart a tab.
 wsp_exports() {
-  local n="$1" s="" v dir mem ap c="$WSP_CREDS/$1"
+  local n="$1" s="" v dir mem ap ado c="$WSP_CREDS/$1"
   wsp_valid "$n" || { REPLY="false"; return 1; }
   if wsp_builtin "$n"; then
     if [[ "$n" == work ]]; then s="unset CLAUDE_CONFIG_DIR; "
@@ -158,17 +168,22 @@ wsp_exports() {
         CLAUDE_CONFIG_DIR|WS_PROFILE|WS_MEMORY) ;;
         AZURE_TOKEN_CREDENTIALS|AWS_PROFILE)   # values, not paths: dropped when the shell comes from a custom profile
           [[ -n "${WS_PROFILE:-}" ]] && ! wsp_builtin "${WS_PROFILE:-}" && s+="unset $v; " ;;
+        GIT_SSH_COMMAND) [[ "${!v:-}" == *"$WSP_CREDS/"* ]] && s+="unset $v; " ;;   # a profile's key (B-06)
         *) [[ "${!v:-}" == "$WSP_CREDS/"* ]] && s+="unset $v; " ;;
       esac
     done
+    [[ -n "${WS_PROFILE:-}" ]] && ! wsp_builtin "${WS_PROFILE:-}" && s+="unset ${WSP_GITCFG[*]}; "
     printf -v REPLY '%sunset WS_MEMORY; export WS_PROFILE=%s WS_PROFILE_PANE=%q' "$s" "$n" "${TMUX_PANE:-}"
     return 0
   fi
   wsp_get "$n" claude_dir; dir="$REPLY"
   wsp_get "$n" memory; mem="$REPLY"
-  wsp_get "$n" aws_profile; ap="$REPLY"
+  wsp_get "$n" aws_profile; ap="$REPLY"; wsp_get "$n" git_ado; ado="$REPLY"
   # Your own AWS keys (and AWS_PROFILE, when the profile sets none) would win over the profile's files: dropped.
-  s="unset ${WSP_AWS_OWN[*]}"; [[ -n "$ap" ]] || s+=" AWS_PROFILE"; s+="; "
+  s="unset ${WSP_AWS_OWN[*]}"; [[ -n "$ap" ]] || s+=" AWS_PROFILE"
+  # Another profile's SSH key, when this one has none (B-06): git over SSH goes back to your usual setup.
+  [[ ! -f "$c/ssh/id_ed25519" && "${GIT_SSH_COMMAND:-}" == *"$WSP_CREDS/"* ]] && s+=" GIT_SSH_COMMAND"
+  s+=" ${WSP_GITCFG[*]}; "
   # ~/.claude must be reached with CLAUDE_CONFIG_DIR unset: set, Claude reads ~/.claude/.claude.json, not ~/.claude.json.
   if [[ "$dir" == "$HOME/.claude" ]]; then s+="unset CLAUDE_CONFIG_DIR; export"
   else printf -v s '%sexport CLAUDE_CONFIG_DIR=%q' "$s" "$dir"; fi
@@ -181,6 +196,15 @@ wsp_exports() {
   # A profile's own SSH key (WS-AI-026): git over SSH in its tabs uses only that key, never the owner's agent or keys.
   [[ -f "$c/ssh/id_ed25519" ]] && printf -v REPLY '%s GIT_SSH_COMMAND=%q' "$REPLY" \
     "ssh -i $c/ssh/id_ed25519 -o IdentitiesOnly=yes -o IdentityAgent=none"
+  # git over HTTPS (B-05): the first entry clears every helper your git config lists (an empty credential.helper resets
+  # the list, URL-specific ones included, and command-scope config is read last); then only gh's, which answers with
+  # the profile's GH_CONFIG_DIR login, and with git_ado=az Azure DevOps with its az login. A token git gets in this tab
+  # is never stored in a helper another profile reads (Git Credential Manager is shared by every profile).
+  if [[ "$ado" == az ]]; then
+    printf -v REPLY '%s GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_2=credential.https://dev.azure.com.helper GIT_CONFIG_VALUE_2=%q' "$REPLY" "$WSP_ADO_HELPER"
+  else REPLY="$REPLY GIT_CONFIG_COUNT=2"; fi
+  printf -v REPLY '%s GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1=%q' \
+    "$REPLY" '!gh auth git-credential'
   return 0
 }
 

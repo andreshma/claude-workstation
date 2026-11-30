@@ -137,6 +137,18 @@ All notable changes to this project are documented here. The format is based on
   gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
   itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local
   commands leave the hook before it starts jq.
+### Security
+
+- git credentials per profile (B-05): a custom profile's tabs get command-scope git config (`GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`) that clears every credential helper of your git config, Git Credential
+  Manager included, and leaves only `!gh auth git-credential` with the profile's `GH_CONFIG_DIR`. With
+  `ws-profile new … --git-ado az` (`git_ado=az` in `profile.conf`), git to `dev.azure.com` takes a token of the
+  profile's own az login. Going back to `work` or `personal` drops the reset. `ws-profile audit` warns about a global
+  helper every profile shares.
+- A profile's SSH key no longer stays after a switch (B-06): `GIT_SSH_COMMAND` is in `WSP_VARS`, and it is unset when
+  it points under `~/.config/ws-agent` and the new profile has no key. Your own `GIT_SSH_COMMAND` is left alone.
+- `ws-profile login NAME gh` runs `gh auth login --insecure-storage`: the token stays in the profile's 0700 folder,
+  which the sandbox denies, and never in the system keyring that every `GH_CONFIG_DIR` shares (B-18).
 
 ## [4.1.0] - 2026-11-30
 
