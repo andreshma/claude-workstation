@@ -66,6 +66,18 @@ All notable changes to this project are documented here. The format is based on
   only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
   daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
   unchanged.
+### Security
+
+- `ws-tools` no longer hands sudo a file from a fixed `/tmp` name (review 360, D-03): another process of yours could
+  swap it while sudo asked for the password and get root. Downloads go to `mktemp -d` folders; whatever root installs
+  is first copied into a root-only folder and verified there (sha256 pin or pinned key), so a swapped file is refused.
+  The Azure CLI comes from Microsoft's signed apt repository instead of the `InstallAzureCLIDeb` script run as root;
+  sqlcmd's repository is added with the pinned Microsoft key instead of running `packages-microsoft-prod.deb`; azd is
+  a release binary pinned in `ws-tools.lock` instead of `install-azd.sh`. The Microsoft, HashiCorp and Helm apt keys
+  are pinned by fingerprint (a different key stops the install). rustup and fnm still run their vendor scripts, as
+  you, from a private folder. New installs of fnm keep their fallback runtime folder in `~/.cache/fnm-runtime`
+  instead of `/tmp/fnm-$UID` (an existing `.bashrc` line is not rewritten). `tests/supply-tools.sh` rejects a fixed
+  `/tmp/<name>` in the installers and replays the race: a `.deb` swapped during the sudo prompt is refused.
 
 ## [4.1.0] - 2026-11-30
 

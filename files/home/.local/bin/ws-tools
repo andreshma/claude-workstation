@@ -110,12 +110,71 @@ inventory() {
 }
 
 # --- installers (fn:) ----------------------------------------------------------
-apt_repo() { # apt_repo <name> <key url> <deb line with KEYRING>
-  local kr="/usr/share/keyrings/$1.gpg"
-  [[ -f "/etc/apt/sources.list.d/$1.list" ]] && return 0
-  curl -fsSL "$2" | sudo gpg --dearmor --yes -o "$kr"
-  echo "${3//KEYRING/$kr}" | sudo tee "/etc/apt/sources.list.d/$1.list" >/dev/null
-  sudo apt-get update -qq
+# Nothing downloaded is run or installed as root from a path you can write (WS-SEC-016). A file another process of
+# yours could swap while sudo asks for the password is first copied into a fresh root-only folder, verified there
+# (sha256 pin, pinned signing key) and only then used: what root runs is what was verified. Never a fixed /tmp name
+# (tests/supply-tools.sh rejects one in the installers).
+
+# sha_ok <file> <sha256> — the file's sha256 is the pinned one.
+sha_ok() { [[ "$(sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1)" == "$2" ]]; }
+#######################################
+# key_ok <key file> <fingerprint> — the file holds exactly one primary key, and it has that fingerprint (40 hex, no
+# spaces). Runs in a throwaway GNUPGHOME. Returns: 0 if it matches.
+#######################################
+key_ok() {
+  local g rc fpr
+  g="$(mktemp -d)" || return 1
+  fpr="$(GNUPGHOME="$g" gpg --batch --show-keys --with-colons "$1" 2>/dev/null \
+    | awk -F: '$1 == "pub" { p = 1; n++; next } p && $1 == "fpr" { print $10; p = 0 } END { if (n != 1) print "many" }')"
+  [[ "$fpr" == "$2" ]]; rc=$?; rm -rf "$g"; return "$rc"
+}
+#######################################
+# sig_ok <key file> <fingerprint> <detached signature> <file> — a good signature over the file by a key whose PRIMARY
+# fingerprint is the pinned one (the VALIDSIG status line), with a key file that holds only that key. An expired
+# signing key is accepted (the signature was made while it was valid); a revoked one is not.
+#######################################
+sig_ok() {
+  local g rc out
+  key_ok "$1" "$2" || return 1
+  g="$(mktemp -d)" || return 1
+  GNUPGHOME="$g" gpg --batch --quiet --import "$1" >/dev/null 2>&1
+  out="$(GNUPGHOME="$g" gpg --batch --status-fd 1 --verify "$3" "$4" 2>/dev/null)"
+  ! grep -qE '^\[GNUPG:\] (BADSIG|REVKEYSIG|ERRSIG)' <<<"$out" \
+    && awk -v f="$2" '$2 == "VALIDSIG" && $12 == f { ok = 1 } END { exit !ok }' <<<"$out"; rc=$?
+  rm -rf "$g"; return "$rc"
+}
+#######################################
+# as_root <script> <file>... — copies the files into a new folder only root can write (mktemp -d as root, 0700), then
+# runs the script with bash as root inside it, with sha_ok, key_ok and sig_ok defined. The script sees each file by its base
+# name and checks it again there before using it (sha256 or signature), so a file swapped after the check you made
+# as yourself is refused. Returns: the script's status.
+#######################################
+as_root() {
+  local script="$1"; shift
+  # shellcheck disable=SC2016  # expanded by the root shell, not here
+  sudo bash -c 'set -euo pipefail; umask 077
+    d="$(mktemp -d)"; trap '\''rm -rf -- "$d"'\'' EXIT
+    s="$1"; shift
+    for f in "$@"; do install -m 600 -- "$f" "$d/${f##*/}"; done
+    cd "$d"; eval "$s"' as_root "$(declare -f sha_ok key_ok sig_ok); $script" "$@"
+}
+#######################################
+# apt_repo <name> <key url> <fingerprint> <deb line with KEYRING> — a vendor apt repository whose signing key is
+# pinned by fingerprint (the way fn_k6 pins its key): the key is downloaded, copied as root, checked against the
+# fingerprint there and only then made a keyring. A key with another fingerprint stops the install (fail closed).
+#######################################
+apt_repo() {
+  local r="${WS_TOOLS_APT_ROOT:-}" d rc   # tests: a folder standing in for / (the keyring and list paths)
+  local kr="$r/usr/share/keyrings/$1.gpg" list="$r/etc/apt/sources.list.d/$1.list"
+  [[ -f "$list" ]] && return 0
+  d="$(mktemp -d)" || return 1
+  curl -fsSL -o "$d/$1.key" "$2" || { echo "  could not download the $1 signing key"; rm -rf "$d"; return 1; }
+  key_ok "$d/$1.key" "$3" || { echo "  ✖ $1: the signing key at $2 is not the pinned $3; not adding the repository"; rm -rf "$d"; return 1; }
+  as_root "key_ok $(printf %q "$1.key") $(printf %q "$3") || { echo '  ✖ $1: the key changed after it was checked' >&2; exit 1; }
+    GNUPGHOME=\"\$d\" gpg --batch --dearmor --yes -o $(printf %q "$kr") < $(printf %q "$1.key")
+    printf '%s\n' $(printf %q "${4//KEYRING/$kr}") > $(printf %q "$list")
+    apt-get update -qq" "$d/$1.key"; rc=$?
+  rm -rf "$d"; return "$rc"
 }
 # pin_of <tool> — its row of ws-tools.lock: version source asset sha256 sig (empty when not pinned).
 pin_of() { awk -v n="$1" '!/^#/ && $1 == n { print $2, $3, $4, $5, $6; exit }' "$LOCK" 2>/dev/null; }
@@ -201,18 +260,33 @@ fn_checkov() {
   [[ -n "$v" ]] || { echo "  ✖ checkov: no pin in $LOCK"; return 1; }
   pipx install "checkov==$v"
 }
-fn_az()        { curl -fsSL https://aka.ms/InstallAzureCLIDeb -o /tmp/az-install.sh && sudo bash /tmp/az-install.sh; }
+# Signing keys of the vendor apt repositories, pinned by fingerprint (checked by apt_repo before apt trusts them):
+#   Microsoft  packages.microsoft.com/keys/microsoft.asc, "Microsoft (Release signing)" (learn.microsoft.com, install
+#              the Azure CLI on Linux, manual steps; it also signs packages.microsoft.com/ubuntu/<release>/prod)
+#   HashiCorp  apt.releases.hashicorp.com/gpg, the Linux package key since 2026-09-10 (hashicorp.com/trust/security;
+#              the previous 798A EC65... key was retired that day)
+#   Helm       packages.buildkite.com/helm-linux/helm-debian/gpgkey (helm.sh/docs/intro/install, HELM_BUILDKITE_APT_KEY_ID)
+MS_KEY_FPR=BC528686B50D79E339D3721CEB3E94ADBE1229CF
+HASHICORP_KEY_FPR=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560
+HELM_KEY_FPR=DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6
+# The Azure CLI from Microsoft's signed apt repository (the manual steps of its install guide), not the
+# InstallAzureCLIDeb script run as root.
+fn_az() {
+  apt_repo azure-cli https://packages.microsoft.com/keys/microsoft.asc "$MS_KEY_FPR" \
+    "deb [arch=$(dpkg --print-architecture) signed-by=KEYRING] https://packages.microsoft.com/repos/azure-cli/ $(lsb_release -cs) main" \
+    && sudo apt-get install -y azure-cli
+}
 fn_bicep()     { az bicep install; }
 fn_aks()       { sudo az aks install-cli; }
 fn_terraform() {
-  apt_repo hashicorp https://apt.releases.hashicorp.com/gpg \
-    "deb [signed-by=KEYRING] https://apt.releases.hashicorp.com $(lsb_release -cs) main"
-  sudo apt-get install -y terraform
+  apt_repo hashicorp https://apt.releases.hashicorp.com/gpg "$HASHICORP_KEY_FPR" \
+    "deb [signed-by=KEYRING] https://apt.releases.hashicorp.com $(lsb_release -cs) main" &&
+    sudo apt-get install -y terraform
 }
 fn_helm() {
-  apt_repo helm https://packages.buildkite.com/helm-linux/helm-debian/gpgkey \
-    "deb [signed-by=KEYRING] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main"
-  sudo apt-get install -y helm
+  apt_repo helm https://packages.buildkite.com/helm-linux/helm-debian/gpgkey "$HELM_KEY_FPR" \
+    "deb [signed-by=KEYRING] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main" &&
+    sudo apt-get install -y helm
 }
 fn_k6() {
   if [[ ! -f /etc/apt/sources.list.d/k6.list ]]; then
@@ -229,9 +303,13 @@ fn_tflint() {
   gh_pinned tflint "$d/t.zip" &&
     unzip -o -q "$d/t.zip" -d "$d" && install -m 755 "$d/tflint" "$HOME/.local/bin/tflint"; local rc=$?; rm -rf "$d"; return "$rc"
 }
+# The .deb is checked against its pin again as root, on root's own copy, before apt installs it.
 fn_k9s() {
-  local d; d="$(mktemp -d)"
-  gh_pinned k9s "$d/k9s.deb" && sudo apt-get install -y "$d/k9s.deb"; local rc=$?; rm -rf "$d"; return "$rc"
+  local d sha rc; d="$(mktemp -d)"; sha="$(pin_of k9s | cut -d' ' -f4)"
+  gh_pinned k9s "$d/k9s.deb" &&
+    as_root "sha_ok k9s.deb $(printf %q "$sha") || { echo '  ✖ k9s: k9s.deb changed after it was verified; not installing it as root' >&2; exit 1; }
+      apt-get install -y ./k9s.deb" "$d/k9s.deb"; rc=$?
+  rm -rf "$d"; return "$rc"
 }
 fn_hadolint() { gh_pinned hadolint "$HOME/.local/bin/hadolint" && chmod 755 "$HOME/.local/bin/hadolint"; }
 fn_awscli() {
@@ -246,22 +324,33 @@ fn_starship() {
     tar -xzf "$d/s.tgz" -C "$d" && install -m 755 "$d/starship" "$HOME/.local/bin/starship"; local rc=$?; rm -rf "$d"; return "$rc"
 }
 fn_ruff() { uv tool install ruff; }
+# rustup and fnm: their vendors' install scripts, run as you (never with sudo) from a private folder.
 fn_rustup() {
-  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh &&
-    sh /tmp/rustup-init.sh -y --profile default && echo "  Open a new terminal to have cargo in the PATH."
+  local d rc; d="$(mktemp -d)"
+  curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$d/rustup-init.sh" &&
+    sh "$d/rustup-init.sh" -y --profile default && echo "  Open a new terminal to have cargo in the PATH."; rc=$?
+  rm -rf "$d"; return "$rc"
 }
 fn_fnm() {
-  local dir="$HOME/.local/share/fnm"
-  curl -fsSL https://fnm.vercel.app/install -o /tmp/fnm-install.sh && bash /tmp/fnm-install.sh --skip-shell --install-dir "$dir" || return 1
+  local dir="$HOME/.local/share/fnm" d
+  d="$(mktemp -d)"
+  curl -fsSL https://fnm.vercel.app/install -o "$d/fnm-install.sh" && bash "$d/fnm-install.sh" --skip-shell --install-dir "$dir" \
+    || { rm -rf "$d"; return 1; }
+  rm -rf "$d"
+  # Without /run/user/$UID (early in a WSL start) fnm keeps its links in ~/.cache/fnm-runtime (0700), not a shared
+  # /tmp name another user could create first.
   grep -q 'fnm env' "$HOME/.bashrc" ||
-    printf '\n# Node LTS with fnm (uses /tmp if /run/user/$UID does not exist yet when WSL starts)\nexport PATH="%s:$PATH"\n_fnm_rt="${XDG_RUNTIME_DIR:-}"; [ -d "$_fnm_rt" ] || { _fnm_rt="/tmp/fnm-$UID"; mkdir -p "$_fnm_rt" && chmod 700 "$_fnm_rt"; }\neval "$(XDG_RUNTIME_DIR="$_fnm_rt" fnm env --use-on-cd --shell bash)"; unset _fnm_rt\n' "$dir" >> "$HOME/.bashrc"
+    printf '\n# Node LTS with fnm (uses ~/.cache/fnm-runtime if /run/user/$UID does not exist yet when WSL starts)\nexport PATH="%s:$PATH"\n_fnm_rt="${XDG_RUNTIME_DIR:-}"; [ -d "$_fnm_rt" ] || { _fnm_rt="$HOME/.cache/fnm-runtime"; mkdir -p "$_fnm_rt" && chmod 700 "$_fnm_rt"; }\neval "$(XDG_RUNTIME_DIR="$_fnm_rt" fnm env --use-on-cd --shell bash)"; unset _fnm_rt\n' "$dir" >> "$HOME/.bashrc"
   "$dir/fnm" install --lts && "$dir/fnm" default lts-latest && echo "  Open a new terminal to use the Node LTS."
 }
 fn_pnpm() { npm install -g pnpm || echo "  If it fails on permissions, install the fnm Node first (ws-tools install node-lts)."; }
+# sqlcmd from Microsoft's prod repository, added with the pinned key (what packages-microsoft-prod.deb sets up, without
+# running a downloaded .deb as root). A repository that deb already added is kept.
 fn_sqlcmd() {
   if [[ ! -f /etc/apt/sources.list.d/microsoft-prod.list ]]; then
-    curl -fsSL "https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb" -o /tmp/pmp.deb &&
-      sudo dpkg -i /tmp/pmp.deb && sudo apt-get update -qq
+    apt_repo microsoft-prod https://packages.microsoft.com/keys/microsoft.asc "$MS_KEY_FPR" \
+      "deb [arch=$(dpkg --print-architecture) signed-by=KEYRING] https://packages.microsoft.com/ubuntu/$(lsb_release -rs)/prod $(lsb_release -cs) main" \
+      || return 1
   fi
   sudo apt-get install -y sqlcmd
 }
@@ -278,7 +367,13 @@ fn_chrome_devtools_mcp() {
   echo "  Opt-in MCP server: it needs a Chrome reachable from WSL (docs/USAGE.md, chrome-devtools). Register it with:"
   echo "  bash ~/code/claude-workstation/install.sh --mcp-opt-in chrome-devtools"
 }
-fn_azd() { curl -fsSL https://aka.ms/install-azd.sh -o /tmp/install-azd.sh && bash /tmp/install-azd.sh; }
+# azd: the release binary pinned in ws-tools.lock, into ~/.local/bin (no install script, no sudo).
+fn_azd() {
+  local d rc; d="$(mktemp -d)"
+  gh_pinned azd "$d/azd.tgz" &&
+    tar -xzf "$d/azd.tgz" -C "$d" azd-linux-amd64 && install -m 755 "$d/azd-linux-amd64" "$HOME/.local/bin/azd"; rc=$?
+  rm -rf "$d"; return "$rc"
+}
 
 install_tools() {
   local force=0 want=() t n g how apt=() pipx=() fns=() manual=() rc=0
@@ -314,6 +409,8 @@ install_tools() {
   return "$rc"
 }
 
+# Sourced (tests call the helpers directly): define the functions, run nothing.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 case "${1:-}" in
   ""|inventory|check) inventory ;;
   install) shift; install_tools "$@"; exit $? ;;

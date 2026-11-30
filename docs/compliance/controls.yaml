@@ -1828,8 +1828,11 @@ controls:
   - .github/dependabot.yml (actions and the pinned npm packages, 7-day cooldown)
   - files/home/.local/lib/ws-npm/agent-browser/package-lock.json (npm tools pinned with ws-pinned)
   - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, checkov by version)
-  - files/home/.local/bin/ws-tools:121-203 (pinned download, sha256 against the kit's pin, cosign keyless verification where
+  - files/home/.local/bin/ws-tools:180-262 (pinned download, sha256 against the kit's pin, cosign keyless verification where
     upstream signs (tflint), the pinned cosign installed first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
+  - files/home/.local/bin/ws-tools:113-177 (nothing downloaded runs as root from a path the user can write; root's own
+    copy is verified again before use; vendor apt keys pinned by fingerprint; no fixed /tmp names, linted by
+    tests/supply-tools.sh)
   - files/home/.config/tmux-claude/plugins.lock (TPM and every plugin pinned by commit)
   - files/home/.local/bin/ws-plugins:29-103 (apply puts each plugin at its commit and moves out a changed one; verify)
   - install.sh:298-309 (plugins installed with ws-plugins, not TPM's install_plugins)

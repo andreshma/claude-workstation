@@ -139,5 +139,69 @@ check "the SBOM marks every tmux plugin pinned, with its commit" \
   jq -e '[.components[] | select(.properties[]? | .name == "ws:installedBy" or .name == "installedBy") | select(.purl | startswith("pkg:github/")) | select(.name | test("tpm|tmux-|extrakto"))] | length >= 4 and all(.version | test("^[0-9a-f]{40}$"))' "$T/sbom.json"
 check "  and the ws-tools binaries with their sha256" jq -e '[.components[] | select(.name == "osv-scanner")][0].hashes[0].content | test("^[0-9a-f]{64}$")' "$T/sbom.json"
 
+
+echo "5) installers: nothing downloaded runs as root from a path you can write (D-03)"
+INSTALLERS=("$ROOT/install.sh" "$ROOT/migrate.sh" "$ROOT/export.sh" "$ROOT/lib.sh" "$B/ws-tools" "$B/ws-update" "$B/ws-pinned"
+            "$B/ws-plugins" "$B/ws-kit-update")
+# A fixed name under /tmp is predictable: another process can plant or swap it. Comments may mention /tmp.
+check "no installer uses a fixed /tmp/<name> path" bash -c "! grep -nE '/tmp/[[:alnum:]_.\${-]' $(printf "'%s' " "${INSTALLERS[@]}") | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'"
+check "  the lint catches one (self-test)" bash -c "printf 'curl -o /tmp/x.sh u && sudo bash /tmp/x.sh\n' | grep -qE '/tmp/[[:alnum:]_.\${-]'"
+check "ws-tools runs no vendor install script as root (az from Microsoft's apt repository, azd pinned)" \
+  bash -c "! grep -vE '^[[:space:]]*#' '$B/ws-tools' | grep -nE 'InstallAzureCLIDeb|install-azd\.sh|packages-microsoft-prod\.deb'"
+check "every apt repository's key is pinned by fingerprint" bash -c "
+  grep -E '^[[:space:]]*apt_repo ' '$B/ws-tools' | grep -vqE '\"\\\$[A-Z_]+_KEY_FPR\"' && exit 1
+  grep -qE '^MS_KEY_FPR=BC528686B50D79E339D3721CEB3E94ADBE1229CF\$' '$B/ws-tools' &&
+  grep -qE '^HASHICORP_KEY_FPR=D55C0D1AC78A8D8126CB631CFC9CA96ACA026560\$' '$B/ws-tools' &&
+  grep -qE '^HELM_KEY_FPR=DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6\$' '$B/ws-tools'"
+
+# A fake sudo that "asks for the password" (waits) before running the command as you; a fake apt-get that records
+# what it was given and the sha256 of the .deb it would install.
+mkdir -p "$T/sb" "$T/tmp" "$T/aptroot/usr/share/keyrings" "$T/aptroot/etc/apt/sources.list.d"
+printf '#!/bin/sh\ntouch "%s/sudo-asked"; sleep "${FAKE_SUDO_WAIT:-0}"; exec "$@"\n' "$T" > "$T/sb/sudo"
+printf '#!/bin/sh\necho "$*" >> "%s/apt.log"; for a; do case "$a" in *.deb) sha256sum "$a" >> "%s/apt.log";; esac; done\n' "$T" "$T" > "$T/sb/apt-get"
+chmod 755 "$T/sb/sudo" "$T/sb/apt-get"
+K9S="$(rel derailed/k9s v0.51.0)"; printf 'genuine k9s package\n' > "$K9S/k9s_linux_amd64.deb"
+AZD="$(rel Azure/azure-dev azure-dev-cli_1.38.0)"; mkdir -p "$T/azd"; printf '#!/bin/sh\necho azd 1.38.0\n' > "$T/azd/azd-linux-amd64"
+tar -C "$T/azd" -czf "$AZD/azd-linux-amd64.tar.gz" azd-linux-amd64
+{ cat "$T/tools.lock"
+  printf 'k9s v0.51.0 github:derailed/k9s k9s_linux_amd64.deb %s none\n' "$(sha "$K9S/k9s_linux_amd64.deb")"
+  printf 'azd azure-dev-cli_1.38.0 github:Azure/azure-dev azd-linux-amd64.tar.gz %s none\n' "$(sha "$AZD/azd-linux-amd64.tar.gz")"
+} > "$T/tools5.lock"
+# The installer functions are called directly (ws-tools can be sourced): `install` skips a tool this machine has.
+k9s() { env PATH="$T/sb:$PATH" TMPDIR="$T/tmp" WS_TOOLS_LOCK="$T/tools5.lock" "$@" bash -c "source '$B/ws-tools'; fn_k9s" > "$T/out" 2>&1; }
+
+rm -f "$T/apt.log" "$T/sudo-asked"
+check "k9s: the verified .deb is installed from root's own copy" bash -c "$(declare -f k9s); T='$T' B='$B'; k9s && grep -q 'install -y ./k9s.deb' '$T/apt.log' && grep -q '$(sha "$K9S/k9s_linux_amd64.deb")' '$T/apt.log'"
+check "  nothing is left in the temporary folder" bash -c "[ -z \"\$(ls -A '$T/tmp')\" ]"
+# The race of D-03: while sudo waits for the password, a process of yours replaces the file it is about to run.
+rm -f "$T/apt.log" "$T/sudo-asked"
+( for _ in $(seq 100); do [ -e "$T/sudo-asked" ] && break; sleep 0.1; done
+  for f in "$T"/tmp/*/k9s.deb; do [ -e "$f" ] && printf 'ATTACKER\n' > "$f"; done ) &
+racer=$!
+check "a .deb swapped while sudo asks for the password is refused" not k9s FAKE_SUDO_WAIT=2
+wait "$racer"
+check "  apt-get never ran" not test -s "$T/apt.log"
+check "  and the message says why" grep -q 'changed after it was verified' "$T/out"
+
+# Helpers, called directly (ws-tools can be sourced): key pinning and signatures.
+export GNUPGHOME="$T/gpg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+for who in vendor other; do
+  gpg --batch --passphrase '' --quick-gen-key "$who <$who@example.invalid>" ed25519 sign never >/dev/null 2>&1
+  gpg --batch --armor --export "$who@example.invalid" > "$T/$who.asc"
+done
+FPR="$(gpg --batch --with-colons --fingerprint vendor@example.invalid | awk -F: '$1 == "fpr" { print $10; exit }')"
+unset GNUPGHOME
+ws() { env PATH="$T/sb:$PATH" TMPDIR="$T/tmp" WS_TOOLS_APT_ROOT="$T/aptroot" bash -c "source '$B/ws-tools'; $1"; }
+check "apt_repo adds a repository whose key has the pinned fingerprint" \
+  bash -c "$(declare -f ws); T='$T' B='$B'; ws \"apt_repo vendor file://$T/vendor.asc $FPR 'deb [signed-by=KEYRING] https://vendor.example/ stable main'\" &&
+    test -s '$T/aptroot/usr/share/keyrings/vendor.gpg' && grep -q 'signed-by=$T/aptroot/usr/share/keyrings/vendor.gpg' '$T/aptroot/etc/apt/sources.list.d/vendor.list'"
+check "  a key with another fingerprint is refused, nothing is added" \
+  bash -c "$(declare -f ws); T='$T' B='$B'; ! ws \"apt_repo other file://$T/other.asc $FPR 'deb [signed-by=KEYRING] https://other.example/ stable main'\" &&
+    ! test -e '$T/aptroot/etc/apt/sources.list.d/other.list'"
+cat "$T/vendor.asc" "$T/other.asc" > "$T/both.asc"
+check "  a key file that carries a second key is refused" bash -c "$(declare -f ws); T='$T' B='$B'; ! ws \"key_ok $T/both.asc $FPR\""
+check "azd is installed from its pinned release (no install script)" \
+  bash -c "env PATH='$T/sb:$PATH' TMPDIR='$T/tmp' WS_TOOLS_LOCK='$T/tools5.lock' bash -c \"source '$B/ws-tools'; fn_azd\" && '$HOME/.local/bin/azd' | grep -q 1.38.0"
+
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))
