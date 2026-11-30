@@ -15,6 +15,8 @@
 # Project pins at use time (B-07): in a project pinned to another profile than this shell's, it does not start Claude
 # (the shell's credentials are another organisation's) unless the caller chose that profile for the tab on purpose
 # (--pin-override: ws-profile tab, which only you run).
+# Level state (A8): before Claude starts, tmux-level --mark-state records the tab's level, profile, identity and solo
+# expiry under this process's pid (~/.local/state/ws-level), for the hooks and the MCP filter.
 # Usage: claude-resume [--new] [--pin-override] [claude arguments...]
 new=0 pin_ok=0 args=()
 for a in "$@"; do
@@ -31,9 +33,14 @@ if (( ! pin_ok )) && [[ -r "$HOME/.local/lib/ws-profile.sh" ]]; then
     exit 1
   fi
 fi
+lvl="${WS_LEVEL:-}"
 if [[ " $* " != *" --settings "* && " $* " != *" --setting-sources "* ]] && command -v tmux-level >/dev/null; then
-  f="$(tmux-level --settings-file normal 2>/dev/null)" && [[ -s "$f" ]] && set -- --settings "$f" "$@"
+  f="$(tmux-level --settings-file normal 2>/dev/null)" && [[ -s "$f" ]] && set -- --settings "$f" "$@" && lvl="${lvl:-normal}"
 fi
+# Level state (A8): the level, profile, agent identity and solo expiry this tab's shell gave us, recorded under our own
+# pid before Claude starts, where a repository's «env» block cannot change them (tmux-level --mark-state). This
+# process becomes Claude (exec) or waits for it. It never stops the start.
+command -v tmux-level >/dev/null && tmux-level --mark-state "$lvl" </dev/null >/dev/null 2>&1
 if command -v tmux-level >/dev/null; then
   args=("$@")
   for (( i = 0; i < ${#args[@]} - 1; i++ )); do

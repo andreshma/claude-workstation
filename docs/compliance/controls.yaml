@@ -1133,7 +1133,15 @@ controls:
     files/home/.local/bin/ws-mcp-jail:96-102 (B-13, B-15, B-21: popups, the bar''s subscription and the MCP jail''s
     state dir follow the pane''s profile)'
   - docs/adr/0037-per-tab-isolation-at-use-time.md
+  - 'files/home/.local/bin/tmux-level:325-366 (A8: claude-resume records the tab''s level, profile, identity and solo expiry
+    under its own pid before Claude starts, 0600; refused from inside Claude or from any other caller)'
+  - 'files/home/.local/lib/ws-level-state.sh:29-60 (the hooks find that state by walking up their process tree, the start
+    time guarding against a reused pid)'
+  - 'files/home/.claude/hooks/guard.sh:64-69 (WS_AGENT and WS_PROFILE from that state, so a repository''s env block
+    cannot drop the identity checks)'
+  - files/home/.local/lib/ws_mcp_policy.py:236-283 (the MCP filter takes the level and the profile from it too)
   check:
+  - bash tests/level-state.sh
   - bash tests/guard.sh
   - bash tests/profiles.sh
   - 'live: ws-test'

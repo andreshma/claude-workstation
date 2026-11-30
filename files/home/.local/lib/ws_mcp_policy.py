@@ -233,10 +233,48 @@ def load_policy() -> tuple[dict, str]:
     }, note
 
 
+def level_state() -> dict | None:
+    """The level state claude-resume recorded for the Claude this process serves (A8; ws-level-state.sh does the same
+    in bash): the first ancestor with a file ~/.local/state/ws-level/<pid>, owned by us, whose start time is that
+    process's. A repository's «env» block reaches this process, so this wins over WS_LEVEL and WS_PROFILE."""
+    d = Path(
+        os.environ.get("WS_LEVEL_STATE_DIR") or Path.home() / ".local/state/ws-level"
+    )
+    if not d.is_dir():
+        return None
+    pid = os.getpid()
+    for _ in range(8):  # as ws-level-state.sh: a few levels below Claude
+        if pid <= 1:
+            return None
+        try:
+            f = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+            ppid, start = int(f[1]), f[19]
+        except (OSError, IndexError, ValueError):
+            return None
+        p = d / str(pid)
+        try:
+            if p.is_file() and p.stat().st_uid == os.geteuid():
+                kv = dict(
+                    line.split("=", 1)
+                    for line in p.read_text().splitlines()
+                    if "=" in line
+                )
+                if kv.get("start") == start:
+                    return kv
+        except OSError:
+            pass
+        pid = ppid
+    return None
+
+
 def context() -> dict:
-    """The tab this server serves: level (WS_LEVEL, set by tmux-level and tmux-solo), profile and memory mode."""
+    """The tab this server serves: level (WS_LEVEL, set by tmux-level and tmux-solo), profile and memory mode. The
+    level and the profile come from the level state when there is one (level_state)."""
     lvl = os.environ.get("WS_LEVEL", "")
     prof = os.environ.get("WS_PROFILE", "")
+    st = level_state()
+    if st is not None:
+        lvl, prof = st.get("level", ""), st.get("profile", "")
     mem = os.environ.get("WS_MEMORY", "")
     return {
         "level": lvl if lvl in LEVELS else "default",

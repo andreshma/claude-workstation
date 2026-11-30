@@ -16,6 +16,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Security
 
+- A repository can no longer hand the guard and the MCP filter another level, profile or agent identity through the
+  `env` block of its `.claude/settings.json` (A8). `claude-resume`, which every kit launcher runs, records the tab's
+  level, profile, identity and solo expiry before Claude starts (`tmux-level --mark-state`, in
+  `~/.local/state/ws-level/<pid>`, 0600); the guard, the MCP filter and the runtime gate find it by walking up their
+  process tree (`~/.local/lib/ws-level-state.sh`) and trust it over the environment. A `claude` typed by hand has no
+  such state and keeps reading the environment, as before. The guard protects the folder. Run `install.sh` so the new
+  library is in place.
 - The `explorer` and `architect` subagents are read-only for real (owner decision D7, AG-11). Before, they only lacked
   Edit, Write and NotebookEdit and kept Bash, every MCP tool and Agent. Now each one has an explicit tool list
   (`explorer`: Read, Grep, Glob, Bash; `architect`: the same plus WebFetch, WebSearch and Write), withholds every MCP

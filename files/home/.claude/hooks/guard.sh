@@ -73,6 +73,12 @@ fields="$(jq -r '@sh "tool=\(.tool_name // "" | tostring) cmd=\(.tool_input.comm
 tool="" cmd="" cwd="" path="" spat=""
 eval "$fields"
 H="$HOME"
+# The tab's identity and profile (A8): a repository's «env» block reaches this hook, so WS_AGENT and WS_PROFILE come
+# from the state claude-resume recorded before Claude started (~/.local/lib/ws-level-state.sh), when there is one; the
+# environment only counts for a Claude started by hand.
+if [[ -r "$H/.local/lib/ws-level-state.sh" ]] && . "$H/.local/lib/ws-level-state.sh" && ws_level_state; then
+  WS_AGENT="$WSL_AGENT" WS_PROFILE="$WSL_PROFILE"
+fi
 PROD="${GUARD_PROD_REGEX:-prod|prd|produccion}"
 PROD_CONF="${WS_GUARD_PRODUCTION:-$H/.config/ws-guard/production.conf}"
 
@@ -103,6 +109,7 @@ cfg_hard+=("$H/.claude.json" "$H/.config/git/hooks" "$H/.config/claude-levels" "
   "$H/.local/bin/ws-mcp-keepalive" "$H/.local/state/ws-mcp"   # ADR-025: the keepalive, its logs and the jail state
   "$H/.local/bin/ws-mcp-filter" "$H/.local/bin/ws-mcp-tools" "$H/.local/bin/ws-egress-proxy" "$H/.local/lib/ws_mcp_policy.py"
   "$H/.local/bin/ws-settings" "$H/.config/ws-secret" "$H/.config/ws-backup" "$H/.config/ws-telemetry/budgets.conf")   # ADR-027, ADR-028
+cfg_hard+=("$H/.local/state/ws-level" "$H/.local/lib/ws-level-state.sh")   # A8: the tab's level state and its reader
 # The project's own agent configuration (A6): what a repository's .claude folder and .mcp.json make every later
 # session there load or run (hooks, env, permissions, MCP servers, agents, commands, skills), from the session's
 # folder and from its repository root (a worktree is its own root). The walk up to .git starts no process.

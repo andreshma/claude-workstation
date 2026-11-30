@@ -61,6 +61,12 @@
 #      tmux-level --prefix PANE          prints the profile prefix a restart of that pane types
 #      tmux-level --fenced settings.json   prints the copy of that profile with the fence of this process's profile
 #                                     (WS_PROFILE, else the one of CLAUDE_CONFIG_DIR), or the same path if none
+#      tmux-level --mark-state [level]   (claude-resume only) records the tab's level state for the Claude it starts
+# Level state (A8): a repository's .claude/settings.json can set WS_LEVEL, WS_PROFILE, WS_AGENT or WS_SOLO_UNTIL through
+# its «env» block, and Claude Code hands that to its hooks and MCP servers. So claude-resume, before it starts Claude,
+# has --mark-state write what the tab's shell gave it to ~/.local/state/ws-level/<pid of claude-resume> (0600, folder
+# 0700), with the pane and the process start time; guard.sh, ws-runtime-gate.sh and the MCP filter find it by walking up
+# their process tree (~/.local/lib/ws-level-state.sh) and trust it over the environment.
 set -euo pipefail
 PATH="$HOME/.local/bin:$PATH"   # the tmux server that runs this from a menu may not have it
 D="${WS_LEVELS_DIR:-$HOME/.config/claude-levels}"
@@ -320,6 +326,44 @@ fenced() {
   printf '%s\n' "$f"
 }
 
+# mark_state [level] — the level state of the Claude that claude-resume is about to start (A8, header). It keys the
+# file on the caller's pid, so only the process that becomes Claude, or waits for it, is ever described. It refuses
+# (and still exits 0: a launch never fails on it) from inside Claude (CLAUDECODE) or when the caller is not
+# claude-resume: Claude cannot «exec tmux-level --mark-state bare» from its shell to describe itself. Values that do
+# not look right are left empty, never guessed. Files of processes that are gone are removed on the way.
+NAME_RE='^[a-z0-9][a-z0-9_-]{0,31}$'
+mark_state() {
+  local lv="${1:-}" pp="$PPID" sd f tmp st rest prof="${WS_PROFILE:-}" ag="${WS_AGENT:-}" su="${WS_SOLO_UNTIL:-}"
+  local pane="${TMUX_PANE:-}"; local -a argv=() fl=()
+  [[ -z "${CLAUDECODE:-}" ]] || { echo "tmux-level --mark-state: not from inside Claude" >&2; return 0; }
+  mapfile -d '' -t argv < "/proc/$pp/cmdline" 2>/dev/null || return 0
+  [[ "${argv[0]##*/}" == claude-resume || "${argv[1]:-}" == */claude-resume || "${argv[1]:-}" == claude-resume ]] \
+    || { echo "tmux-level --mark-state: only claude-resume records a level state" >&2; return 0; }
+  [[ "$lv" =~ ^(full|normal|bare|solo)$ ]] || lv=""
+  if ! [[ "$prof" =~ $NAME_RE ]]; then
+    case "${CLAUDE_CONFIG_DIR:-}" in
+      ""|"$HOME/.claude") prof=work ;; "$HOME/.claude-personal") prof=personal ;;
+      "$HOME/.claude-profiles/"*) prof="${CLAUDE_CONFIG_DIR#"$HOME/.claude-profiles/"}" ;; *) prof="" ;;
+    esac
+    [[ "$prof" =~ $NAME_RE ]] || prof=""
+  fi
+  [[ "$ag" =~ $NAME_RE && "$ag" != none ]] || ag=""
+  [[ "$su" =~ ^[0-9]{1,12}$ ]] || su=""
+  [[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+  { IFS= read -r st < "/proc/$pp/stat"; } 2>/dev/null || return 0
+  rest="${st##*) }"; read -ra fl <<<"$rest"
+  [[ "${fl[19]:-}" =~ ^[0-9]+$ ]] || return 0
+  sd="${WS_LEVEL_STATE_DIR:-$HOME/.local/state/ws-level}"
+  { mkdir -p "$sd" && chmod 700 "$sd"; } 2>/dev/null || return 0
+  for f in "$sd"/[0-9]*; do [[ -f "$f" && ! -d "/proc/${f##*/}" ]] && rm -f -- "$f"; done
+  tmp="$(mktemp "$sd/.state.XXXXXX" 2>/dev/null)" || return 0
+  if printf 'start=%s\nlevel=%s\nprofile=%s\nagent=%s\nsolo_until=%s\npane=%s\n' \
+       "${fl[19]}" "$lv" "$prof" "$ag" "$su" "$pane" > "$tmp" && chmod 600 "$tmp" && mv -f -- "$tmp" "$sd/$pp"; then
+    return 0
+  fi
+  rm -f -- "$tmp"; return 0
+}
+
 # tracked_local <folder> — 0 when the folder's repository tracks .claude/settings.local.json (in the folder or at the
 # repository root): a file git ignores by default, so a tracked one came with the repository.
 tracked_local() {
@@ -370,6 +414,7 @@ case "${1:-}" in
   --command) : "${2:?level}"; pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(canon "$2")" "${3:-}")" || exit 1
              echo "$(profile_prefix "$ppane")$pre$c"; exit 0 ;;
   --fenced) fenced "${2:?settings file}"; exit $? ;;
+  --mark-state) mark_state "${2:-}"; exit 0 ;;
   --new-tab-command) pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(default_level)" "${2:-}")" || exit 1
              echo "$pre$c"; exit 0 ;;
   default)
