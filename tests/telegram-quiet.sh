@@ -27,13 +27,15 @@ cp -a "$ROOT/files/home/.local/lib/ws-lang.sh" "$ROOT/files/home/.local/lib/ws-l
 printf 'chat_id=42\nbot=test_bot\n' > "$G/cfg/config"
 
 # Simulated tmux. Screen: $G/screen; keys typed: $G/keys; Claude panes: $G/panes (pane, window, "index name",
-# command, folder); window options: $G/opt/<window>/<option>; global options set by ws-telegram: $G/tmuxset.
+# command, folder); the command in a pane: $G/cmd (default claude); its identity (pane_sig): $G/panesig;
+# window options: $G/opt/<window>/<option>; global options set by ws-telegram: $G/tmuxset.
 cat > "$G/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
   capture-pane) cat "$G/screen" 2>/dev/null ;;
   send-keys) shift; while (( $# )); do [[ "$1" == -t ]] && { shift 2; continue; }; [[ "$1" == -l ]] && { shift; continue; }; printf '%s\n' "$1" >> "$G/keys"; shift; done ;;
-  display|display-message) if [[ "$*" == *pane_current_command* ]]; then echo claude; elif [[ "$1" == display-message || "$*" != *-p* ]]; then printf '%s\n' "${@: -1}" >> "$G/displayed"; else echo "1 tab"; fi ;;
+  display|display-message) if [[ "$*" == *pane_current_command* ]]; then cat "$G/cmd" 2>/dev/null || echo claude
+    elif [[ "$*" == *pane_pid* ]]; then cat "$G/panesig" 2>/dev/null || echo "%1 100 @1"; elif [[ "$1" == display-message || "$*" != *-p* ]]; then printf '%s\n' "${@: -1}" >> "$G/displayed"; else echo "1 tab"; fi ;;
   list-panes) cat "$G/panes" 2>/dev/null ;;
   show|show-options) w=""; o="${*: -1}"; while (( $# )); do [[ "$1" == -t ]] && w="$2"; shift; done; cat "$G/opt/$w/$o" 2>/dev/null ;;
   set|set-option) printf '%s\n' "$*" >> "$G/tmuxset" ;;
@@ -82,7 +84,7 @@ export PATH="$G/bin:$PATH" WS_TELEGRAM_CFG="$G/cfg" WS_TELEGRAM_ST="$G/st" WS_TE
 tg() { bash "$W" "$@"; }
 svc() { bash "$W" service --once; }
 reset() {
-  rm -rf "$G/st" "$G/calls" "$G/keys" "$G/updates" "$G/log" "$G/mid" "$G/displayed" "$G/state" "$G/opt" "$G/panes"
+  rm -rf "$G/st" "$G/calls" "$G/keys" "$G/updates" "$G/log" "$G/mid" "$G/displayed" "$G/state" "$G/opt" "$G/panes" "$G/cmd" "$G/panesig"
   mkdir -p "$G/st" "$G/log"; printf '4821' > "$G/secret"; printf 'notify=all\nsummary_hour=99\n' > "$G/cfg/settings"
   rm -f "$G/cfg/text" "$G/cfg/off"; UMID=900
 }
@@ -203,6 +205,22 @@ mkdir -p "$G/st/digest"; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; p
 check "  and every digest reminds you" grep -qs 'fewer than 6 digits' "$G"/st/outbox/*_a.json
 reset; printf '482155' > "$G/secret"; svc
 check "a 6-digit PIN loads with no warning" bash -c "! bash '$W' status | grep -q 'shorter than 6'"
+
+echo "1c) a text reply goes only to the same tab, with Claude still in it (T3)"
+# asked: text replies on, an open question from %3 sent as message 100.
+asked() { reset; : > "$G/screen"; : > "$G/cfg/text"; tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc; }
+asked; msg 42 100 "4821 yes, go on"; svc
+check "a reply to the live Claude is pasted and sent" bash -c "grep -qx Enter '$G/keys' && grep -q 'Sent to Claude' '$G/calls'"
+asked; echo bash > "$G/cmd"; msg 42 100 "4821 rm -rf ~"; svc
+check "Claude no longer runs in the tab: nothing is pasted (it would go to the shell)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'Claude no longer runs in that tab' '$G/calls'"
+asked; echo "%3 777 @1" > "$G/panesig"; msg 42 100 "4821 yes"; svc
+check "the tab was closed and another took its place: nothing is pasted" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'closed, restarted or replaced' '$G/calls'"
+asked; printf 'Working…\n· esc to interrupt\n' > "$G/screen"; msg 42 100 "4821 yes"; svc
+check "Claude is working again (answered on the PC): nothing is pasted" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'working in that tab again' '$G/calls'"
+asked
+check "the reply window is 10 min (it was 15)" bash -c "(( \$(jq -r .expires '$G/st/open/100.json') - \$(date +%s) <= 600 ))"
+rm -f "$G/st/open/100.json"; touch -d '11 minutes ago' "$G/st/messages/100.json"; msg 42 100 "4821 yes"; svc
+check "a Reply to a notification older than 10 min is not pasted (it was 1 h)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'not a live notification' '$G/calls'"
 
 echo "2) never silent"
 reset; sticker; svc

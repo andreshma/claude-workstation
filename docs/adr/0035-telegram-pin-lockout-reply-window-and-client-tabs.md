@@ -13,6 +13,10 @@ was accepted. «3 wrong PINs in 1 h» only cancelled the pending requests and cl
 cleared it too: whoever holds the unlocked phone could press the 🔐 button again and keep guessing, three at a time.
 With a 4-digit PIN that is 10,000 guesses with no ceiling.
 
+The same review (T3, confirmed) pasted a text reply into a tab where Claude no longer ran: the text would have been
+typed into the shell. A reply was accepted for 15 minutes after an open question and for 1 hour after any
+notification of the tab, with no check of what ran in the tab by then.
+
 ## Decision drivers
 
 - A guess limit that nothing on the phone side resets (OWASP ASVS V2.2.1, anti-automation).
@@ -44,6 +48,9 @@ Option A, plus 6-digit PINs.
   lockout and when it happened.
 - New PINs (`ws-telegram text pin`, the first `text on`) must have exactly 6 digits; a PIN of another shape is not
   left stored. A stored 4- or 5-digit PIN still works; `status`, `text on`, `run pin` and every digest say it is short.
+- Text replies: accepted for 10 minutes after the notification they answer, and pasted only if the tab is the same
+  (pane id, the pid of its shell and its window, stored with the notification), Claude still runs in it (the check
+  ▶ Run already made) and it is not working again. Each refusal says why; nothing is pasted.
 
 ## Consequences
 
@@ -52,3 +59,6 @@ Option A, plus 6-digit PINs.
 - Negative: a run of 5 typos in a day turns Telegram off, security alerts included, until the owner is at the PC.
 - Negative: a lockout cannot tell the owner's typos from someone else's guesses; the message says to change the PIN
   first if it was not them.
+- Positive: a text reply can no longer reach a shell or a Claude started later in the same pane.
+- Negative: a reply written more than 10 minutes after the notification, or after the tab was restarted with a new
+  shell, is refused and has to be typed on the PC.

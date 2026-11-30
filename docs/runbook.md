@@ -664,8 +664,11 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   5 in 10 minutes by default: `anomaly_n`, `anomaly_min`, `anomaly=off` in the settings) offers a button that runs
   `ws-stop-all --pane` for that tab. While the emergency stop is on, buttons and ▶ Run send nothing.
 - **Replying with text:** `ws-telegram text on` (asks for the PIN the first time). In Telegram, use Reply on Claude's
-  question (the ones that show ↩), starting with the PIN: `4821 use an opaque cursor`. Change the PIN:
-  `ws-telegram text pin`. If it was turned off because of wrong PINs: `ws-telegram text on` on the PC.
+  question (the ones that show ↩), starting with the PIN: `482155 use an opaque cursor`. Change the PIN:
+  `ws-telegram text pin`. If it was turned off because of wrong PINs: `ws-telegram text on` on the PC. A reply is
+  accepted for 10 minutes after the notification and pasted only into the same tab, with Claude still running and
+  idle in it: "Claude no longer runs in that tab", "closed, restarted or replaced" or "working in that tab again" mean
+  nothing was pasted (answer on the PC).
 - **Alerts and daily summary:** adjusted in `~/.config/ws-telegram/settings` (`summary_hour`, `usage_usd_h`,
   `context_pct`, `stalled_min`, `alerts=on|off`, `dedup_hours`, `remind_min`). Test the summary: `ws-telegram
   summary` (the daily summary is sent on its own only with `notify all`; otherwise the digest replaces it:

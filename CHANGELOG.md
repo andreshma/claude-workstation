@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format is based on
   Telegram off (`~/.config/ws-telegram/locked`), drops every pending button and PIN request and says so. Only
   `ws-telegram on` on the PC turns it back on. New PINs must have 6 digits; a 4- or 5-digit PIN still works, and
   `ws-telegram status` and the digest ask you to change it.
+- **Telegram: a text reply goes only into the same live Claude (T3).** A text reply used to be pasted even when Claude
+  no longer ran in the tab, so it would have reached the shell. It is now refused unless the tab is the same one as
+  the notification (not closed, restarted or replaced), Claude still runs in it and is not working again. Replies are
+  accepted for 10 minutes after the notification (it was 15 for an open question and 1 h for any notification).
 
 ### Fixed
 
