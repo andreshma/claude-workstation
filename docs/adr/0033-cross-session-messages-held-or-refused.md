@@ -36,7 +36,8 @@ fix), so turning it off everywhere is not an option.
 - **A. Leave it unset.** Today's behaviour: every message is delivered to a prompting session.
 - **B. `refuse` everywhere, plus a deny on `SendMessage` and `ListAgents` (the review's proposal).** Closes both
   problems and ends the owner's own use of the feature, subagent and teammate messaging included.
-- **C. `hold` at normal, solo and bare; `refuse` at full; `refuse` plus the deny in custom-profile tabs (chosen).**
+- **C. `hold` at normal, solo and bare; `refuse` at full; `refuse` plus the deny in custom-profile tabs.**
+- **C′. As C, but `accept` at normal and bare (chosen, see the amendment below).**
 - **D. The same as C through the managed policy.** Would also cover a `claude` typed by hand, but needs `sudo` and the
   kit keeps the managed drop-in optional (ADR 0019).
 
@@ -46,7 +47,13 @@ Option **C**, in the profiles `tmux-level` generates (passed with `--settings`, 
 settings can loosen them).
 
 - `full`: `"crossSessionInbound": "refuse"`, always: a repository you do not trust gets nothing from your sessions.
-- `normal`, the solo variants and `bare`: `"hold"`. Each message shows as a notice and is not delivered to Claude. The
+- **Amendment (2026-11-30, owner).** `hold` has no approve dialog: a held message never reaches Claude unless the owner
+  copies it, which ends the coordination between the owner's own work sessions (a MemPalace-ops session reporting a
+  bug to this one, for example). The cross-organisation risk this record closes lives in custom-profile tabs and at
+  `full`, which still refuse. So `normal` and `bare` default to `"accept"`; the solo variants keep `"hold"`, because
+  solo runs unattended and a message from a tab that read hostile content would otherwise steer it with no one
+  watching.
+- The solo variants (and, before the amendment, `normal` and `bare`): `"hold"`. Each message shows as a notice and is not delivered to Claude. The
   full text is in the transcript viewer (Ctrl+O); the owner acts on it, or pastes what he wants Claude to see. The
   docs say an explicitly held message is delivered only when an `accept` later applies, and the `/config` row is
   hidden while `--settings` sets the key, so the owner changes it in a plain shell:
@@ -56,8 +63,8 @@ settings can loosen them).
 - A custom profile's tab (`tmux-level --fenced`, used by `claude-resume` for every kit start): `"refuse"`, and
   `SendMessage` and `ListAgents` in `permissions.deny`, so the tab can neither be messaged nor list or message any other
   session. If that copy cannot be written, `claude-resume` does not start Claude.
-- `ws-audit` checks the generated profiles (full refuses; the other levels use the owner's choice, hold by default;
-  `accept` warns), the user settings (`accept` warns) and every custom profile's fenced copy (no refusal fails).
+- `ws-audit` checks the generated profiles (full refuses; solo holds and normal accepts unless the owner's file says
+  otherwise; `accept` in solo warns), the user settings (`accept` warns) and every custom profile's fenced copy (no refusal fails).
 
 ## Consequences
 

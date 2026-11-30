@@ -57,7 +57,8 @@ mv "$T/network.json" "$HOME/.config/claude-levels/network.json"
 echo "== 4b. messages from your other sessions (crossSessionInbound, ADR-033)"
 xs() { bash "$L" --profile "$1" 2>/dev/null | jq -r '.crossSessionInbound // "unset"'; }
 check "full refuses them" test "$(xs full)" == refuse
-for v in normal bare solo solo-net solo-unsandboxed; do check "$v holds them" test "$(xs "$v")" == hold; done
+for v in normal bare; do check "$v accepts them (your own work sessions keep coordinating)" test "$(xs "$v")" == accept; done
+for v in solo solo-net solo-unsandboxed; do check "$v holds them (it runs unattended)" test "$(xs "$v")" == hold; done
 D0="${WS_LEVELS_DIR:-$HOME/.config/claude-levels}"
 echo accept > "$D0/inbound"
 check "the inbound file in claude-levels changes normal and solo (accept)" bash -c "[[ \$(bash '$L' --profile normal | jq -r .crossSessionInbound) == accept && \$(bash '$L' --profile solo | jq -r .crossSessionInbound) == accept ]]"
@@ -65,7 +66,7 @@ check "  but never full" test "$(xs full)" == refuse
 echo default > "$D0/inbound"
 check "  default leaves the key out (Claude Code decides per message)" test "$(xs normal)" == unset
 echo nonsense > "$D0/inbound"
-check "  an unknown value is hold" test "$(xs normal)" == hold
+check "  an unknown value falls back to the level default" bash -c "[[ \$(bash '$L' --profile normal | jq -r .crossSessionInbound) == accept && \$(bash '$L' --profile solo | jq -r .crossSessionInbound) == hold ]]"
 rm -f "$D0/inbound"
 
 echo "== 5. WS_LEVEL and the default level"

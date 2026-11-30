@@ -964,7 +964,9 @@ def cross_session() -> None:
         knob = (lv / "inbound").read_text(encoding="utf-8").split("\n", 1)[0].strip()
     except OSError:
         pass
-    want = knob if knob in ("hold", "accept", "refuse") else ("" if knob == "default" else "hold")
+    fixed = knob if knob in ("hold", "accept", "refuse") else ("" if knob == "default" else None)
+    # Kit defaults (ADR-033 as amended): full refuses, solo (unattended) holds, normal and bare accept.
+    want = {"full": "refuse", "normal": fixed if fixed is not None else "accept", "solo": fixed if fixed is not None else "hold"}
     if shutil.which("tmux-level"):
         got = {}
         for level in ("full", "normal", "solo"):
@@ -973,13 +975,13 @@ def cross_session() -> None:
                 got[level] = json.loads(out).get("crossSessionInbound", "") if rc == 0 else None
             except ValueError:
                 got[level] = None
-        bad = [f"{lvl}={v if v else 'unset'}" for lvl, v in got.items() if v != ("refuse" if lvl == "full" else want)]
-        res("ok" if not bad else "fail", "messages from other sessions: full refuses, the other levels "
-            + (f"use «{want}» (~/.config/claude-levels/inbound)" if knob else "hold them"), ", ".join(bad),
+        bad = [f"{lvl}={v if v else 'unset'}" for lvl, v in got.items() if v != want[lvl]]
+        res("ok" if not bad else "fail", "messages from other sessions: full refuses, solo holds, normal accepts"
+            + (f" (your inbound file: «{knob}»)" if knob else ""), ", ".join(bad),
             "Reinstall the kit (tmux-level) and restart Claude in every tab (tmux-claude-restart --all).")
-        if want in ("", "accept"):
-            res("warn", "messages from other sessions reach Claude at normal and solo", f"inbound={knob}",
-                "Any other session of yours, a compromised one included, can then steer these tabs: hold is the kit's default.")
+        if want["solo"] in ("", "accept"):
+            res("warn", "messages from other sessions reach Claude in solo, which runs unattended", f"inbound={knob}",
+                "Any other session of yours, a compromised one included, can then steer an unattended tab: hold is the kit's default for solo.")
     user = jload(H / ".claude/settings.json").get("crossSessionInbound")
     res("ok" if user != "accept" else "warn", "the user settings do not accept other sessions' messages",
         "" if user != "accept" else "crossSessionInbound is accept in ~/.claude/settings.json",

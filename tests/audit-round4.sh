@@ -103,11 +103,11 @@ cp "$ROOT/files/home/.config/claude-levels/"*.json "$HOME/.config/claude-levels/
 cp "$ROOT/files/home/.config/claude-solo/settings.json" "$HOME/.config/claude-solo/"
 cp "$ROOT/files/home/.local/bin/tmux-level" "$B/tmux-level"
 FN=cross_session run > "$T/out"
-check "full refuses, normal and solo hold: ok" grep -q $'^ok\tmessages from other sessions: full refuses, the other levels hold them' "$T/out"
+check "full refuses, solo holds, normal accepts: ok" grep -q $'^ok\tmessages from other sessions: full refuses, solo holds, normal accepts' "$T/out"
 check "the user settings do not accept them" grep -q $'^ok\tthe user settings do not accept' "$T/out"
 echo accept > "$HOME/.config/claude-levels/inbound"
 FN=cross_session run > "$T/out"
-check "your inbound file is followed, and accepting warns" bash -c "grep -q \$'^ok\tmessages from other sessions: .*«accept»' '$T/out' && grep -q \$'^warn\tmessages from other sessions reach Claude' '$T/out'"
+check "your inbound file is followed, and accepting in solo warns" bash -c "grep -q \$'^ok\tmessages from other sessions: .*«accept»' '$T/out' && grep -q \$'^warn\tmessages from other sessions reach Claude in solo' '$T/out'"
 rm -f "$HOME/.config/claude-levels/inbound"
 fake tmux-level 'echo "{\"crossSessionInbound\":\"accept\"}"'
 FN=cross_session run > "$T/out"

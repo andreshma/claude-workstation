@@ -120,8 +120,9 @@ profile() {
 }
 
 # inbound <level> — crossSessionInbound for that level (code.claude.com/docs/en/cross-session-messaging, «Control
-# inbound messages»): full, for repositories you do not trust, «refuse» (messages are dropped); the others «hold» (each
-# message shows as a notice and is not delivered to Claude: read it with Ctrl+O and act on it yourself). Yours to change
+# inbound messages»): full, for repositories you do not trust, «refuse» (messages are dropped); solo, which runs
+# unattended, «hold» (each message shows as a notice and is not delivered to Claude: read it with Ctrl+O); normal and
+# bare «accept», so your own work sessions keep coordinating (owner's decision, ADR-033 amendment). Yours to change
 # for those levels in a plain shell: ~/.config/claude-levels/inbound with hold, accept, refuse or default (no value:
 # Claude Code decides per message from the two sessions' permission modes, as before ADR-033). A custom profile's tab
 # always refuses, and cannot message other sessions either (fenced below).
@@ -129,7 +130,7 @@ inbound() {
   local v=""
   [[ "$1" == full ]] && { echo refuse; return 0; }
   { read -r v < "$D/inbound"; } 2>/dev/null || true
-  case "$v" in hold|accept|refuse) echo "$v" ;; default) echo "" ;; *) echo hold ;; esac
+  case "$v" in hold|accept|refuse) echo "$v" ;; default) echo "" ;; *) [[ "$1" == solo* ]] && echo hold || echo accept ;; esac
 }
 
 profile_body() {   # level [settings] [project folder] → JSON, without the floor (profile adds it)

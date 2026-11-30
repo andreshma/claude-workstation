@@ -112,9 +112,10 @@ All notable changes to this project are documented here. The format is based on
   `tmux-logs --pane-log` now builds the file name from cleaned names, and the right-click tab menu passes the tab name
   escaped (`##W`); `tests/menu-escaping.sh` now scans every tmux file and the long forms of the names.
 - Messages from your other Claude sessions ([ADR 0033](docs/adr/0033-cross-session-messages-held-or-refused.md)).
-  Any session could message any tab and the message reached Claude, across organisations and levels included. At
-  `normal`, solo and `bare` each message is now **held** (`crossSessionInbound: hold`): a notice you read with Ctrl+O,
-  not delivered to Claude. `full` refuses them. A custom profile's tab refuses them and has `SendMessage` and
+  Any session could message any tab and the message reached Claude, across organisations and levels included. In
+  solo, which runs unattended, each message is now **held** (`crossSessionInbound: hold`): a notice you read with
+  Ctrl+O, not delivered to Claude. `normal` and `bare` keep accepting them, so your own work sessions still coordinate.
+  `full` refuses them. A custom profile's tab refuses them and has `SendMessage` and
   `ListAgents` denied, so it can neither be steered by nor write to another organisation's session (its subagents
   still run but cannot be messaged or resumed); `claude-resume` does not start such a tab without that copy. Change
   normal, solo and bare with `~/.config/claude-levels/inbound` (`hold`, `accept`, `refuse` or `default`) in a plain
