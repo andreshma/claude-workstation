@@ -42,7 +42,8 @@ case "$m" in
     if [[ -f "$G/msg" ]]; then read -r from rmid txt < "$G/msg"; rm -f "$G/msg"
       jq -nc --argjson f "$from" --argjson r "$rmid" --arg t "$txt" '{ok: true, result: [{update_id: 9, message: {message_id: 99, from: {id: $f}, chat: {id: $f}, text: $t, reply_to_message: {message_id: $r}}}]}'
     elif [[ -f "$G/cb" ]]; then read -r from opt < "$G/cb"; rm -f "$G/cb"
-      n="$(basename "$(ls "$G"/st/pending/*.json 2>/dev/null | head -1)" .json)"
+      n="$(cat "$G/nonce" 2>/dev/null)"; rm -f "$G/nonce"   # a given code ($G/nonce), or the first one pending
+      [[ -n "$n" ]] || n="$(basename "$(ls "$G"/st/pending/*.json 2>/dev/null | head -1)" .json)"
       printf '{"ok":true,"result":[{"update_id":5,"callback_query":{"id":"c1","from":{"id":%s},"message":{"chat":{"id":%s}},"data":"%s:%s"}}]}\n' "$from" "$from" "$n" "$opt"
     else echo '{"ok":true,"result":[]}'; fi ;;
   *) echo '{"ok":true,"result":true}' ;;
@@ -121,7 +122,38 @@ check "npm test (runs repo code) is not" jq -e 'select(.command == "npm test") |
 check "a pipe into a shell is not" jq -e 'select(.command == "ls -la | sh") | .dangerous == true' "$G"/st/outbox/*_c*.json
 check "the selftest passes (allow list, persistent and risky detection)" bash -c "[[ \$(HOME='$ROOT/files/home' bash '$W' selftest) == ok ]]"
 
-echo "5) kit release with a bad signature"
+echo "5) one code, one dialog (T1)"
+# Two dialogs with the same options and a different subject: an edit of a.ts and of b.ts, or two commands.
+# edit <file> [cursor on 1] [cursor on 2] [line above] [lines below]
+edit() { printf '%s\n──────────────────────────────\n Edit file\n %s\n+ a line of %s\n Do you want to make this edit to %s?\n %s1. Yes\n %s2. Yes, allow all edits during this session (shift+tab)\n   3. No, and tell Claude what to do differently (esc)\n%s' \
+  "${4:-}" "$1" "$1" "$1" "${2:-❯ }" "${3:-  }" "${5:-}" > "$G/screen"; }
+plain() { printf ' Bash command\n   %s\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n' "$1" > "$G/screen"; }
+code() { basename "$(ls "$G"/st/pending/*.json | head -1)" .json; }
+reset; edit a.ts; WS_TELEGRAM_PIN=4821 tg notify wait %1 "Claude needs your permission to use Edit"; WS_TELEGRAM_PIN=4821 tg service --once
+edit b.ts; echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once
+check "the code of an edit of a.ts does not approve an edit of b.ts with the same options" bash -c "! test -s '$G/keys' && grep -q 'screen changed' '$G/calls'"
+reset; plain "terraform apply -target=module.a"; WS_TELEGRAM_PIN=4821 tg notify wait %1 "perm"; WS_TELEGRAM_PIN=4821 tg service --once
+echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once
+plain "terraform apply -target=module.b"; echo "42 7 4821" > "$G/msg"; WS_TELEGRAM_PIN=4821 tg service --once
+check "the right PIN for command A sends nothing while command B (same options) is on screen" bash -c "! test -s '$G/keys' && grep -q 'screen changed' '$G/calls'"
+reset; edit a.ts; WS_TELEGRAM_PIN=4821 tg notify wait %1 "perm"; WS_TELEGRAM_PIN=4821 tg service --once; A="$(code)"
+edit b.ts; WS_TELEGRAM_PIN=4821 tg notify wait %1 "perm"
+check "a new dialog in the tab drops the codes of the earlier one" not test -f "$G/st/pending/$A.json"
+WS_TELEGRAM_PIN=4821 tg service --once; echo "$A" > "$G/nonce"; echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once
+check "  and its button sends nothing" bash -c "! test -s '$G/keys' && grep -q 'replaced by a newer dialog' '$G/calls'"
+reset; plain "terraform apply"; WS_TELEGRAM_PIN=4821 tg notify wait %1 "perm"; WS_TELEGRAM_PIN=4821 tg service --once
+echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once; plain "terraform destroy"; WS_TELEGRAM_PIN=4821 tg notify wait %1 "perm"
+check "  and its pending approval PIN request" not test -f "$G/st/to-run/7.json"
+mkdir -p "$G/st/pending"; echo '{"pane":"%2","hash":"x","options":[],"mid":"8","expires":9999999999}' > "$G/st/pending/0123456789.json"
+WS_TELEGRAM_PIN=4821 tg notify wait %1 "another dialog"
+check "  but not the codes of another tab" test -f "$G/st/pending/0123456789.json"
+reset; edit a.ts; WS_TELEGRAM_PIN=4821 tg notify wait %1 "perm"; WS_TELEGRAM_PIN=4821 tg service --once
+edit a.ts "  " "❯ " "older output above" $' Esc to cancel · Tab to amend\n status line 12:01\n'
+echo "42 1" > "$G/cb"; WS_TELEGRAM_PIN=4821 tg service --once
+check "the same dialog with the cursor moved, new output above its rule and a status line below still answers" grep -qx 1 "$G/keys"
+check "the dialog text spans from the top rule to the last option" bash -c "[[ \$(printf 'old\n────────────────────\n Bash command\n   rm x\n ❯ 1. Yes\n   2. No\n hint\n' | HOME='$ROOT/files/home' bash -c 'source <(sed -n \"/^dialog_text() {/,/^}/p\" \"$W\"); dialog_text' | paste -sd'|') == 'Bash command|rm x|1. Yes|2. No' ]]"
+
+echo "6) kit release with a bad signature"
 for c in ws-kit-update ws-restore-lite ws-telemetry ws-health cmd.exe; do printf '#!/bin/sh\nexit 0\n' > "$G/bin/$c"; done
 printf '#!/bin/sh\necho "Kit release v9.9.9 found, but the signature does not verify: not offered."\nexit 11\n' > "$G/bin/ws-kit-update"
 chmod 755 "$G/bin"/*; reset; printf 'alerts=on\nsummary_hour=99\nbudgets=off\nweekly_day=8\n' > "$G/cfg/settings"

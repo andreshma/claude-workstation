@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format is based on
   the exception is the same at every level. Only reads of exactly those files: the rest of the palace stays denied
   (B-02), and so do writes to them, links to other files and recursive commands on their folders. After updating:
   `bash install.sh`, and `bash install.sh --managed` again if you use the managed drop-in.
+### Security
+
+- **Telegram: a button answers only its own dialog (T1).** A button code used to be bound to the dialog's options
+  only, so the code of one edit or command could approve the next one with the same options in the same tab. The
+  code is now bound to the whole redacted dialog, command, file and diff included, and a new dialog in a tab drops
+  the button codes and approval PIN requests of its earlier ones (the old buttons answer "replaced by a newer
+  dialog").
 
 ### Fixed
 

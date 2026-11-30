@@ -27,8 +27,9 @@
 #   · Token only in the Windows Credential Manager (ws-secret); never in files or on curl's command line
 #     (it goes through a file descriptor).
 #   · Only buttons from YOUR chat are handled (id fixed at setup). Each notification carries a single-use code
-#     that expires in 10 min. Before sending the key the screen is read again: if the dialog changed, nothing
-#     is sent. There are only closed options (a number or Escape); never free text.
+#     that expires in 10 min and belongs to that one dialog: before sending the key the screen is read again and
+#     the whole dialog (command, file and diff included, redacted) must be the same, or nothing is sent; a new
+#     dialog in the tab drops the codes of its earlier ones. There are only closed options (a number or Escape).
 #   · The screen text is redacted (tokens, keys, passwords) before it leaves the PC.
 #   · ▶ Run asks for your PIN: the button runs nothing, you send the PIN (5 min, single use, deleted from the chat).
 #     With one PIN request pending a bare PIN is enough (a Reply to its messages or a new message); with several,
@@ -453,6 +454,53 @@ screen() { target "$1"; "${T_CMD[@]}" capture-pane -p -J -t "$T_TGT" -S -40 2>/d
 send_key() { target "$1"; "${T_CMD[@]}" send-keys -t "$T_TGT" "$2"; }
 fingerprint() { printf '%s|%s' "$1" "$2" | sha256sum | cut -c1-16; }
 
+#######################################
+# The whole permission dialog on screen, as one text for its fingerprint (T1): from the nearest top rule above the
+# last block of options (a line of ─ or ━, optionally opened by ╭ or ┌; a bottom ╰ or └ and a line inside a │ box
+# do not count) down to its last option, so the command, the file and the diff are in it. Without a rule, the 30
+# lines above the options. Box drawing, the ❯ cursor, blank lines and runs of spaces are dropped (moving the
+# cursor or redrawing the box does not change it); what is below the options (hints, the status line) is left out.
+# Input: screen text. Output: the dialog's lines (nothing if there are no options).
+#######################################
+dialog_text() {
+  awk '
+    function opt(s) { gsub(/│|┃/, " ", s); sub(/^[ \t]*(❯|>)?[ \t]*/, "", s); return s ~ /^[1-9]\.[ \t]/ }
+    function rule(s,  t) { t = s; gsub(/─|━|╭|╮|┌|┐|[ \t]/, "", t); return t == "" && index(s, "──────────") + index(s, "━━━━━━━━━━") > 0 }
+    { l[NR] = $0 }
+    END {
+      lo = 0; fo = 0
+      for (i = 1; i <= NR; i++) if (opt(l[i])) { s = l[i]; gsub(/│|┃/, " ", s); sub(/^[ \t]*(❯|>)?[ \t]*/, "", s); if (substr(s, 1, 1) == "1") fo = i; lo = i }
+      if (!fo) exit
+      top = fo - 30; if (top < 1) top = 1
+      for (i = fo - 1; i >= 1; i--) if (rule(l[i])) { top = i + 1; break }
+      for (i = top; i <= lo; i++) {
+        s = l[i]; gsub(/│|┃|❯|╭|╮|╰|╯|┌|┐|└|┘/, " ", s); gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
+        if (s != "") print s
+      }
+    }'
+}
+# dialog_hash <pane> <screen text> — the fingerprint of the redacted dialog (dialog_text): a button code is valid
+# only while that exact dialog, command or file included, is on screen.
+dialog_hash() { fingerprint "$1" "$(dialog_text <<<"$2" | redact)"; }
+
+#######################################
+# A new permission dialog in a tab (notify wait): the button codes and the approval PIN requests of that tab's
+# earlier dialogs are dropped, so a code sent for dialog A can never answer dialog B (T1). The buttons of the old
+# notification then answer "Already answered or expired". Arguments: pane.
+#######################################
+drop_pane_codes() {
+  local p="$1" f n=0
+  for f in "$ST"/pending/*.json; do
+    [[ -f "$f" ]] || continue
+    jq -e --arg p "$p" '.pane == $p and ((.type // "") == "") and ((.file // "") == "")' "$f" >/dev/null 2>&1 && { rm -f "$f"; n=$((n + 1)); }
+  done
+  for f in "$ST"/to-run/*.json; do
+    [[ -f "$f" ]] || continue
+    jq -e --arg p "$p" '.kind == "approve" and .j.pane == $p' "$f" >/dev/null 2>&1 && { rm -f "$f"; n=$((n + 1)); }
+  done
+  (( n == 0 )) || log_event codes_dropped "$p $n"
+}
+
 # Commands Claude asks you to run (max. 8, one line each; no heredoc and no continuation with \):
 #   · inline `! cmd`, "! cmd" lines and lines with ! inside code blocks
 #   · ```bash/sh/shell/zsh/console blocks: every command line (no comments; strips the prompt's "$ ")
@@ -662,6 +710,7 @@ notify() {
   else cls=info; fi
   dest="$(route "$cls")"
   if [[ "$dest" != now ]]; then   # nothing is sent now: one line for the digest, with no conversation text
+    [[ "$kind" == wait ]] && drop_pane_codes "$p"
     if [[ "$dest" == digest ]]; then
       if [[ "$kind" == wait ]]; then digest_add wait "$p" "⏸ waited for your approval: $(head -1 <<<"$body" | cut -c1-70)"
       elif [[ "$kind" == alert ]]; then digest_add alert "$p" "🔔 $(head -1 <<<"$body" | cut -c1-80)"   # tmux-watch's own text
@@ -691,8 +740,10 @@ notify() {
   # Same notification in the same pane within < 60 s: do not repeat.
   if [[ -f "$ST/recent/$h" ]] && (( $(date +%s) - $(stat -c %Y "$ST/recent/$h") < 60 )); then return 0; fi
   : > "$ST/recent/$h"
+  local dh; dh="$(fingerprint "$p" "")"
+  if [[ "$kind" == wait ]]; then drop_pane_codes "$p"; dh="$(dialog_hash "$p" "$scr")"; fi
   f="$ST/outbox/$(date +%s%N).json"
-  jq -nc --arg kind "$kind" --arg p "$p" --arg t "$text" --arg o "$ops" --arg h "$(fingerprint "$p" "$ops")" --argjson oq "$is_open" \
+  jq -nc --arg kind "$kind" --arg p "$p" --arg t "$text" --arg o "$ops" --arg h "$dh" --argjson oq "$is_open" \
      --argjson risky "$risky" --arg pre "$PERSISTENT_RE" \
      '{type: $kind, pane: $p, text: $t, hash: $h, open: $oq, risky: $risky,
        options: ($o | split("\n") | map(select(length > 0) | split("\t") | {n: .[0], t: .[1]}
@@ -1140,8 +1191,8 @@ check_alerts() {
     [[ -f "$f" ]] || continue; j="$(load_state "$f")"
     [[ -z "$(jq -r '.type // ""' <<<"$j")" && "$(jq -r '.file // ""' <<<"$j")" == "" ]] || continue
     created=$(( $(jq -r .expires <<<"$j") - EXPIRES )); (( now - created >= rmin * 60 )) || continue
-    p="$(jq -r .pane <<<"$j")"; ops="$(options <<<"$(screen "$p")")"
-    [[ "$(fingerprint "$p" "$ops")" == "$(jq -r .hash <<<"$j")" ]] || continue
+    p="$(jq -r .pane <<<"$j")"
+    [[ "$(dialog_hash "$p" "$(screen "$p")")" == "$(jq -r .hash <<<"$j")" ]] || continue
     alert_rl "remind-$(basename "$f" .json)" 100000 || continue
     tg sendMessage "$(jq -nc --arg c "$CHAT" --arg m "$(jq -r .mid <<<"$j")" --arg t "⏰ Still waiting for your decision, for $(( (now - created) / 60 )) min now." \
        '{chat_id: $c, text: $t, reply_parameters: {message_id: ($m | tonumber), allow_sending_without_reply: true}}')" >/dev/null
@@ -1293,7 +1344,7 @@ handle_button() {
   [[ -e "$STOPMARK" ]] && { answer_cb "$id" "Emergency stop is on: nothing is sent"; log_event command_blocked stop-all; return; }
   [[ "$data" =~ ^([0-9a-f]{10}):([1-9snxrkph]|esc|d[1-8])$ ]] || { answer_cb "$id" "Invalid button"; log_event invalid ""; return; }
   nonce="${BASH_REMATCH[1]}"; choice="${BASH_REMATCH[2]}"; pend="$ST/pending/$nonce.json"
-  [[ -f "$pend" ]] || { answer_cb "$id" "Already answered or expired"; return; }
+  [[ -f "$pend" ]] || { answer_cb "$id" "Already answered, expired or replaced by a newer dialog"; return; }
   local j; j="$(load_state "$pend")"
   if [[ "$(jq -r '.type // ""' <<<"$j")" == digest ]]; then   # 🔎 of a digest: read-only, may be pressed again
     if [[ "$choice" == d[1-8] ]] && (( $(date +%s) <= $(jq -r .expires <<<"$j") )); then
@@ -1334,8 +1385,7 @@ handle_button() {
     return
   fi
   [[ "$choice" =~ ^([1-9]|esc)$ ]] || { answer_cb "$id" "Invalid button"; return; }
-  ops="$(options <<<"$(screen "$p")")"
-  if [[ "$(fingerprint "$p" "$ops")" != "$(jq -r .hash <<<"$j")" ]]; then
+  if [[ "$(dialog_hash "$p" "$(screen "$p")")" != "$(jq -r .hash <<<"$j")" ]]; then
     answer_cb "$id" "The screen changed; I sent nothing"; close_msg "$(jq -r .mid <<<"$j")" "$(jq -r .text <<<"$j")" "↺ The screen changed; nothing was sent"
     log_event changed "$p"; return
   fi
@@ -1408,7 +1458,7 @@ approve_now() {
   if [[ -e "$STOPMARK" ]]; then   # the stop may have started while you typed the PIN
     outcome "⛔ Emergency stop is on: nothing was sent"; log_event command_blocked "$p stop-all"; return
   fi
-  if [[ "$(fingerprint "$p" "$(options <<<"$(screen "$p")")")" != "$(jq -r .hash <<<"$j")" ]]; then
+  if [[ "$(dialog_hash "$p" "$(screen "$p")")" != "$(jq -r .hash <<<"$j")" ]]; then
     outcome "↺ PIN accepted, but the screen changed: nothing was sent"; log_event changed "$p"; return
   fi
   send_key "$p" "$choice"
