@@ -421,7 +421,7 @@ mark_tab() {
 }
 
 tab() {
-  local n="" pane="" quiet=0 win path cur dir lvl cmd sp resume=1 a b pin
+  local n="" pane="" quiet=0 win path cur dir lvl cmd sp su resume=1 a b pin
   while (( $# )); do case "$1" in --quiet) quiet=1 ;; *) if [[ -z "$n" ]]; then n="$1"; else pane="$1"; fi ;; esac; shift; done
   need "$n"; wsp_exists "$n" || die "no profile «$n»: ws-profile list"
   pane="${pane:-$(tmux display -p '#{pane_id}')}"
@@ -449,6 +449,8 @@ tab() {
     [[ -n "$(tmux show -wqv -t "$win" @csolo_nosb)" ]] && sv=solo-unsandboxed
     sp="$(tmux-level --settings-file "$sv" 2>/dev/null)" || sp="$HOME/.config/claude-solo/settings.json"
     cmd="WS_LEVEL=solo claude-resume --permission-mode auto --settings '$sp'"
+    # The same expiry, enforced inside the session by ws-runtime-gate.sh (A10).
+    su="$(tmux show -wqv -t "$win" @csolo_until)"; [[ "$su" =~ ^[0-9]+$ ]] && cmd="WS_SOLO_UNTIL=$su $cmd"
   else
     lvl="$(tmux show -wqv -t "$win" @clevel)"; [[ "$lvl" == full || "$lvl" == bare ]] || lvl=normal
     cmd="$(tmux-level --command "$lvl" "$path" 2>/dev/null)" || cmd="claude-resume"

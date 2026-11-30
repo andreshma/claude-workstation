@@ -465,7 +465,7 @@ case "$level" in
   normal)   tmux set -wu -t "$win" @clevel \; set -wu -t "$win" @clevel_ico ;;
 esac
 # Solo mode is a different start: choosing a level leaves it, with its expiry and unsandboxed marks.
-for o in @csolo @csolo_until @csolo_nosb @csolo_net; do tmux set -wu -t "$win" "$o" 2>/dev/null || true; done
+for o in @csolo @csolo_until @csolo_nosb @csolo_net @csolo_expiring; do tmux set -wu -t "$win" "$o" 2>/dev/null || true; done
 if [[ -n "$agent" && "$agent" != none ]]; then tmux set -w -t "$win" @cagent "$agent"; else tmux set -wu -t "$win" @cagent 2>/dev/null || true; fi
 d="$(mkdir -p "$HOME/.local/share/ws-telemetry/levels" && echo "$HOME/.local/share/ws-telemetry/levels")"
 jq -nc --arg n "$level" --arg p "$(basename "$(tmux display -p -t "$pane" '#{pane_current_path}')")" \

@@ -23,6 +23,11 @@ All notable changes to this project are documented here. The format is based on
   process tree (`~/.local/lib/ws-level-state.sh`) and trust it over the environment. A `claude` typed by hand has no
   such state and keeps reading the environment, as before. The guard protects the folder. Run `install.sh` so the new
   library is in place.
+- Solo mode ends inside the session too (A10). The launch carries `WS_SOLO_UNTIL`, and after that time
+  `ws-runtime-gate.sh` holds every prompt and tool (except `/exit`) until the tab is back at normal, even if
+  tmux-watch is not running. tmux-watch no longer clears the expiry before restarting the tab: it retries every minute,
+  and `tmux-solo normal` clears the solo marks only once the restart worked. `ws-profile tab` keeps the expiry when it
+  restarts a solo tab with another profile; `tmux-solo new` starts through `claude-resume --new`.
 - The `explorer` and `architect` subagents are read-only for real (owner decision D7, AG-11). Before, they only lacked
   Edit, Write and NotebookEdit and kept Bash, every MCP tool and Agent. Now each one has an explicit tool list
   (`explorer`: Read, Grep, Glob, Bash; `architect`: the same plus WebFetch, WebSearch and Write), withholds every MCP

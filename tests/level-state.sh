@@ -11,6 +11,7 @@
 #   2) the guard: with the repository's WS_AGENT="" the identity checks still apply; without a state (a claude typed by
 #      hand) the environment counts, as before
 #   3) the MCP filter: the level and the profile come from the state, not from the repository's WS_LEVEL
+#   4) solo's expiry: after WS_SOLO_UNTIL ws-runtime-gate.sh holds every tool (not /exit), whatever the repository sets
 #
 # Usage: bash tests/level-state.sh      (exit 0 = all OK)
 set -uo pipefail
@@ -47,6 +48,9 @@ if ws_level_state; then echo "state level=\$WSL_LEVEL profile=\$WSL_PROFILE agen
 jq -nc '{tool_name:"Bash", tool_input:{command:"export AZURE_CONFIG_DIR=/tmp/other"}, cwd:"/tmp"}' | bash "$G" >/dev/null 2>&1
 echo "guard rc=\$?"
 python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import ws_mcp_policy as p; c = p.context(); print("mcp level=%s profile=%s" % (c["level"], c["profile"]))' "$H/.local/lib"
+RG="\$HOME/.claude/hooks/ws-runtime-gate.sh"
+jq -nc '{tool_name:"Bash", tool_input:{command:"ls"}, cwd:"/tmp", session_id:"s1"}' | bash "\$RG" >/dev/null 2>&1; echo "gate tool rc=\$?"
+jq -nc '{prompt:"/exit", cwd:"/tmp", session_id:"s1"}' | bash "\$RG" >/dev/null 2>&1; echo "gate exit rc=\$?"
 echo "pid=\$PPID"
 EOF
 export PROBE="$T/probe.sh" OUT="$T/out"
@@ -109,6 +113,21 @@ launch WS_LEVEL=full REPO_ENV="WS_LEVEL=bare WS_PROFILE=client-x"
 check "level and profile from the state: full and work, not the repository's bare and client-x" grep -qx 'mcp level=full profile=work' "$T/out"
 check "without a state the environment counts (as before)" \
   bash -c 'WS_LEVEL=solo WS_PROFILE=acme python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import ws_mcp_policy as p; c = p.context(); sys.exit(0 if (c[\"level\"], c[\"profile\"]) == (\"solo\", \"acme\") else 1)" "$1"' _ "$H/.local/lib"
+
+echo "== 4. solo's expiry inside the session (A10)"
+past=$(( $(date +%s) - 60 )) future=$(( $(date +%s) + 3600 ))
+launch WS_LEVEL=solo WS_SOLO_UNTIL=$past REPO_ENV="WS_SOLO_UNTIL=$future WS_LEVEL=normal"
+check "after WS_SOLO_UNTIL every tool is held, whatever the repository sets" grep -qx 'gate tool rc=2' "$T/out"
+check "…but /exit passes, so the return to normal can close Claude" grep -qx 'gate exit rc=0' "$T/out"
+check "…and the hold is in the audit log" bash -c 'grep -rhq "solo expired" "$1"' _ "$CLAUDE_AUDIT_DIR"
+launch WS_LEVEL=solo WS_SOLO_UNTIL=$future REPO_ENV="WS_SOLO_UNTIL=$past"
+check "before it, nothing is held (the repository's earlier WS_SOLO_UNTIL does not count)" grep -qx 'gate tool rc=0' "$T/out"
+launch WS_LEVEL=normal REPO_ENV="WS_SOLO_UNTIL=$past"
+check "a tab that is not solo is never held for it" grep -qx 'gate tool rc=0' "$T/out"
+check "without a state (a claude typed by hand) the environment's WS_SOLO_UNTIL counts" \
+  bash -c 'jq -nc "{tool_name:\"Bash\", tool_input:{command:\"ls\"}, cwd:\"/tmp\"}" | WS_SOLO_UNTIL=$2 bash "$1"; [[ $? == 2 ]]' _ "$HOME/.claude/hooks/ws-runtime-gate.sh" "$past"
+check "the usual case (no stop, no budget, no solo) starts no process before it exits" \
+  grep -qF '[[ -e "$STOP" || -e "$OVER" ]] || (( expired )) || { IFS= read -r -d' "$H/.claude/hooks/ws-runtime-gate.sh"
 
 echo
 echo "Result: $PASS ok · $FAIL failed"

@@ -12,7 +12,8 @@
 # Thresholds (tmux options, with their default value):
 #   @cwatch_remind 3 (min)   @cwatch_stall 10 (min)   @cburn_warn 5   @cburn_crit 15 (USD/h)
 #   @canomaly_n 5 (blocks)   @canomaly_min 10 (min)   @ws_watch_width 24 (columns the segment always takes)
-# Solo mode expiry (WS-AI-004): a tab whose @csolo_until has passed is returned to normal mode (tmux-solo normal).
+# Solo mode expiry (WS-AI-004): a tab whose @csolo_until has passed is returned to normal mode (tmux-solo normal),
+# again every minute until the restart works; the session itself is held after that time (ws-runtime-gate.sh, A10).
 # WS_WATCH_STATE and WS_WATCH_BURN override the state folders in /tmp (tests).
 # Usage: tmux-watch          output for the bar
 #      tmux-watch --goto     jumps to the first tab that is waiting or stalled
@@ -66,13 +67,16 @@ while IFS='|' read -r wid idx name pane main ts sub; do
   esac
 done < <(tmux list-windows -a -F '#{window_id}|#{window_index}|#{window_name}|#{pane_id}|#{@cmain}|#{@cts}|#{@csub}' 2>/dev/null)
 
-# Solo mode that expired: back to normal mode, once (the mark is cleared before tmux-solo runs).
-while IFS='|' read -r wid pane until name; do
+# Solo mode that expired: back to normal mode. The marks stay until tmux-solo's restart has worked (it clears them);
+# meanwhile ws-runtime-gate.sh holds the session (A10). @csolo_expiring keeps one attempt at a time and lets the next
+# one start a minute later, if the first did not get through (Claude did not close).
+while IFS='|' read -r wid pane until name tried; do
   [[ "$until" =~ ^[0-9]+$ ]] && (( now >= until )) || continue
-  tmux set -wu -t "$wid" @csolo_until 2>/dev/null
+  [[ "$tried" =~ ^[0-9]+$ ]] && (( now - tried < 60 )) && continue
+  tmux set -w -t "$wid" @csolo_expiring "$now" 2>/dev/null
   ( "$HOME/.local/bin/tmux-solo" normal "$pane" >/dev/null 2>&1 & )
-  alert "solo-$wid" 60 "$pane" "Claude · ${name#🤖}" "Solo mode expired: the tab went back to normal mode (same conversation)"
-done < <(tmux list-windows -a -f '#{@csolo}' -F '#{window_id}|#{pane_id}|#{@csolo_until}|#{window_name}' 2>/dev/null)
+  alert "solo-$wid" 60 "$pane" "Claude · ${name#🤖}" "Solo mode expired: returning the tab to normal mode (same conversation)"
+done < <(tmux list-windows -a -f '#{@csolo}' -F '#{window_id}|#{pane_id}|#{@csolo_until}|#{window_name}|#{@csolo_expiring}' 2>/dev/null)
 
 # Anomalies (WS-AI-030): ws-anomaly runs in the background at most once a minute; the bar shows its last answer.
 anom=()

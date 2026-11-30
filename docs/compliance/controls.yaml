@@ -191,7 +191,10 @@ controls:
   - 'files/home/.local/bin/tmux-solo:44-55 (network tools: 1 h by default, 4 h at most, never with --unsandboxed)'
   - files/home/.local/bin/tmux-solo:60-67 (marks @csolo_until and @csolo_net; audit events solo-on, solo-network-tools,
     solo-unsandboxed)
-  - files/home/.local/bin/tmux-watch:15,69-75 (returns an expired solo tab to normal)
+  - files/home/.local/bin/tmux-watch:15-16,70-80 (returns an expired solo tab to normal, again every minute until the
+    restart works; the expiry is not cleared before)
+  - 'files/home/.claude/hooks/ws-runtime-gate.sh:25-48 (A10: after WS_SOLO_UNTIL, read from the tab''s level state, every
+    prompt and tool is held except /exit, even without tmux-watch)'
   - files/home/.local/bin/ws-audit:609-632 (fails when solo.json excludes a command or solo-net.json excludes one
     without its ask rule)
   - files/home/.local/bin/ws-telegram:808-816 (nothing is offered or run from Telegram in a solo or bare tab)
@@ -201,11 +204,12 @@ controls:
   check:
   - bash tests/solo-sandbox.sh
   - bash tests/level-permissions.sh
+  - bash tests/level-state.sh
   - 'live: ws-test'
   gap: 'Residual: WebFetch to the five documentation domains and MCP servers (the jailed ones with --net) keep their own
     egress in solo; --unsandboxed and --with-network-tools remain as audited, time-boxed exceptions; a repository''s
-    .claude settings can add excluded commands (reported by ws-audit, not blocked); the expiry needs tmux-watch
-    running.'
+    .claude settings can add excluded commands (reported by ws-audit, not blocked); after the expiry the session is
+    held, but returning the tab to normal still needs tmux-watch or the owner.'
   risk: 'medium: likelihood low (no credentialed network tool runs without a human in solo; an injection must get past
     the sandbox or an ask prompt); impact high (solo works unattended).'
   remediation: Keep the residual under the quarterly review; block repository-added excluded commands in solo if

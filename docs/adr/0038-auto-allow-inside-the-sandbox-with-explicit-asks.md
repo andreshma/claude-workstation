@@ -72,6 +72,27 @@ the allow list lets through elsewhere, ask in solo (A19).
 - Neutral: a repository can still set `autoAllowBashIfSandboxed` (the docs say that key and deny entries still apply
   from a repository under an admin-required sandbox); turning it on adds nothing now, turning it off only adds prompts.
 
+## Related decision: the level comes from a state file, and solo ends inside the session (A8, A10)
+
+With fewer prompts, more rests on the hooks knowing the tab's real level, identity and solo expiry. A repository's
+`.claude/settings.json` can set `WS_LEVEL`, `WS_PROFILE`, `WS_AGENT` or `WS_SOLO_UNTIL` through its `env` block, and
+Claude Code hands it to every hook and MCP server (A8); solo's expiry only worked if tmux-watch ran and the restart
+succeeded (A10).
+
+- Considered: a pre-flight in `claude-resume` that refuses a repository whose `env` block names those keys (the
+  review's proposal). It blocks legitimate `env` blocks and still trusts a variable afterwards.
+- Chosen: `claude-resume`, which every kit launcher runs, calls `tmux-level --mark-state`, which writes
+  `~/.local/state/ws-level/<pid of claude-resume>` (0600, folder 0700) from the environment the tab's shell gave it,
+  with the pane and the process start time. It refuses from inside Claude (`CLAUDECODE`) or when its caller is not
+  `claude-resume`. `claude-resume` then becomes Claude or waits for it. The guard (`WS_AGENT`, `WS_PROFILE`), the MCP
+  filter (level, profile) and `ws-runtime-gate.sh` (solo expiry) walk up their process tree to the first ancestor with
+  a file whose start time matches, and fall back to the environment when there is none (a `claude` typed by hand).
+  The guard protects the folder.
+- Solo: the launch carries `WS_SOLO_UNTIL=<epoch>`; after it `ws-runtime-gate.sh` holds every prompt and tool except
+  `/exit`. tmux-watch marks its attempt (`@csolo_expiring`) instead of clearing the expiry, and tries again a minute
+  later; `tmux-solo normal` clears the solo marks only after the restart worked.
+- Cost: a few reads of `/proc` per hook call, no process started.
+
 ## Revisit
 
 When Claude Code ships per-level permission profiles, or a sandbox-aware ask that can name subcommands.
