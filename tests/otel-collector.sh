@@ -59,6 +59,12 @@ EOF
 for s in "${SAMPLES[@]}"; do
   check "the collector masks «${s:0:12}…» too" bash -c "$(declare -f otel_redact); ROOT='$ROOT'"'; o="$(otel_redact "$1")"; [[ "$o" == *"[SECRET]"* && "$o" != *"$1"* ]]' _ "$s"
 done
+# Not secrets, in both (the prompt screen's false positives): references, masked values, permission and boolean words.
+for s in 'id-token: write' 'contents: read' 'token: write-all' 'token: true' 'secret: false' 'password=$DB_PASS' \
+         'api_key: ${{ secrets.API_KEY }}' 'token: "${{ github.token }}"' 'token: ***' 'token: `write`'; do
+  check "ws-redact keeps «$s»" bash -c '[[ "$(printf "%s\n" "$1" | bash "$2")" == "$1" ]]' _ "$s" "$ROOT/files/home/.local/bin/ws-redact"
+  check "the collector keeps «$s» too" bash -c "$(declare -f otel_redact); ROOT='$ROOT'"'; [[ "$(otel_redact "$1")" == "$1" ]]' _ "$s"
+done
 check "pattern sync: the collector keeps one pattern per ws-redact rule, plus its three extras" python3 -I - "$ROOT/files/home/.local/bin/ws-otel" "${#SAMPLES[@]}" <<'EOF'
 import importlib.machinery, importlib.util, sys
 loader = importlib.machinery.SourceFileLoader("ws_otel", sys.argv[1]); spec = importlib.util.spec_from_loader("ws_otel", loader)

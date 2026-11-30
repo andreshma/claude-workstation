@@ -294,6 +294,13 @@ All notable changes to this project are documented here. The format is based on
 - Settings (A16): the deny rule on `core.hooksPath` also blocked the read-only `git config --get core.hooksPath`. It
   now names only the write forms (a value after the key, and `--unset`/`unset`), in `settings.json` and in the managed
   template; the guard already let the reads through.
+- Prompt secret screen and `ws-redact` (false positives): a GitHub Actions permission such as `id-token: write`
+  quoted in backticks, `token: write-all`, `secret: [REDACTED]`, an empty `api_key=` in a markdown table, and
+  hand-back reports that describe the patterns in words (X-01: `://user:password@`, `?sig=<signature>`) were blocked
+  as secrets. `ws-redact` and the OTel collector now keep, for a known key, a reference (`$VAR`, `${{ … }}`), `***`
+  and a permission or boolean word, in sync; the screen also treats backticks as quotes and placeholder URL passwords
+  and signatures as mentions. Every pattern family still blocks (positive tests per family in
+  `tests/hooks-prompt-screen.sh`; parity of the negative cases in `tests/otel-collector.sh`).
 
 ## [4.1.0] - 2026-11-30
 

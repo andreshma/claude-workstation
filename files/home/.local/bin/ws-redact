@@ -6,11 +6,17 @@
 # Masks: GitHub, Slack, OpenAI/Anthropic (sk-…) and AWS (AKIA…) tokens, JWTs, Azure AD client secrets
 # (…8Q~…), "Bearer …", SAS signatures (sig=…), passwords in URLs (://user:password@), values of known keys
 # (password, secret, token, api_key, AccountKey, client_secret… = value) and private key blocks.
+# Not a secret, so a known key keeps its value (the same exclusions as ws-otel's collector): a reference ($VAR, ${VAR},
+# ${{ … }}), an already masked value (***) and a permission or boolean word (read, write, none, read-all, write-all,
+# true, false, yes, no, null), as in a GitHub Actions «id-token: write». The first sed marks those with \x01 between
+# the key and its separator, so the key=value rule does not see them; the last one removes the mark.
 # It is not infallible: it is a safety net, not a replacement for not printing secrets.
 # Usage: command | ws-redact
 set -uo pipefail
 export LC_ALL=C.UTF-8
-sed -E \
+KEYS='password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey|connectionstring'
+NOT_SECRET='\$\{|\$[A-Za-z_][A-Za-z0-9_]*(["'\''`[:space:];,&|)}]|$)|\*\*\*|(read-all|write-all|read|write|none|true|false|yes|no|null)(["'\''`[:space:];,&|)]|$)'
+sed -E "s/((${KEYS})[\"'\`]?[[:space:]]*)([:=][[:space:]]*[\"'\`]?)(${NOT_SECRET})/\\1\\x01\\3\\4/Ig" | sed -E \
   -e '/-----BEGIN [A-Z ]*PRIVATE[ ]KEY-----/,/-----END [A-Z ]*PRIVATE[ ]KEY-----/c\[private key redacted]' \
   -e 's/\b(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}/\1_***/g' \
   -e 's/\bxox[abprs]-[A-Za-z0-9-]{10,}/xox-***/g' \
@@ -21,4 +27,4 @@ sed -E \
   -e 's/(Bearer|Basic)[[:space:]]+[A-Za-z0-9._~+\/=-]{8,}/\1 ***/Ig' \
   -e 's/([?&]sig=)[^&[:space:]"]+/\1***/Ig' \
   -e 's#(://[^/:@[:space:]]+:)[^@[:space:]/]+@#\1***@#g' \
-  -e 's/((password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey|connectionstring)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?)[^"'\''[:space:];,&]+/\1***/Ig'
+  -e 's/((password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey|connectionstring)["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']?)[^"'\''[:space:];,&]+/\1***/Ig' | sed 's/\x01//g'

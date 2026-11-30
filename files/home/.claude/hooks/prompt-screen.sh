@@ -5,8 +5,11 @@
 # passwords in URLs, key=value secrets, private keys); if redaction changes it, the prompt is blocked and you see
 # which line, already redacted. The prompt text is left out of the block message.
 # Not counted as secrets (they are how people talk about code): a key=value whose value is a reference or a
-# placeholder ($VAR, ${…}, <…>, {{…}}, %…%, os.environ…, process.env…, ***, xxx, changeme…), a plain word of up to
-# 24 letters, or a value under 4 characters; and «Basic»/«Bearer» followed by an ordinary word.
+# placeholder ($VAR, ${…}, ${{ … }}, <…>, {{…}}, [REDACTED], %…%, os.environ…, process.env…, ***, xxx, changeme…,
+# an empty quote), a word of up to 24 letters or two joined by a hyphen (write-all), or a value under 4 characters,
+# quoted or not (", ' or a markdown backtick); «Basic»/«Bearer» followed by an ordinary word; a placeholder password
+# in a URL (://user:password@) or SAS signature (?sig=<signature>). ws-redact itself keeps references, *** and
+# permission or boolean words (GitHub Actions' «id-token: write»).
 # To send it anyway, start the prompt with #allow-secret: it passes and the audit log records that you did (never
 # the prompt itself).
 # Observing on failure: without jq or ws-redact it lets every prompt through and warns once per session.
@@ -37,10 +40,14 @@ fi
 
 # Neutralise what only looks like a secret, then compare the redacted text with the input.
 KEYS='password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey|connectionstring'
+Q="[\"'\`]"   # a quote around the value: ", ' or a markdown backtick
 norm="$(sed -E \
-  -e "s/(${KEYS})([\"']?[[:space:]]*)[:=]([[:space:]]*[\"']?)(\\\$|<|\\{|%|\\*\\*\\*|os\\.|process\\.|env\\b|getenv|secrets\\.|vault|xxx|changeme|example|placeholder|your[_-]|\\.\\.\\.)/\\1\\2 is \\3\\4/Ig" \
-  -e "s/(${KEYS})([\"']?[[:space:]]*)[:=]([[:space:]]*[\"']?)([A-Za-z]{1,24}|[^[:space:]\"';,&]{1,3})([\"'[:space:];,&.)]|$)/\\1\\2 is \\3\\4\\5/Ig" \
-  -e 's/(Bearer|Basic)([[:space:]]+[A-Za-z]+)([^A-Za-z0-9._~+\/=-]|$)/\1 word\3/Ig' <<<"$prompt")"
+  -e "s/(${KEYS})(${Q}?[[:space:]]*)[:=]([[:space:]]*${Q}?)(\\\$|<|\\{|\\[|%|\\*\\*\\*|os\\.|process\\.|env\\b|getenv|secrets\\.|vault|xxx|changeme|example|placeholder|your[_-]|\\.\\.\\.|…)/\\1\\2 is \\3\\4/Ig" \
+  -e "s/(${KEYS})(${Q}?[[:space:]]*)[:=]([[:space:]]*${Q}?)([A-Za-z]{1,24}(-[A-Za-z]{1,24})?|[^[:space:]\"'\`;,&]{1,3})([]\"'\`[:space:];,&.)|}>]|$)/\\1\\2 is \\3\\4\\6/Ig" \
+  -e "s/(${KEYS})(${Q}?[[:space:]]*)[:=]([[:space:]]*)(${Q})([[:space:];,|)]|$)/\\1\\2 is \\3\\4\\5/Ig" \
+  -e 's/(Bearer|Basic)([[:space:]]+[A-Za-z]+)([^A-Za-z0-9._~+\/=-]|$)/\1 word\3/Ig' \
+  -e 's#(://[^/:@[:space:]]+):([A-Za-z]{1,24}|<[^>]*>|\*\*\*|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)@#\1 : \2 @#g' \
+  -e 's/([?&]sig=)(<[^>]*>|\.\.\.|…|\*\*\*|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|[A-Za-z]{1,24})([^A-Za-z0-9%+\/=]|$)/\1 \2\3/Ig' <<<"$prompt")"
 red="$("$REDACT" <<<"$norm" 2>/dev/null)" || exit 0
 [[ "$red" == "$norm" ]] && exit 0
 

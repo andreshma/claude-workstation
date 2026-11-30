@@ -63,6 +63,10 @@ KEEP_ALL = env("WS_OTEL_CONTENT", "WS_OTEL_CONTENIDO", "1") != "0"
 # the same sample per rule and fails when ws-redact gains a rule this list lacks. The last three are the collector's
 # own extras. Each pattern keeps what precedes the secret in group 1. (Built in pieces so the kit's secret scanners do
 # not mistake this file for a leak.)
+# A known key keeps a value that is not a secret, as in ws-redact: a reference ($VAR, ${VAR}, ${{ … }}), an already
+# masked value (***) or a permission or boolean word (GitHub Actions' «id-token: write»).
+NOT_SECRET = (r"(?![\"'`]?(?:\$\{|\$[A-Za-z_][A-Za-z0-9_]*(?:[\"'`\s;,&|)}]|$)|\*\*\*"
+              r"|(?i:read-all|write-all|read|write|none|true|false|yes|no|null)(?:[\"'`\s;,&|)]|$)))")
 SECRET_PATTERNS = [
     r"-----BEGIN [A-Z ]*" + "PRIV" + r"ATE KEY-----[\s\S]*?(?:-----END [A-Z ]*" + "PRIV" + r"ATE KEY-----|\Z)",
     r"\b((?:ghp|gho|ghu|ghs|ghr|github_pat)_)[A-Za-z0-9_]{20,}",
@@ -75,7 +79,7 @@ SECRET_PATTERNS = [
     r"((?i:[?&]sig=))[^&\s\"]+",
     r"(://[^/:@\s]+:)[^@\s/]+(?=@)",
     (r"((?i:password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
-     r"|connectionstring)[\"']?\s*[:=]\s*[\"']?)[^\"'\s;,&]+"),
+     r"|connectionstring)[\"']?\s*[:=]\s*[\"']?)" + NOT_SECRET + r"[^\"'\s;,&]+"),
     r"AIza[0-9A-Za-z_-]{30,}", r"\b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b", r"(AccountKey=)[A-Za-z0-9+/=]{20,}",
 ]
 SECRETS = re.compile("|".join(f"(?:{p})" for p in SECRET_PATTERNS))
