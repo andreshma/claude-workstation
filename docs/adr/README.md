@@ -46,6 +46,7 @@ comments and the changelog refer to a record as `ADR-0NN` (for example `ADR-013`
 | [0039](0039-claude-code-stable-channel-and-signed-manifest.md) | Claude Code updates from the stable channel and is checked against its signed manifest | Accepted |
 | [0037](0037-per-tab-isolation-at-use-time.md) | Per-tab isolation at use time: credentials, pins, fence and Anthropic traffic per profile | Accepted |
 | [0038](0038-auto-allow-inside-the-sandbox-with-explicit-asks.md) | Auto-allow inside the sandbox at normal and full, with explicit asks | Accepted |
+| [0036](0036-keyed-audit-anchors-and-jailed-pre-push-scanners.md) | Keyed audit anchors (HMAC key in Windows Credential Manager), and pre-push scanners in a jail | Accepted |
 
 Records 0001 to 0007 are not in this repository. Its history mentions 0001 to 0006 only as part of a design
 document that was never part of it, and nothing mentions 0007; the code, the changelog and the other documents do not

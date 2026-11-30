@@ -331,6 +331,16 @@ All notable changes to this project are documented here. The format is based on
   plugins), never the repository's. Where bubblewrap cannot run, the scanner still gets the kit's config, an empty
   HOME and a folder outside the repository, and the gate says so. osv-scanner (needs the network, runs no repository
   code) and gitleaks are unchanged.
+- Audit log (T7, T8, ADR 0036): a process outside the sandbox could rewrite the chain unnoticed (delete the
+  unanchored tail, edit a line and recompute `prev` and the anchor, strip `prev`, delete every day file), and the
+  anchor path came from `.winhome`, inside the audit folder. Now each anchor carries an HMAC keyed by
+  `ws/audit-anchor` in Windows Credential Manager (`ws-secret hmac`, made on first use; the key never reaches Linux,
+  argv or a file), chained to the anchor before it; anchors are written on start, end, a new day and every 50 lines
+  or 15 minutes, in the background; the path comes from `~/.config/ws-audit/audit.conf` (protected by the guard and
+  the deny rules). `ws-audit --verify-log` fails on a forged, dropped or hand-added anchor, a missing or redirected
+  anchor file, anchors without logs, a day file deleted within the retention, and `prev` stripped. Opt-in, off by
+  default: `offsite=telegram` sends the daily head to your Telegram chat. `tests/audit-chain.sh` has one test per
+  tamper case.
 
 ### Added
 

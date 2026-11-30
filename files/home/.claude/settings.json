@@ -203,6 +203,7 @@
       "Edit(/@WINHOME@/ws-telemetry/audit-anchors.txt)",
       "Edit(~/.config/ws-kit/**)",
       "Edit(~/.config/ws-gate/**)",
+      "Edit(~/.config/ws-audit/**)",
       "Edit(~/.local/share/ws-kit/**)",
       "Edit(~/.local/lib/ws-npm/**)",
       "Edit(~/.config/agent-browser/**)",

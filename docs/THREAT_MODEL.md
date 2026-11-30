@@ -389,10 +389,16 @@ Residual:
   audit log also keeps the URL without its query string, the first 200 characters of a search query and the first
   500 of the redacted MCP input; for MemPalace tools only the sha256 of the input.
 - **The audit log is tamper-evident** ([ADR 0017](adr/0017-defence-in-depth-for-agent-configuration.md), WS-SEC-011):
-  every line carries `prev`, the sha256 of the line before it (across day files too); on session end the day's head
-  hash is appended to `%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the Linux home; writers take a lock.
-  `ws-audit --verify-log` recomputes the chain and compares the anchors, and the Security pillar of `ws-audit` fails on
-  a break. Retention is 395 days. A copy of the anchors travels with the light backup.
+  every line carries `prev`, the sha256 of the line before it (across day files too); the day's head hash is
+  anchored in `%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the Linux home, on start, on end, on a new day
+  and every 50 lines or 15 minutes, each anchor with an HMAC keyed in Windows Credential Manager ([ADR
+  0036](adr/0036-keyed-audit-anchors-and-jailed-pre-push-scanners.md)); the anchor path comes from
+  `~/.config/ws-audit/audit.conf`, never from the audit folder; writers take a lock. `ws-audit --verify-log`
+  recomputes the chain and checks the anchors and their MACs, and fails when the anchors or the day files are gone,
+  redirected or stripped of `prev`; the Security pillar of `ws-audit` fails on a break. Residual: a process running as
+  you outside the sandbox can call the same HMAC (it reaches Windows as you) and can truncate the newest unanchored
+  lines; `offsite=telegram` in that config (off by default) sends the daily head off the machine. Retention is 395
+  days. A copy of the anchors travels with the light backup.
 - **The OpenTelemetry collector** ([ADR 0014](adr/0014-local-opentelemetry-collector.md)) is a deliberate exception: it
   stores everything Claude Code emits, including the text of prompts and responses and tool parameters and content.
   Mitigations: it binds `127.0.0.1` only; the directory is 0700 and files 0600; values that match secret patterns are

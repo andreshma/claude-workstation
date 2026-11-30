@@ -1727,13 +1727,17 @@ controls:
   - CSA-AICM:LOG-02
   status: partial
   evidence:
-  - files/home/.claude/hooks/audit.sh:8-12,51-62 (each entry carries prev, the sha256 of the line before it; first line
-    of a day links to the previous day; writers take a lock)
-  - files/home/.claude/hooks/audit.sh:63-75 (on session end the head hash goes to an anchor file on the Windows side)
+  - 'files/home/.claude/hooks/audit.sh:8-22,31-87,135-145 (T7, ADR 0036: the head is anchored on start, end, a new day
+    and every 50 lines or 15 minutes, each anchor with an HMAC keyed in Windows Credential Manager through
+    ws-secret hmac, chained to the anchor before; T8: the path comes from ~/.config/ws-audit/audit.conf, never the
+    audit folder; offsite=telegram sends the daily head off the machine, off by default)'
+  - files/home/.local/bin/ws-secret (hmac NAME [--create]: the key never leaves Windows; the lines come on stdin)
   - files/home/.claude/hooks/audit.sh:13,23 (395-day retention)
-  - 'files/home/.local/bin/ws-audit:623-697 (ws-audit --verify-log: chain and anchors, reports and never repairs)'
-  - files/home/.local/bin/ws-audit:711-714 (the Security pillar fails on a broken chain)
-  - 'files/home/.local/bin/ws-telegram:64-87 (approvals, denials, PIN checks, refusals and ▶ Run commands go to the same
+  - 'files/home/.local/bin/ws-audit:716-873 (ws-audit --verify-log: chain, anchors and their MACs; fails on a forged,
+    dropped or hand-added anchor, a missing or redirected anchor file, anchors without logs, stripped prev; reports and
+    never repairs)'
+  - files/home/.local/bin/ws-audit:886-890 (the Security pillar fails on a broken chain)
+  - 'files/home/.local/bin/ws-telegram:60-83 (approvals, denials, PIN checks, refusals and ▶ Run commands go to the same
     chain through audit.sh as «telegram» events: metadata only, the command redacted by audit.sh, never message text)'
   - files/home/.local/bin/ws-backup-lite:128-135 (a copy of the anchors travels with the light backup, and so off the machine
     with ws-backup-cloud)

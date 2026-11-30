@@ -1000,9 +1000,12 @@ tmux-claude-restart --all
 ### Verifying the audit log
 
 `audit.sh` chains every line of `~/.claude/audit/YYYY-MM-DD.jsonl` to the previous one with sha256 (the first line
-of a day points to the last line of the day before), and on every session end appends the day's head hash to
-`%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the agent's sandbox, so rewriting a whole chain shows too. The
-log keeps 395 days.
+of a day points to the last line of the day before), and anchors the day's head hash in
+`%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the agent's sandbox, on start, on end, on a new day and every
+50 lines or 15 minutes. Each anchor carries an HMAC keyed by `ws/audit-anchor` in Windows Credential Manager (made on
+first use; ADR 0036), so rewriting a whole chain and its anchors shows too. The anchor path is in
+`~/.config/ws-audit/audit.conf` (`anchors=…`, written on first use); `offsite=telegram` there sends the previous
+day's head to your Telegram chat once a day (off by default: it leaves the machine). The log keeps 395 days.
 
 ```bash
 ws-audit --verify-log              # checks ~/.claude/audit against the anchors; exit 1 on any break
@@ -1010,8 +1013,10 @@ ws-audit --verify-log <folder>     # checks a copy (for example one taken during
 ```
 
 - **Exit 0:** no line was edited, deleted or reordered. Lines written before the chain started (an installation
-  older than this version) are accepted only before the first chained line. Run it once after upgrading: the anchors
-  file appears after the first session end.
+  older than this version) are accepted only before the first chained line and the first anchored day. Anchors
+  written before 4.2 have no MAC and are accepted before the first keyed one. Run it from a plain WSL shell: the MACs
+  are checked with `ws-secret hmac`, which needs Windows (inside Claude's sandbox it reports that it could not check
+  them). `mac=unavailable` anchors (Windows unreachable when they were written) are noted, not failed.
 - **Exit 1:** the output names each break (file and line). It reports and never repairs. Copy `~/.claude/audit/` and
   the anchors file to a 0700 folder outside the kit before anything else, then follow the incident playbooks.
 - `ws-audit` itself fails its Security pillar when the chain is broken.
