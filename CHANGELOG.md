@@ -118,6 +118,10 @@ All notable changes to this project are documented here. The format is based on
   provenance, `gh attestation verify`), and are published only then; a published release is never changed again
   (`--clobber` is gone). The runbook says how to turn on immutable releases. OpenSSF Scorecard runs weekly and on
   pushes to main, with its SARIF in code scanning.
+- `ws-mcp-jail` forbids nested user namespaces (`--unshare-user --disable-userns`): a jailed MCP server can no longer
+  `unshare -U` to regain capabilities and reach the kernel interfaces they open. `--probe` exits 2, and the server is
+  not started (exit 125, fail closed), with a bubblewrap older than 0.8 (Ubuntu 22.04 ships 0.6); `ws-audit` says so.
+
 ### Changed
 
 - Compliance frameworks brought up to date (D-14): MITRE ATLAS release 2026.11 is recorded (the nine technique ids the
@@ -126,9 +130,6 @@ All notable changes to this project are documented here. The format is based on
   `ISO27001` (ISO/IEC 27001:2022 with Amd 1:2024, fifteen Annex A controls) and `CSA-AICM` (CSA AI Controls Matrix
   v1.1, three controls inherited from the Cloud Controls Matrix). The monthly `framework_currency.py` check now also
   alerts when MITRE ATLAS tags a newer release than the one recorded.
-- `ws-mcp-jail` forbids nested user namespaces (`--unshare-user --disable-userns`): a jailed MCP server can no longer
-  `unshare -U` to regain capabilities and reach the kernel interfaces they open. `--probe` exits 2, and the server is
-  not started (exit 125, fail closed), with a bubblewrap older than 0.8 (Ubuntu 22.04 ships 0.6); `ws-audit` says so.
 
 ### Fixed
 
