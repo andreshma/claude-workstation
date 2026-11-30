@@ -127,6 +127,12 @@ All notable changes to this project are documented here. The format is based on
   masks a JSON field named as a secret whole. With `WS_OTEL_CONTENT=0` the labels it keeps are masked too.
   `OTEL_LOG_TOOL_CONTENT` is off in `settings.json`: the collector dropped tool output anyway. Restart Claude in every
   tab and the collector (`ws-otel stop; ws-otel start`); what is already on disk is not rewritten.
+- The Azure MCP server starts read-only ([ADR 0034](docs/adr/0034-azure-mcp-read-only-by-default.md)): `azmcp server
+  start --read-only` (the flag of the pinned 4.0.0-beta.9), so it lists, reads, advises and prices but refuses every
+  write, whatever prompt is approved. `ws-settings azure-mcp write` (Menu → Settings → `m`, confirmed; refused inside
+  Claude, audited) lets it write, and `readonly` goes back; the choice is re-registered at once, kept for
+  `install.sh` in `~/.config/ws-mcp/overrides.json`, and applies from the server's next start (`/mcp` → Reconnect).
+  Run `bash install.sh --mcp-refresh` to re-register it, and reinstall the managed MCP allow list if you use it.
 
 ## [4.0.0] - 2026-11-26
 

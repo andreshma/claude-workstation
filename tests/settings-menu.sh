@@ -134,6 +134,29 @@ check "keepalive off: re-registered without the keepalive" grep -q 'mcp add-json
 check "…and remembered for install.sh" jq -e '.recall.keepalive == false' "$HOME/.config/ws-mcp/overrides.json"
 check "install.sh applies the owner's keepalive choice" grep -q 'overrides.json' "$ROOT/install.sh"
 check "keepalive of an unknown server is refused" bash -c "! '$S' keepalive nothere on"
+# The Azure MCP read-only by default (ADR-034), and the owner's switch.
+check "azure starts with --read-only in mcp-servers.json" jq -e '.azure.args == ["server", "start", "--read-only"]' "$ROOT/files/mcp-servers.json"
+check "…and keeps it through the keepalive, filter and jail wrappers install.sh registers" bash -c \
+  "source '$ROOT/lib.sh'; mcp_want '$ROOT/files/mcp-servers.json' azure /home/u | jq -e '.command == \"/home/u/.local/bin/ws-mcp-keepalive\" and .args[-1] == \"--read-only\" and (.args | index(\"/home/u/.local/bin/ws-mcp-jail\"))'"
+AZ='{"type":"stdio","command":"/k","args":["--name","azure","--","/j","--","/x/azmcp","server","start","--read-only"]}'
+jq -n --argjson a "$AZ" '{mcpServers: {azure: $a}}' > "$HOME/.claude.json"
+check "the switch is refused inside Claude" bash -c "CLAUDECODE=1 '$S' azure-mcp write; [[ \$? == 2 ]]"
+check "…and so is a value that is not readonly or write" bash -c "'$S' azure-mcp maybe; [[ \$? == 2 ]]"
+check "show reads it from the registration: readonly" bash -c "'$S' show | grep -qE '^  azuremcp +readonly$'"
+: > "$T/claude.log"
+"$S" azure-mcp write >/dev/null
+check "write: re-registered without --read-only, the wrappers kept" \
+  grep -q 'mcp add-json azure {"type":"stdio","command":"/k","args":\["--name","azure","--","/j","--","/x/azmcp","server","start"\]} --scope user' "$T/claude.log"
+jq -n --argjson a "$(jq -c '.args -= ["--read-only"]' <<<"$AZ")" '{mcpServers: {azure: $a}}' > "$HOME/.claude.json"   # what the fake claude would have stored
+check "…remembered for install.sh, audited, and shown as write" bash -c \
+  "jq -e '.azure.readOnly == false' '$HOME/.config/ws-mcp/overrides.json' && grep -rqs 'azure-mcp write' '$T/audit' && '$S' show | grep -qE '^  azuremcp +write$'"
+: > "$T/claude.log"
+"$S" azure-mcp readonly >/dev/null
+check "readonly: re-registered with --read-only again (round trip)" \
+  bash -c "grep -q 'mcp add-json azure .*\"server\",\"start\",\"--read-only\"\\]} --scope user' '$T/claude.log' && jq -e '.azure.readOnly == true' '$HOME/.config/ws-mcp/overrides.json'"
+check "install.sh drops --read-only only when the owner chose write" bash -c "grep -q 'readOnly == false' '$ROOT/install.sh'"
+check "the Settings menu switches it (confirming before it allows writes)" \
+  grep -q "confirm-before -p .*Azure MCP write to Azure.*ws-settings azure-mcp write" "$M/menu-settings.tmux"
 printf '#!/bin/sh\nprintf "subscription 1111-prod-sub\\ncontext aks-prod\\n" > "$1"\n' > "$T/ed-ok"
 printf '#!/bin/sh\nprintf "this is not valid\\n" > "$1"\n' > "$T/ed-bad"
 chmod 755 "$T/ed-ok" "$T/ed-bad"
@@ -158,7 +181,7 @@ G="$ROOT/files/home/.claude/hooks/guard.sh"
 blocked() { jq -nc --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}, cwd: "/tmp"}' | bash "$G" >/dev/null 2>&1; [[ $? == 2 ]]; }
 passes() { jq -nc --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}, cwd: "/tmp"}' | bash "$G" >/dev/null 2>&1; }
 # shellcheck disable=SC2088  # the tilde is part of the command text the guard reads
-for c in "ws-settings level normal" "ws-settings window open" "ws-settings egress azure off" "ws-settings hard off" \
+for c in "ws-settings level normal" "ws-settings window open" "ws-settings egress azure off" "ws-settings hard off" "ws-settings azure-mcp write" \
          "ws-settings keepalive recall off" "ws-mcp-tools approve azure" "tmux-level default normal" "tmux-level bare %1" \
          "tmux-solo this %1" "ws-telegram toggle" "ws-telegram run no-pin" "ws-lang es" "ws-kit-update" \
          "ws-backup-cloud setup" "WS_LEVEL=full claude" "env WS_LEVEL=bare claude-resume" "~/.local/bin/ws-settings production"; do

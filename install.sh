@@ -128,10 +128,13 @@ cp -a "$KIT/files/." "$RENDER/"
 render_templates "$RENDER" "$WU" "$HOME" "$(id -un)"
 FILES="$RENDER/home"; MCP_FILE="$RENDER/mcp-servers.json"; MCP_LOCK="$RENDER/mcp-servers.lock.json"
 # The owner's per-server choices made from Menu → Settings (ADR-028): ~/.config/ws-mcp/overrides.json may only turn
-# the keepalive of a kit server off or on ({"<name>": {"keepalive": false}}); any other key is ignored.
+# the keepalive of a kit server off or on ({"<name>": {"keepalive": false}}) and drop the read-only flag of a kit
+# server that has one ({"azure": {"readOnly": false}}, ADR-034); any other key is ignored.
 if [[ -s "$HOME/.config/ws-mcp/overrides.json" ]] && jq -e 'type == "object"' "$HOME/.config/ws-mcp/overrides.json" >/dev/null 2>&1; then
   jq --slurpfile o "$HOME/.config/ws-mcp/overrides.json" 'reduce ($o[0] | to_entries[]) as $e (.;
-      if has($e.key) and ($e.value.keepalive | type) == "boolean" then .[$e.key].keepalive = $e.value.keepalive else . end)' \
+      if has($e.key) and ($e.value.keepalive | type) == "boolean" then .[$e.key].keepalive = $e.value.keepalive else . end
+      | if has($e.key) and $e.value.readOnly == false then .[$e.key].args = ((.[$e.key].args // []) | map(select(. != "--read-only")))
+        else . end)' \
     "$MCP_FILE" > "$RENDER/mcp-servers.ov.json" && mv "$RENDER/mcp-servers.ov.json" "$MCP_FILE"
 fi
 

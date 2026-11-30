@@ -146,7 +146,7 @@ to leave one out, `"jail": false` with a `"jailOptOut"` reason.
 server also runs behind `ws-mcp-filter`, between the keepalive and the jail (or the Windows executable):
 
 ```text
-Claude Code ──stdio──▶ ws-mcp-keepalive --name azure -- ws-mcp-filter --name azure -- ws-mcp-jail --name azure --net --egress --azure-config -- azmcp server start
+Claude Code ──stdio──▶ ws-mcp-keepalive --name azure -- ws-mcp-filter --name azure -- ws-mcp-jail --name azure --net --egress --azure-config -- azmcp server start --read-only
 ```
 
 | It… | How |
@@ -166,6 +166,13 @@ registered with `--egress`: it has no network of its own, only `ws-egress-proxy`
 `~/.config/ws-mcp/egress.json`. It ships in `audit` mode (unlisted hosts pass and are logged as would-deny); after a
 week, `ws-egress-proxy report azure`, add what is missing to `~/.config/ws-mcp/egress.local.json`, then Menu →
 Settings → `e` (enforce). `ws-egress-proxy check azure HOST` answers for one host.
+
+**Azure MCP read-only** ([ADR 0034](adr/0034-azure-mcp-read-only-by-default.md)). azure starts with `--read-only`:
+the server lists, reads, advises and prices, and refuses every create, change or delete. When you need it to write,
+Menu → Settings → `m` (it confirms) or `ws-settings azure-mcp write` in a terminal; `readonly` goes back. It takes
+effect when the server starts again (`/mcp` → Reconnect, or restart Claude); the choice is kept in
+`~/.config/ws-mcp/overrides.json` for `install.sh`. While it may write, its mutating tools still ask and the guard
+still blocks production.
 
 **Restart after an exit** ([ADR 0025](adr/0025-mcp-server-keepalive.md)). Claude Code reconnects a remote (HTTP)
 server by itself, but in an interactive session a local (stdio) server whose process exits is marked as failed and
@@ -525,6 +532,7 @@ the backup key and the Telegram PIN are only typed in a terminal popup.
 | `l` | Language of prompts and reports (switch) | `ws-settings lang en\|es` |
 | `c` | chrome-devtools (opt-in): on / off | on: `install.sh --mcp-opt-in chrome-devtools` in a popup; off: removes it (confirms) |
 | `k` | Restart on exit (keepalive) › | One entry per local MCP server: `ws-settings keepalive NAME on\|off` (off confirms; remembered in `~/.config/ws-mcp/overrides.json` for `install.sh`) |
+| `m` | Azure MCP: read-only / allow writes | `ws-settings azure-mcp readonly\|write` (allowing writes confirms; re-registered and remembered in `~/.config/ws-mcp/overrides.json`; ADR 0034) |
 | `e` | Azure egress allow list: audit / enforce | `ws-settings egress azure enforce\|audit` (both confirm), in `~/.config/ws-mcp/egress.local.json` |
 | `r` | Hosts the jailed servers reached | `ws-egress-proxy report` |
 | `t` | Tool-definition changes to review | `ws-settings mcp-review`: `ws-mcp-tools status`, then the diff and `approve` (y/N) for each pending server |

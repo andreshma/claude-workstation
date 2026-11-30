@@ -479,6 +479,10 @@ controls:
   - files/mcp-servers.json:52-68 (chrome-devtools opt-in, isolated profile, no usage statistics, redacted headers)
   - 'files/mcp-servers.json:36-53 (the Azure MCP''s telemetry off, Microsoft''s included, G-1; ws-mcp-jail passes the
     variables through)'
+  - 'files/mcp-servers.json:36-43 (the Azure MCP starts with --read-only: the server refuses every write, ADR-034)'
+  - 'files/home/.local/bin/ws-settings:184-199 (ws-settings azure-mcp readonly|write: the owner''s switch, re-registered,
+    remembered for install.sh, audited, refused inside Claude)'
+  - docs/adr/0034-azure-mcp-read-only-by-default.md
   - 'files/home/.local/bin/agent-browser:5-10,33-35 (agent-browser wrapper: localhost allow list, action policy, refuses
     flags that replace them)'
   - docs/THREAT_MODEL.md#sandbox
