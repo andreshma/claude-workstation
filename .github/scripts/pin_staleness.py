@@ -120,7 +120,11 @@ def collect(kit: Path) -> list[dict]:
                         "where": "plugins.lock",
                     }
                 )
-    for req in sorted(kit.glob("files/home/.local/lib/ws-py/*/requirements.in")):
+    reqs = [
+        *kit.glob("files/home/.local/lib/ws-py/*/requirements.in"),
+        *kit.glob(".github/requirements/*/requirements.in"),
+    ]
+    for req in sorted(reqs):
         for line in req.read_text(encoding="utf-8").splitlines():
             m = re.match(
                 r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?\s*==\s*([^\s;#]+)", line
@@ -132,12 +136,12 @@ def collect(kit: Path) -> list[dict]:
                         "kind": "pypi",
                         "up": m.group(1),
                         "pin": m.group(3),
-                        "where": f"ws-py/{req.parent.name}",
+                        "where": f"{req.parent.parent.name}/{req.parent.name}",
                     }
                 )
     for wf in sorted(kit.glob(".github/workflows/*.yml")):
         for m in re.finditer(
-            r"^\s+([A-Z][A-Z0-9]*)_VERSION:\s*\"?([0-9][^\s\"]*)\"?\s*$",
+            r"^\s+([A-Z][A-Z0-9]*)_VERSION:\s*\"?([0-9][^\s\"]*)\"?\s*(#.*)?$",
             wf.read_text(encoding="utf-8"),
             re.MULTILINE,
         ):
@@ -152,7 +156,15 @@ def collect(kit: Path) -> list[dict]:
                         "where": wf.name,
                     }
                 )
-    return pins
+    # The same pin named in two places (a Python tool's lock row and its requirements.in) is checked once.
+    seen: set[tuple[str, str, str]] = set()
+    unique = []
+    for p in pins:
+        key = (p["kind"], p["up"].lower(), p["pin"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(p)
+    return unique
 
 
 def github_release(f: Fetcher, p: dict) -> tuple[str, dt.datetime, dt.datetime]:

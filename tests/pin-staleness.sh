@@ -95,6 +95,8 @@ check "every tmux plugin is collected as a commit pin" bash -c "
   awk '!/^#/ && NF >= 3 { print \$1 }' '$ROOT/files/home/.config/tmux-claude/plugins.lock' | while read -r n; do
     grep -q \"^commit \$n \" '$T/pins' || exit 1; done"
 check "the CI's zizmor and gitleaks versions are collected" bash -c "grep -q '^github zizmor zizmorcore/zizmor v' '$T/pins' && grep -q '^github gitleaks gitleaks/gitleaks v' '$T/pins'"
+check "each hash-pinned Python tool (and CI's bandit) is collected once" bash -c "
+  for p in checkov markitdown pre-commit ruff uv bandit; do [ \"\$(grep -c \"^pypi \$p \" '$T/pins')\" = 1 ] || exit 1; done"
 check "the workflow runs it monthly and opens or updates one issue" bash -c "
   f='$ROOT/.github/workflows/pin-staleness.yml'; grep -q 'cron:' \"\$f\" && grep -q 'pin_staleness.py' \"\$f\" &&
   grep -q 'gh issue create' \"\$f\" && grep -q 'gh issue edit' \"\$f\" && grep -q 'issues: write' \"\$f\""
