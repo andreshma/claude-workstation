@@ -97,4 +97,13 @@ Option A, in these parts:
   profile exists, so `ws-audit` run by Claude there cannot read the audit log. With git's helper reset, a host other
   than GitHub (and Azure DevOps with `git_ado=az`) asks for credentials in a client tab.
 - Still open: B-08 (accepted, above); the SSO token cache and kubelogin cache stay shared (no override); B-17 (Telegram
-  screen text from client tabs) is outside this ADR.
+  screen text from client tabs) is outside this ADR; an `aws` shim per profile with its own HOME (which would move
+  the SSO cache) is not done, because HOME also moves every other config the CLI and its plugins read.
+- Follow-up, owner decision D10 (optional tmux server per profile, `ws-profile isolate NAME`): not in this change. The
+  design it needs: a `TMUX_TMPDIR` per profile (0700) and a server started with a generated config that sets its own
+  `@resurrect-dir` before `~/.tmux.conf` (otherwise both servers' tmux-resurrect and continuum overwrite the same
+  `last`); `WS_PROFILE_SERVER` in that server's global environment for `accounts.sh`; each server's socket folder
+  in the fence of every other profile (denied to the sandbox, so even without the seccomp helper a tab cannot reach
+  another profile's server); and the work view listing every server read-only, with "attach" as its only action.
+  With the seccomp helper (part 6) and the guard's tmux rules, the shared server is no longer reachable from Claude,
+  which is why this is the lowest priority.
