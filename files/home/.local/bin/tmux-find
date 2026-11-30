@@ -558,16 +558,27 @@ run() {
   "$@"
 }
 
-# run_here <folder> <command…> — in this popup, in that folder; then waits for a key. Ctrl+C stops the command
-# and comes back to the finder (the trap is a handler, not an «ignore»: the command gets the default again).
+# run_here <folder> <command…> — in this popup, in that folder, with the profile a new tab there would get (B-13:
+# the project's pin, else the default for new tabs; the popup inherits the tmux server's environment, which is no
+# profile's): gh pr checks, lazygit and the tests use that profile's gh, az, git and AWS credentials. Then waits for
+# a key. Ctrl+C stops the command and comes back to the finder (the trap is a handler, not an «ignore»: the command
+# gets the default again). Without the profile library it runs as before; a profile it cannot export runs nothing.
 run_here() {
-  local d="$1" s rc; shift
+  local d="$1" s rc p="" ex=""; shift
   printf -v s '%q ' "$@"
-  if [[ -n "${WS_FIND_DRY:-}" ]]; then printf 'cd %q && %s\n' "$d" "${s% }"; return 0; fi
+  if load_profiles; then
+    wsp_resolve "$d"; p="$REPLY"
+    wsp_exports "$p" || { echo "Not run: the profile «$p» of ${d##*/} could not be prepared"; return 1; }
+    ex="$REPLY"
+  fi
+  if [[ -n "${WS_FIND_DRY:-}" ]]; then
+    [[ -n "$p" ]] && printf 'profile %s\n' "$p" >&2
+    printf 'cd %q && %s\n' "$d" "${s% }"; return 0
+  fi
   clear 2>/dev/null
-  printf '\e[1m%s\e[0m  \e[2min %s\e[0m\n\n' "${s% }" "${d/#"$HOME"/\~}"
+  printf '\e[1m%s\e[0m  \e[2min %s%s\e[0m\n\n' "${s% }" "${d/#"$HOME"/\~}" "${p:+ · profile $p}"
   trap ':' INT
-  ( cd -- "$d" && exec "$@" ); rc=$?
+  ( cd -- "$d" && eval "$ex" && exec "$@" ); rc=$?
   trap - INT
   printf '\n\e[2m(exit %s) Any key goes back to the finder\e[0m' "$rc"; read -rsn1 || true
   return 0

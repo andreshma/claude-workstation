@@ -215,6 +215,15 @@ r="$(row "$W/api")"; IFS=$'\t' read -r ref _ root dir conv <<<"$r"
 check "tests: npm test where package.json has a test script (found at the root from a subfolder)" \
   test "$(A tests "$ref" "$root" "$dir" "$conv")" == "cd $(printf '%q' "$W/api") && npm test"
 check "tests: none found says so" not A tests "dir:$W/pinned" "$W/pinned" "$W/pinned" ""
+# B-13: the popup actions run with the profile a new tab there would get (the pin, else the default).
+check "checks in a project pinned to acme: run with acme's profile; elsewhere with the default (work)" bash -c "
+  [[ \$('$F' --work-action checks 'dir:$W/pinned' '$W/pinned' '$W/pinned' '' 2>&1 >/dev/null) == 'profile acme' ]] \
+  && [[ \$('$F' --work-action checks 'dir:$W/old' '$W/old' '$W/old' '' 2>&1 >/dev/null) == 'profile work' ]]"
+printf '#!/bin/sh\necho "$WS_PROFILE|$GH_CONFIG_DIR|$GIT_CONFIG_VALUE_1" > "%s/envran"\n' "$T" > "$W/pinned/ws-test"; chmod +x "$W/pinned/ws-test"
+( unset WS_FIND_DRY; printf 'x' | "$F" --work-action tests "dir:$W/pinned" "$W/pinned" "$W/pinned" "" >/dev/null 2>&1 )
+check "  run for real: the tests of the pinned project get acme's gh folder and git helper, not the server's" \
+  test "$(cat "$T/envran" 2>/dev/null)" == "acme|$HOME/.config/ws-agent/acme/gh|!gh auth git-credential"
+rm -f "$W/pinned/ws-test"
 check "an unknown action is refused" not A rm "$ref" "$root" "$dir" "$conv"
 r="$(row "$W/kit")"; IFS=$'\t' read -r ref _ root dir conv <<<"$r"
 check "the actions list offers resume only with a conversation" bash -c '

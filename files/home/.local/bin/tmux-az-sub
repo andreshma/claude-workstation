@@ -3,16 +3,29 @@
 # tmux-az-sub — switches the active Azure subscription (WSL-native az), picked with fzf,
 # and refreshes the tmux status bar. Warns if the chosen one looks like production, because
 # Claude's guard blocks mutations there. Used by the menu (z).
+# With a pane (the menu passes #{pane_id}) it works on the az folder of that pane's profile (ADR-021, B-15: pin >
+# the tab's profile > the default): in a client's tab it lists and sets the client's subscriptions, never ~/.azure's.
+# Usage: tmux-az-sub [PANE]
 set -uo pipefail
 TAB=$'\t'
+pane="${1:-}"
+if [[ "$pane" =~ ^%[0-9]+$ && -x "$HOME/.local/bin/ws-profile" ]]; then
+  dir="$(tmux display -p -t "$pane" '#{pane_current_path}' 2>/dev/null)"
+  prof="$("$HOME/.local/bin/ws-profile" --resolve "${dir:-$HOME}" "$pane" 2>/dev/null)"
+  if [[ "$prof" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
+    ex="$("$HOME/.local/bin/ws-profile" --export "$prof")" && eval "$ex" \
+      || { echo "The profile «$prof» of this tab could not be prepared."; read -rsn1; exit 1; }
+    echo "Profile: $prof (${AZURE_CONFIG_DIR:-~/.azure})"
+  fi
+fi
 command -v az >/dev/null || { echo "az is missing in WSL."; read -rsn1; exit 1; }
-cur="$(az account show --query id -o tsv 2>/dev/null)"
-list="$(az account list --query "[?state=='Enabled'].[name, id, tenantId]" -o tsv 2>/dev/null)"
-if [[ -z "$list" ]]; then echo "No Azure session in WSL: run az login."; read -rsn1; exit 1; fi
+cur="$(command az account show --query id -o tsv 2>/dev/null)"
+list="$(command az account list --query "[?state=='Enabled'].[name, id, tenantId]" -o tsv 2>/dev/null)"
+if [[ -z "$list" ]]; then echo "No Azure session in WSL for this profile: ws-profile login ${prof:-work} azure (or az login)."; read -rsn1; exit 1; fi
 sel="$(awk -F "$TAB" -v OFS="$TAB" -v c="$cur" '{ print ($2 == c ? "* " : "  ") $1, $2, $3 }' <<<"$list" |
   fzf --reverse --delimiter="$TAB" --with-nth=1 --prompt='subscription> ' --header='* = active')" || exit 0
 name="$(cut -f1 <<<"$sel")"; name="${name:2}"
-az account set --subscription "$(cut -f2 <<<"$sel")" || { read -rsn1; exit 1; }
+command az account set --subscription "$(cut -f2 <<<"$sel")" || { read -rsn1; exit 1; }
 tmux refresh-client -S 2>/dev/null
 if grep -qiE 'prod|production|-pro$' <<<"$name"; then tmux display -d 5000 "Azure: $name  (PRODUCTION: the guard blocks changes by Claude)"
 else tmux display -d 3000 "Azure: $name"; fi

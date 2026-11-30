@@ -182,6 +182,10 @@ All notable changes to this project are documented here. The format is based on
   helper refuses AF_UNIX and fails closed (no helper, no python3, a leaky helper, `allowAllUnixSockets`, or a command
   run from Claude that still gets a socket); `ws-verify` and `ws-audit` run it, and `ws-audit --ai` asks Claude to
   open a Unix socket. Restart Claude after installing: it looks for the helper when it starts.
+- The work view's popup actions (lazygit, tests, the commit gate, PR checks) run with the profile a new tab in that
+  project would get, its pin or the default, instead of the tmux server's environment (B-13); the popup header names
+  the profile. The status bar's Azure subscription and the subscription switcher (Menu → Workstation → `z`) use the
+  pane's profile: a client's tab shows and switches the client's subscription, not `~/.azure`'s (B-15).
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
 
 ## [4.1.0] - 2026-11-30

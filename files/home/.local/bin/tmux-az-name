@@ -4,10 +4,25 @@
 # profile file instead of running `az account show` (a Python start-up on every 15 s refresh, the bar's most
 # expensive segment). The file holds subscription names and ids, never tokens; prints nothing when there is no
 # profile or no default subscription.
-# Usage: tmux-az-name              (honours AZURE_CONFIG_DIR, as az does)
+# With --dir and --tab (the bar passes the pane's folder and its tab's @cprofile), it reads the az folder of the
+# profile a shell there runs with (ADR-021, B-15: pin > the tab's profile > the default for new tabs): a client's tab
+# shows the client's subscription, not the one of ~/.azure. Pure bash and jq, no ws-profile process.
+# Usage: tmux-az-name [--dir=FOLDER --tab=PROFILE]      (without them it honours AZURE_CONFIG_DIR, as az does)
 set -uo pipefail
 
-profile="${AZURE_CONFIG_DIR:-$HOME/.azure}/azureProfile.json"
+dir="" tab="" set=0
+for a in "$@"; do
+  case "$a" in --dir=*) dir="${a#--dir=}"; set=1 ;; --tab=*) tab="${a#--tab=}"; set=1 ;; esac
+done
+base="${AZURE_CONFIG_DIR:-$HOME/.azure}"
+if (( set )) && [[ -r "$HOME/.local/lib/ws-profile.sh" ]]; then
+  # shellcheck source=../lib/ws-profile.sh
+  . "$HOME/.local/lib/ws-profile.sh"
+  wsp_resolve "${dir:-$HOME}" "$tab"
+  if ! wsp_builtin "$REPLY"; then base="$WSP_CREDS/$REPLY/azure"
+  elif [[ "$base" == "$WSP_CREDS/"* ]]; then base="$HOME/.azure"; fi   # never another profile's folder for work
+fi
+profile="$base/azureProfile.json"
 [[ -r "$profile" ]] || exit 0
 # The Azure CLI writes the file with a UTF-8 byte order mark, which jq refuses.
 sed '1s/^\xEF\xBB\xBF//' "$profile" 2>/dev/null \

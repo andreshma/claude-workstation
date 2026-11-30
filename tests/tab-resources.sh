@@ -364,6 +364,22 @@ check "tmux-az-name prints nothing and exits 0 without a profile" \
   bash -c "out=\"\$(AZURE_CONFIG_DIR='$AZT/missing' '$AZ')\" && [[ -z \$out ]]"
 check "the status bar no longer runs az account show" \
   bash -c "! grep -q 'az account show' '$ROOT/files/home/.tmux.conf' && grep -q 'tmux-az-name' '$ROOT/files/home/.tmux.conf'"
+# B-15: the bar shows the subscription of the pane's profile (pin > the tab's @cprofile > default), never ~/.azure's
+# in a client's tab.
+AH="$AZT/h"; mkdir -p "$AH/.local/lib" "$AH/.azure" "$AH/.config/ws-agent/acme/azure" "$AH/.config/ws-profiles/acme" "$AZT/repo" "$AZT/other"
+cp "$ROOT/files/home/.local/lib/ws-profile.sh" "$AH/.local/lib/"
+echo 'memory=off' > "$AH/.config/ws-profiles/acme/profile.conf"; echo "acme $AZT/repo" > "$AH/.config/ws-profiles/projects.conf"
+printf '{"subscriptions":[{"name":"Mine","isDefault":true}]}' > "$AH/.azure/azureProfile.json"
+printf '{"subscriptions":[{"name":"Acme Prod","isDefault":true}]}' > "$AH/.config/ws-agent/acme/azure/azureProfile.json"
+azn() { env -u AZURE_CONFIG_DIR HOME="$AH" "$AZ" "$@"; }
+check "tmux-az-name in a folder pinned to acme: acme's subscription" test "$(azn --dir="$AZT/repo/src" --tab=)" == "Acme Prod"
+check "  in a tab switched to acme: acme's; in a work tab elsewhere: yours" \
+  bash -c "[[ \"$(azn --dir="$AZT/other" --tab=acme)\" == 'Acme Prod' && \"$(azn --dir="$AZT/other" --tab=)\" == Mine ]]"
+check "  a work tab never shows another profile's folder from the server's environment" \
+  test "$(AZURE_CONFIG_DIR="$AH/.config/ws-agent/acme/azure" HOME="$AH" "$AZ" --dir="$AZT/other" --tab=work)" == Mine
+check "the bar passes the pane's folder and the tab's profile; the switcher gets the pane" bash -c "
+  grep -q 'tmux-az-name --dir=#{q:pane_current_path} --tab=#{q:@cprofile}' '$ROOT/files/home/.tmux.conf' \
+  && grep -q 'tmux-az-sub #{pane_id}' '$ROOT/files/home/.config/tmux-claude/menu-workstation.tmux'"
 rm -rf "$AZT"
 
 echo
