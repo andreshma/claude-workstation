@@ -1429,7 +1429,7 @@ controls:
     mandatory only when the push has files they apply to)'
   - files/home/.local/bin/ws-gate:14-15,156-182 (ws-gate bypasses lists local core.hooksPath, ws.gate.skip and every
     ws.gate.allowNo* opt-out)
-  - 'files/home/.local/bin/ws-tools:288 (ws-tools install gate: gitleaks, osv-scanner and checkov, pinned)'
+  - 'files/home/.local/bin/ws-tools:472 (ws-tools install gate: gitleaks, osv-scanner and checkov, pinned)'
   - files/home/.local/bin/ws-audit:715-729 (global gate present; a local core.hooksPath or allowNoGitleaks fails,
     ws.gate.skip warns)
   - files/home/.config/git/hooks/_chain:13-18
@@ -1833,12 +1833,13 @@ controls:
     dependency pinned by sha256; ws-tools py_pinned installs each with --require-hashes --no-deps into its own venv)
   - .github/requirements/bandit/requirements.txt (CI's bandit, hash-pinned the same way)
   - .github/workflows/ci.yml:73-92 (CI gitleaks checked against the same pinned sha256, not the release checksum file)
-  - files/home/.local/bin/ws-tools:206-256 (pinned download, sha256 against the kit's pin, cosign keyless verification where
-    upstream signs (tflint), the pinned cosign installed first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
-  - files/home/.local/bin/ws-tools:114-181 (nothing downloaded runs as root from a path the user can write; root's own
+  - files/home/.local/bin/ws-tools:205-296 (pinned download, sha256 against the kit's pin, cosign keyless verification where
+    upstream signs (tflint, exact release-workflow identity at the tag) and SLSA provenance (osv-scanner), with the pinned
+    cosign and slsa-verifier checked by sha256 first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
+  - files/home/.local/bin/ws-tools:115-204 (nothing downloaded runs as root from a path the user can write; root's own
     copy is verified again before use; vendor apt keys pinned by fingerprint; no fixed /tmp names, linted by
     tests/supply-tools.sh)
-  - files/home/.local/bin/ws-tools:346-371 (AWS CLI zip verified with gpg against the AWS CLI key the kit ships,
+  - files/home/.local/bin/ws-tools:386-408 (AWS CLI zip verified with gpg against the AWS CLI key the kit ships,
     files/home/.local/lib/ws-keys/aws-cli.asc, fingerprint pinned)
   - files/home/.config/tmux-claude/plugins.lock (TPM and every plugin pinned by commit)
   - files/home/.local/bin/ws-plugins:29-103 (apply puts each plugin at its commit and moves out a changed one; verify)
@@ -1852,13 +1853,15 @@ controls:
   - bash tests/supply-chain.sh
   - bash tests/supply-tools.sh
   - bash tests/supply-claude-release.sh
-  gap: 'Upstream: osv-scanner, k9s, hadolint, starship and agg publish no signature the kit checks (pinned by sha256; osv-scanner''s
-    SLSA provenance needs slsa-verifier, which the kit does not ship); the az, azd, fnm and rustup install scripts and the
-    apt and pipx packages come from their vendors without a kit pin; TPM''s Ctrl+b I and U can still move a plugin (ws-audit
-    reports it).'
+  gap: 'Upstream: k9s, hadolint, starship, agg and azd publish no signature or provenance the kit checks (pinned by
+    sha256 only); the fnm and rustup install scripts run (as the user, never as root) without a kit pin; apt packages come
+    from vendor repositories whose keys are pinned but whose package versions are not; TPM''s Ctrl+b I and U can still
+    move a plugin (ws-audit reports it). osv-scanner''s SLSA provenance is verified with the pinned slsa-verifier, tflint''s
+    cosign signature with the pinned cosign against its release workflow at the tag, the Python tools from hash-pinned
+    requirements, and Claude Code against its GPG-signed release manifest.'
   risk: 'medium: likelihood low; impact high (plugins run inside tmux with the user''s privileges).'
-  remediation: 'Upstream: signatures from those projects; kit: verify osv-scanner''s provenance once slsa-verifier is pinned
-    in ws-tools.lock, and pin the vendor install scripts by sha256.'
+  remediation: 'Upstream: signatures or provenance from k9s, hadolint, starship, agg and azd. Kit: pin the fnm and
+    rustup installers (or their release binaries) by sha256; the monthly pin-staleness job keeps the pins moving.'
   effort: M
 - id: WS-SEC-017
   title: CI security pipeline
@@ -1918,7 +1921,9 @@ controls:
   - docs/governance/AI-BOM.md (the AI components)
   check:
   - bash tests/supply-chain.sh
-  gap: The tmux plugins appear without a version because they are not pinned (WS-SEC-016).
+  gap: 'None open in the SBOM itself: the tmux plugins are listed at their pinned commits (plugins.lock), the ws-tools
+    binaries with their sha256 and the Python tools at their pinned versions. OS packages from apt are listed by name
+    without a version, because apt picks it.'
   risk: 'low: small dependency surface, mostly OS packages.'
   remediation: None beyond WS-SEC-016.
   effort: S

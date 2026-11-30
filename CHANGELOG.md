@@ -102,6 +102,14 @@ All notable changes to this project are documented here. The format is based on
   in `ws-tools`); the signature is checked again as root on root's own copy before `aws/install` runs. A zip signed by
   another key, or changed after signing, is not installed. The HashiCorp and Helm apt keys were pinned by fingerprint
   in the D-03 change above, the way the k6 key already was.
+- Signature checks use the kit's own verifiers (review 360, D-15, D-16): cosign is always `~/.local/bin/cosign`,
+  re-checked against its pinned sha256 (and reinstalled from the pin when it differs) before it verifies anything,
+  never the first cosign on the PATH; tflint's signature must come from exactly
+  `https://github.com/terraform-linters/tflint/.github/workflows/release.yml@refs/tags/<version>` instead of any
+  workflow of the repository. slsa-verifier 2.7.1 is pinned by sha256 and verifies osv-scanner's SLSA provenance
+  (`multiple.intoto.jsonl`, source repository and tag). The WS-SEC-016 and WS-SEC-018 texts no longer describe the
+  tmux plugins or slsa-verifier as unpinned. tflint publishes no cosign bundle, so the certificate and signature
+  flags stay (deprecated in cosign v3, still accepted by the pinned 3.1.4).
 
 ## [4.1.0] - 2026-11-30
 

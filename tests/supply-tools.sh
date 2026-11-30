@@ -46,7 +46,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 mklock() {
   {
     printf 'osv-scanner v2.7.1 github:google/osv-scanner osv-scanner_linux_amd64 %s none\n' "$(sha "$OSV/osv-scanner_linux_amd64")"
-    printf 'tflint v0.66.0 github:terraform-linters/tflint tflint_linux_amd64.zip %s cosign:checksums.txt\n' "$(sha "$TFL/tflint_linux_amd64.zip")"
+    printf 'tflint v0.66.0 github:terraform-linters/tflint tflint_linux_amd64.zip %s cosign:checksums.txt:.github/workflows/release.yml\n' "$(sha "$TFL/tflint_linux_amd64.zip")"
     printf 'cosign v3.1.4 github:sigstore/cosign cosign-linux-amd64 %s none\n' "$(sha "$COS/cosign-linux-amd64")"
     printf 'checkov 3.4.5 pypi:checkov ws-py/checkov/requirements.txt - none\n'
   } > "$T/tools.lock"
@@ -78,8 +78,21 @@ rm -f "$HOME/.local/bin/osv-scanner"
 echo "2) ws-tools: a signed upstream (cosign)"
 echo 0 > "$T/cosign-rc"
 check "the pinned cosign is installed first when missing, then tflint" bash -c "$(declare -f tools); B='$B' T='$T'; tools tflint && test -x '$HOME/.local/bin/cosign' && test -x '$HOME/.local/bin/tflint'"
-check "  cosign checked the checksum file against GitHub Actions of the same repository" \
-  bash -c "grep -q 'verify-blob' '$T/cosign.log' && grep -q 'token.actions.githubusercontent.com' '$T/cosign.log' && grep -q 'terraform-linters/tflint/' '$T/cosign.log'"
+check "  cosign checked the checksum file against the release workflow at the version's tag, exactly" \
+  bash -c "grep -q 'verify-blob' '$T/cosign.log' && grep -q 'token.actions.githubusercontent.com' '$T/cosign.log' &&
+    grep -q -- '--certificate-identity https://github.com/terraform-linters/tflint/.github/workflows/release.yml@refs/tags/v0.66.0 ' '$T/cosign.log' &&
+    ! grep -q -- '--certificate-identity-regexp' '$T/cosign.log'"
+# D-16: the verifier is the pinned ~/.local/bin/cosign, checked by sha256, never another cosign on the PATH.
+printf '#!/bin/sh\necho "$@" >> "%s/path-cosign.log"\n' "$T" > "$T/fb/cosign"; chmod 755 "$T/fb/cosign"
+rm -f "$HOME/.local/bin/tflint"; printf '#!/bin/sh\necho "$@" >> "%s/bogus-cosign.log"\n' "$T" > "$HOME/.local/bin/cosign"
+chmod 755 "$HOME/.local/bin/cosign"
+check "a ~/.local/bin/cosign that is not the pinned one is replaced before it verifies anything" \
+  bash -c "$(declare -f tools); B='$B' T='$T'; tools tflint && ! test -e '$T/bogus-cosign.log' && cmp -s '$HOME/.local/bin/cosign' '$COS/cosign-linux-amd64'"
+# Another cosign first on the PATH (an older one from apt or brew, the review found 3.1.3 ahead of the pinned 3.1.4).
+rm -f "$HOME/.local/bin/tflint"
+check "a cosign earlier on the PATH is never used: the pinned one verifies" \
+  bash -c "$(declare -f tools); B='$B' T='$T'; PATH='$T/fb':\"\$PATH\" tools tflint && ! test -e '$T/path-cosign.log' && test -x '$HOME/.local/bin/tflint'"
+rm -f "$T/fb/cosign"
 rm -f "$HOME/.local/bin/tflint"; echo 1 > "$T/cosign-rc"
 check "a signature that does not verify is refused" not tools tflint
 check "  nothing is installed" not test -e "$HOME/.local/bin/tflint"
@@ -91,7 +104,7 @@ rm -rf "$HOME/.local/share/ws-kit/venv/checkov" "$HOME/.local/bin/checkov"
 check "ws-tools install gate brings the git gate's scanners (checkov among them)" bash -c "
   bash '$B/ws-tools' install --force gate >/dev/null 2>&1; '$HOME/.local/bin/checkov' | grep -qx 'checkov 3.4.5'"
 check "the kit's lock pins every GitHub binary ws-tools installs, with a 64-hex sha256" bash -c "
-  for n in osv-scanner tflint k9s hadolint starship agg cosign gitleaks azd; do
+  for n in osv-scanner tflint k9s hadolint starship agg cosign gitleaks azd slsa-verifier; do
     awk -v n=\$n '\$1 == n && \$3 ~ /^github:/ && \$5 ~ /^[0-9a-f]{64}\$/ { f = 1 } END { exit !f }' '$ROOT/files/home/.local/lib/ws-tools.lock' || exit 1; done"
 check "no installer downloads a moving latest release" not grep -q 'releases/latest' "$B/ws-tools"
 
@@ -308,6 +321,37 @@ awssign other
 check "a zip signed by another key is refused, aws/install never runs" bash -c "$(declare -f aws); T='$T' B='$B' FPR='$FPR'; ! aws && ! test -e '$T/aws-installed'"
 awssign vendor; printf 'x' >> "$T/aws.zip"
 check "a zip changed after it was signed is refused" bash -c "$(declare -f aws); T='$T' B='$B' FPR='$FPR'; ! aws && ! test -e '$T/aws-installed'"
+
+
+echo "9) osv-scanner's SLSA provenance with the pinned slsa-verifier; the texts of WS-SEC-016/018 (D-15, D-16)"
+check "the kit pins slsa-verifier 2.7.1 by sha256 and checks osv-scanner's provenance with it" bash -c "
+  awk '\$1 == \"slsa-verifier\" && \$2 == \"v2.7.1\" && \$5 == \"946dbec729094195e88ef78e1734324a27869f03e2c6bd2f61cbc06bd5350339\" { f = 1 } END { exit !f }' '$LK' &&
+  awk '\$1 == \"osv-scanner\" && \$6 == \"slsa:multiple.intoto.jsonl\" { f = 1 } END { exit !f }' '$LK'"
+check "tflint's cosign identity names its release workflow" awk '$1 == "tflint" && $6 == "cosign:checksums.txt:.github/workflows/release.yml" { f = 1 } END { exit !f }' "$LK"
+SV="$(rel slsa-framework/slsa-verifier v2.7.1)"
+printf '#!/bin/sh\necho "$@" >> "%s/slsa.log"\nexit "$(cat %s/slsa-rc 2>/dev/null || echo 0)"\n' "$T" "$T" > "$SV/slsa-verifier-linux-amd64"
+OSV9="$(rel google/osv-scanner v2.7.1)"; printf '#!/bin/sh\necho osv-scanner 2.7.1\n' > "$OSV9/osv-scanner_linux_amd64"; echo '{}' > "$OSV9/multiple.intoto.jsonl"
+{ printf 'osv-scanner v2.7.1 github:google/osv-scanner osv-scanner_linux_amd64 %s slsa:multiple.intoto.jsonl\n' "$(sha "$OSV9/osv-scanner_linux_amd64")"
+  printf 'slsa-verifier v2.7.1 github:slsa-framework/slsa-verifier slsa-verifier-linux-amd64 %s none\n' "$(sha "$SV/slsa-verifier-linux-amd64")"
+} > "$T/slsa.lock"
+osv() { rm -f "$HOME/.local/bin/osv-scanner"; env TMPDIR="$T/tmp" WS_TOOLS_LOCK="$T/slsa.lock" bash -c "source '$B/ws-tools'; fn_osv" > "$T/out" 2>&1; }
+echo 0 > "$T/slsa-rc"
+check "osv-scanner with good provenance is installed (the pinned slsa-verifier installed first)" \
+  bash -c "$(declare -f osv); T='$T' B='$B'; osv && test -x '$HOME/.local/bin/osv-scanner' && test -x '$HOME/.local/bin/slsa-verifier'"
+check "  slsa-verifier was given the source repository and the version's tag" \
+  grep -q -- 'verify-artifact .*--source-uri github.com/google/osv-scanner --source-tag v2.7.1' "$T/slsa.log"
+echo 1 > "$T/slsa-rc"
+check "provenance that does not verify is refused, nothing installed" \
+  bash -c "$(declare -f osv); T='$T' B='$B'; ! osv && ! test -e '$HOME/.local/bin/osv-scanner'"
+C="$ROOT/docs/compliance/controls.yaml"
+check "WS-SEC-016 and WS-SEC-018 no longer describe the plugins or slsa-verifier as unpinned" bash -c "
+  python3 -I -c '
+import sys, yaml
+c = {x[\"id\"]: x for x in yaml.safe_load(open(sys.argv[1]))[\"controls\"]}
+t = \" \".join(str(c[i].get(k, \"\")) for i in (\"WS-SEC-016\", \"WS-SEC-018\") for k in (\"gap\", \"remediation\", \"objective\"))
+assert \"which the kit does not ship\" not in t and \"once slsa-verifier is pinned\" not in t, t
+assert \"unpinned\" not in t.replace(\"still unpinned\", \"\"), t
+' '$C'"
 
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

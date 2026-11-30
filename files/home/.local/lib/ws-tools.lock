@@ -1,8 +1,11 @@
 # ws-tools.lock — pins of the binaries and Python tools ws-tools installs from upstream releases (WS-SEC-016).
 # A binary is installed only when its sha256 equals the one pinned here (reviewed in the kit, not read from the same
-# release as the binary); where upstream signs its release, the signature is verified too (sig column):
-#   cosign:<checksums file>   keyless cosign signature <file>.keyless.sig and certificate <file>.pem, issued to a
-#                             GitHub Actions workflow of the same repository; the checksum file must list the pin
+# release as the binary); where upstream signs or attests its release, that is verified too (sig column):
+#   cosign:<checksums file>:<workflow>   keyless cosign signature <file>.keyless.sig and certificate <file>.pem, issued
+#                             to exactly https://github.com/<repo>/<workflow>@refs/tags/<version>; the checksum file must
+#                             list the pin. Checked with ~/.local/bin/cosign after its own sha256 matches its row here
+#   slsa:<provenance file>    SLSA provenance checked with ~/.local/bin/slsa-verifier (sha256 checked against its row)
+#                             for github.com/<repo> at the version's tag
 #   none                      upstream publishes no signature: the sha256 pin is the only check
 # pypi rows: the tool and every dependency are pinned by version and sha256 in the kit's requirements file (asset column,
 # under ~/.local/lib; compiled from requirements.in with pip-compile --generate-hashes, kept current by Dependabot) and
@@ -13,8 +16,8 @@
 # review the release notes, run bash tests/supply-tools.sh. Versions older than 7 days only (as Dependabot).
 #
 # name         version   source                      asset                                 sha256                                                            sig
-osv-scanner    v2.7.1    github:google/osv-scanner         osv-scanner_linux_amd64               fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  none
-tflint         v0.66.0   github:terraform-linters/tflint   tflint_linux_amd64.zip                22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e  cosign:checksums.txt
+osv-scanner    v2.7.1    github:google/osv-scanner         osv-scanner_linux_amd64               fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  slsa:multiple.intoto.jsonl
+tflint         v0.66.0   github:terraform-linters/tflint   tflint_linux_amd64.zip                22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e  cosign:checksums.txt:.github/workflows/release.yml
 k9s            v0.51.0   github:derailed/k9s               k9s_linux_amd64.deb                   56b539a509eb2d6357cf4f575ed38c089f0e4880c95f79a70196b54f14954908  none
 hadolint       v2.15.1   github:hadolint/hadolint          hadolint-linux-x86_64                 c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  none
 starship       v1.27.0   github:starship/starship          starship-x86_64-unknown-linux-musl.tar.gz  10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89  none
@@ -27,3 +30,4 @@ pre-commit     4.7.0     pypi:pre-commit                   ws-py/pre-commit/requ
 markitdown     0.1.9     pypi:markitdown                   ws-py/markitdown/requirements.txt     -                                                                 none
 uv             0.13.9    pypi:uv                           ws-py/uv/requirements.txt             -                                                                 none
 ruff           0.17.6    pypi:ruff                         ws-py/ruff/requirements.txt           -                                                                 none
+slsa-verifier  v2.7.1    github:slsa-framework/slsa-verifier slsa-verifier-linux-amd64             946dbec729094195e88ef78e1734324a27869f03e2c6bd2f61cbc06bd5350339  none

@@ -63,7 +63,8 @@ TOOLS=(
   "pre-commit|quality|$HOME/.local/share/ws-kit/venv/pre-commit/bin/pre-commit --version|fn:pre_commit"
   "k6|quality|k6 version|fn:k6"
   "osv-scanner|quality|osv-scanner --version|fn:osv"
-  "cosign|quality|cosign version|fn:cosign"
+  "cosign|quality|$HOME/.local/bin/cosign version|fn:cosign"
+  "slsa-verifier|quality|$HOME/.local/bin/slsa-verifier version|fn:slsa_verifier"
   "markitdown|quality|$HOME/.local/share/ws-kit/venv/markitdown/bin/markitdown --version|fn:markitdown"
   "pandoc|quality|pandoc --version|apt:pandoc"
   "pdfimages|quality|pdfimages -v 2>&1|apt:poppler-utils"
@@ -204,32 +205,69 @@ refuse() {
 }
 
 #######################################
+# verifier <tool> — prints the path of a verifier the kit pins (cosign, slsa-verifier): always ~/.local/bin/<tool>,
+# never the first one on the PATH, and only after its sha256 matches its pin in ws-tools.lock; a missing or different
+# copy is (re)installed from the pin first. Returns: 0 with the path, 1 if no verified copy can be had.
+#######################################
+verifier() {
+  local p="$HOME/.local/bin/$1" sha
+  sha="$(pin_of "$1" | cut -d' ' -f4)"
+  [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || return 1
+  if ! sha_ok "$p" "$sha"; then
+    echo "  · installing the pinned $1 first" >&2
+    bin_pinned "$1" >/dev/null 2>&1 || true
+  fi
+  sha_ok "$p" "$sha" && printf '%s' "$p"
+}
+
+#######################################
 # cosign keyless verification of a release's checksum file: <file>.keyless.sig and <file>.pem, a certificate GitHub
-# Actions issued to a workflow of the same repository; the checksum file must also list the pinned sha256.
-# Arguments: tool, repo, version, checksum file, pinned sha256, asset, work folder. Returns: 0 if verified.
+# Actions issued to the release workflow named in the lock, at this version's tag (certificate identity
+# https://github.com/<repo>/<workflow>@refs/tags/<version>, exact); the checksum file must also list the pinned sha256.
+# cosign is the pinned ~/.local/bin/cosign, its sha256 checked first (verifier).
+# Arguments: tool, repo, version, <checksum file>:<workflow path>, pinned sha256, asset, work folder.
+# Returns: 0 if verified.
 #######################################
 verify_cosign() {
-  local n="$1" repo="$2" sums="$4" sha="$5" asset="$6" d="$7" base="$GH/$2/releases/download/$3" f
+  local n="$1" repo="$2" v="$3" sums="${4%%:*}" wf="${4#*:}" sha="$5" asset="$6" d="$7" base="$GH/$2/releases/download/$3" f cos
+  [[ "$4" == *:* && "$wf" == .github/workflows/* ]] \
+    || { refuse "$n" "the lock names no release workflow for its cosign identity (cosign:<file>:<workflow>)"; return; }
   for f in "$sums" "$sums.keyless.sig" "$sums.pem"; do
     curl -fsSL -o "$d/$f" "$base/$f" || { refuse "$n" "could not download $f to check the signature"; return; }
   done
   awk -v h="$sha" -v a="$asset" '$1 == h && ($2 == a || $2 == "*" a) { f = 1 } END { exit !f }' "$d/$sums" \
     || { refuse "$n" "the signed $sums does not list the pinned sha256"; return; }
-  if ! command -v cosign >/dev/null; then
-    echo "  · $n is signed upstream: installing the pinned cosign first"; fn_cosign >/dev/null || true
-  fi
-  command -v cosign >/dev/null \
-    || { refuse "$n" "cosign is missing, so the signature cannot be checked (ws-tools install cosign)"; return; }
-  cosign verify-blob --certificate "$d/$sums.pem" --signature "$d/$sums.keyless.sig" \
-      --certificate-identity-regexp "^https://github[.]com/${repo//./[.]}/" \
+  cos="$(verifier cosign)" \
+    || { refuse "$n" "no cosign matching its pin, so the signature cannot be checked (ws-tools install cosign)"; return; }
+  "$cos" verify-blob --certificate "$d/$sums.pem" --signature "$d/$sums.keyless.sig" \
+      --certificate-identity "https://github.com/$repo/$wf@refs/tags/$v" \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com "$d/$sums" >/dev/null 2>&1 \
-    || { refuse "$n" "the cosign signature of $sums does not verify"; return; }
-  echo "  ✔ $n: cosign signature of $sums verified ($repo)"
+    || { refuse "$n" "the cosign signature of $sums does not verify for $repo/$wf at $v"; return; }
+  echo "  ✔ $n: cosign signature of $sums verified ($repo/$wf@refs/tags/$v)"
+}
+
+#######################################
+# SLSA provenance of a release asset (osv-scanner publishes multiple.intoto.jsonl): slsa-verifier verify-artifact
+# with the source repository and this version's tag. slsa-verifier is the pinned ~/.local/bin/slsa-verifier, its
+# sha256 checked first (verifier). Arguments: tool, repo, version, provenance file, asset, work folder.
+# Returns: 0 if verified.
+#######################################
+verify_slsa() {
+  local n="$1" repo="$2" v="$3" prov="$4" asset="$5" d="$6" sv
+  curl -fsSL -o "$d/$prov" "$GH/$repo/releases/download/$v/$prov" \
+    || { refuse "$n" "could not download $prov to check the provenance"; return; }
+  sv="$(verifier slsa-verifier)" \
+    || { refuse "$n" "no slsa-verifier matching its pin, so the provenance cannot be checked"; return; }
+  "$sv" verify-artifact "$d/$asset" --provenance-path "$d/$prov" --source-uri "github.com/$repo" --source-tag "$v" \
+      >/dev/null 2>&1 \
+    || { refuse "$n" "the SLSA provenance of $asset does not verify for github.com/$repo at $v"; return; }
+  echo "  ✔ $n: SLSA provenance verified (github.com/$repo@$v)"
 }
 
 #######################################
 # Downloads a pinned GitHub release asset: the exact version of ws-tools.lock, its sha256 compared with the pin (not
-# with a checksum file of the same release) and, for upstreams that sign, the cosign signature.
+# with a checksum file of the same release) and, for upstreams that sign or attest, the cosign signature or the SLSA
+# provenance.
 # Arguments: tool, destination file. Returns: 0 if it is in place.
 #######################################
 gh_pinned() {
@@ -246,6 +284,7 @@ gh_pinned() {
   fi
   case "$sig" in
     cosign:*) verify_cosign "$n" "$repo" "$v" "${sig#cosign:}" "$sha" "$asset" "$d" || { rm -rf "$d"; return 1; } ;;
+    slsa:*)   verify_slsa "$n" "$repo" "$v" "${sig#slsa:}" "$asset" "$d" || { rm -rf "$d"; return 1; } ;;
   esac
   cp "$d/$asset" "$out"; rm -rf "$d"
 }
@@ -257,6 +296,7 @@ bin_pinned() {
 }
 fn_agg()    { bin_pinned agg; }
 fn_cosign() { bin_pinned cosign; }
+fn_slsa_verifier() { bin_pinned slsa-verifier; }
 # gitleaks: the release pinned in ws-tools.lock (Ubuntu's apt package is years behind), into ~/.local/bin, ahead of an
 # apt copy in the PATH. The git gate (ws-gate) uses it for the mandatory secret scan.
 fn_gitleaks() {
