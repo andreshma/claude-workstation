@@ -281,6 +281,16 @@ All notable changes to this project are documented here. The format is based on
 - `tests/mcp-filter.sh` checks that an MCP tool whose `annotations` change (`readOnlyHint`, `destructiveHint`) is
   withheld and left pending review, like a changed description or schema (E-07). Before, removing `annotations` from
   the pinned hash passed every test.
+- Pre-push gate (R46): a `v*` tag is refused unless `git verify-tag` passes, in a repository with `gpg.format=ssh` and
+  a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
+  does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
+  command to redo it, instead of CI rejecting the release later.
+
+### Changed
+
+- Pre-push gate: clippy is no longer run on push (A4): it builds the crate, and `build.rs` and procedural macros are
+  repository code. Run `cargo clippy` in the repository's CI; `ws.gate.skip=clippy` is no longer needed.
+
 ### Fixed
 
 - Git gate (R42): a merge commit made with `git merge -m` (or `--no-edit`) from a Claude session got its
@@ -342,18 +352,6 @@ All notable changes to this project are documented here. The format is based on
   default: `offsite=telegram` sends the daily head to your Telegram chat. `tests/audit-chain.sh` has one test per
   tamper case.
 - Guard: `ws-secret hmac` (the audit anchors' key, ADR 0036) is blocked from Claude, like reading a secret.
-
-### Added
-
-- Pre-push gate (R46): a `v*` tag is refused unless `git verify-tag` passes, in a repository with `gpg.format=ssh` and
-  a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
-  does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
-  command to redo it, instead of CI rejecting the release later.
-
-### Changed
-
-- Pre-push gate: clippy is no longer run on push (A4): it builds the crate, and `build.rs` and procedural macros are
-  repository code. Run `cargo clippy` in the repository's CI; `ws.gate.skip=clippy` is no longer needed.
 
 ## [4.1.0] - 2026-11-30
 
