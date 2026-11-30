@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-11-30
+
+This release closes the P0 findings of the adversarial 360 review (security, isolation per tab, telemetry privacy) and
+adds the work view, AWS per profile and the tab level icon. Two changes affect daily use; read the upgrade notes.
+
+### Upgrade notes
+
+After updating, in this order:
+
+1. `bash install.sh --mcp-refresh` (Azure MCP read-only and without telemetry), and `bash install.sh --managed` again
+   if you use the managed drop-in.
+2. `tmux source-file ~/.tmux.conf`, then `tmux-claude-restart --all`.
+3. `ws-otel stop; ws-otel start` (the collector now redacts `<private>` spans and more secret shapes).
+
+What changes for you:
+
+- **full** no longer loads a repository's settings or MCP servers, MemPalace and recall included (ADR 0032).
+- **Messages from your other sessions**: normal and bare accept them, solo holds them, full and custom-profile tabs
+  refuse them (ADR 0033).
+- **Azure MCP is read-only** until you run `ws-settings azure-mcp write` (ADR 0034).
+- Plain `obsidian` asks; `obsidian-ro` reads without asking. Commits and pushes that skip the git hooks are blocked.
+
 ### Added
 
 - AWS CLI credentials per profile (ADR 0030): each custom profile has `~/.config/ws-agent/NAME/aws/{config,credentials}`
