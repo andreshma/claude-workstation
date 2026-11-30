@@ -166,7 +166,52 @@ isolate() {
 profile() {
   local out
   out="$(profile_body "$@")" || return $?
-  jq --arg xs "$(inbound "$1")" '. + {disableAllHooks: false} | if $xs == "" then . else .crossSessionInbound = $xs end' <<<"$out"
+  out="$(jq --arg xs "$(inbound "$1")" '. + {disableAllHooks: false} | if $xs == "" then . else .crossSessionInbound = $xs end' <<<"$out")" \
+    || return 1
+  jq --argjson x "$(extras)" '
+      .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + $x.denyRead) | unique)
+    | .sandbox.network.deniedDomains = (((.sandbox.network.deniedDomains // []) + $x.deniedDomains) | unique)
+    | .permissions.deny = (((.permissions.deny // []) + $x.deny) | unique)
+    | if $x.enabled then .sandbox.enabled = true else . end
+    | if (.sandbox.filesystem.denyRead | length) == 0 then del(.sandbox.filesystem.denyRead) else . end
+    | if (.sandbox.filesystem | length) == 0 then del(.sandbox.filesystem) else . end
+    | if (.sandbox.network.deniedDomains | length) == 0 then del(.sandbox.network.deniedDomains) else . end
+    | if (.sandbox.network | length) == 0 then del(.sandbox.network) else . end
+    | if (.permissions.deny | length) == 0 then del(.permissions.deny) else . end
+    | if (.permissions | length) == 0 then del(.permissions) else . end' <<<"$out"
+}
+
+# Extra settings (a plugin's sandbox profile): every *.json in ~/.config/claude-levels/extra/ (owner-local, 0600,
+# never in the kit) is merged into every profile this script generates, full included, so a plugin can require
+# sandbox reads and hosts to be denied for its runs without the kit naming it. It can only tighten: the lists
+# sandbox.filesystem.denyRead, sandbox.network.deniedDomains and permissions.deny are appended, and
+# sandbox.enabled true is kept; any other key is ignored with a warning. A file that is not JSON, is not yours or that
+# others can write is skipped with a warning, never fatal. Warnings go to stderr and to the audit log.
+EXTRA="${WS_LEVEL_EXTRA:-$HOME/.config/claude-levels/extra}"
+extra_warn() {
+  echo "⚠ tmux-level: $1" >&2
+  "$HOME/.claude/hooks/audit.sh" level-extra "$1" <<<'{"cwd":"/"}' >/dev/null 2>&1 || true
+}
+# extras — {"denyRead": [...], "deniedDomains": [...], "deny": [...], "enabled": bool} from every accepted file.
+extras() {
+  local f j ign acc='{"denyRead": [], "deniedDomains": [], "deny": [], "enabled": false}'
+  for f in "$EXTRA"/*.json; do
+    [[ -f "$f" ]] || continue
+    if [[ ! -O "$f" || -n "$(find "$f" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
+      extra_warn "${f##*/}: not yours or writable by others, skipped (chmod 600)"; continue
+    fi
+    if ! j="$(jq -c 'if type == "object" then . else error("not an object") end' "$f" 2>/dev/null)"; then
+      extra_warn "${f##*/}: not a JSON object, skipped"; continue
+    fi
+    ign="$(jq -r '. as $r | [paths(type != "object" and type != "array") | map(tostring) | join(".")
+      | select((test("^(sandbox\\.filesystem\\.denyRead|sandbox\\.network\\.deniedDomains|permissions\\.deny)\\.[0-9]+$")
+                or (. == "sandbox.enabled" and $r.sandbox.enabled == true)) | not)] | unique | join(", ")' <<<"$j")"
+    [[ -z "$ign" ]] || extra_warn "${f##*/}: only tightening keys are taken, ignored: $ign"
+    acc="$(jq -c --argjson j "$j" 'def strs(x): if (x | type) == "array" then [x[] | strings] else [] end;
+      .denyRead += strs($j.sandbox.filesystem.denyRead) | .deniedDomains += strs($j.sandbox.network.deniedDomains)
+      | .deny += strs($j.permissions.deny) | .enabled = (.enabled or ($j.sandbox.enabled == true))' <<<"$acc")"
+  done
+  printf '%s\n' "$acc"
 }
 
 # inbound <level> — crossSessionInbound for that level (code.claude.com/docs/en/cross-session-messaging, «Control

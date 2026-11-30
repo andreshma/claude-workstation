@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- Extra settings for every level, for a plugin's sandbox profile: `tmux-level` merges every `*.json` in
+  `~/.config/claude-levels/extra/` (owner-local, 0600, never in the kit) into the profile it generates for each level,
+  full included. Only tightening keys are taken (`sandbox.filesystem.denyRead`, `sandbox.network.deniedDomains` and
+  `permissions.deny` appended, `sandbox.enabled: true` kept); anything else is ignored, and a file that is not JSON or
+  that others can write is skipped, each with a warning on stderr and in the audit log, never fatal. `ws-audit` lists
+  the active files; the guard already keeps `~/.config/claude-levels` away from Claude. See USAGE.
+
 - Recent work (R43): `Alt+r` opens the finder's work view with only the projects you touched in the last 24 hours (a
   tab's output or Claude state, a conversation, a checkout), outside the menu. Inside the finder, `Alt+d` goes to 7
   days, then 30, then back to 24 hours; the prompt (`work 24 h>`) and the header show the window, and on tmux 3.6 and

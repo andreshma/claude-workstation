@@ -943,6 +943,18 @@ settings cannot lift them. `strictAllowlist` needs Claude Code 2.1.219 or later 
 carries `WS_LEVEL=<level>`, which the MCP filter uses. New tabs start at `normal` unless you choose `full` in Menu →
 Settings (`tmux-level default full`).
 
+**Extra settings for every level (a plugin's sandbox profile).** A plugin that needs more sandbox restrictions for its
+runs can drop a JSON file in `~/.config/claude-levels/extra/` (yours, mode 0600; the kit ships none). `tmux-level`
+merges every `*.json` there into the profile of each level, full included, the next time a tab starts or changes
+level. It can only tighten: `sandbox.filesystem.denyRead`, `sandbox.network.deniedDomains` and `permissions.deny` are
+appended and `sandbox.enabled: true` is kept; any other key is ignored, and a file that is not JSON or that others can
+write is skipped, each with a warning in the audit log. `ws-audit` lists the active files. Claude cannot write that
+folder.
+
+```json
+{"sandbox": {"filesystem": {"denyRead": ["~/work/confidential"]}, "network": {"deniedDomains": ["smtp.example.com"]}}}
+```
+
 In every level, including `bare` and solo mode, the floor stays on: the `deny` rules (credential files, printing
 secrets, bypassing the git gate, the agent's own configuration), `disableBypassPermissionsMode` and the `guard.sh`
 hook, which fails closed (forced pushes, pushes to `main`, `--no-verify`, production changes, secrets written to

@@ -11,6 +11,9 @@
 #   3) over-restrictions removed: «git add .gitignore» and «ls notes.exe.md» ask nowhere (A17); in solo, the read-only
 #      excluded commands and «gh pr view», «az account show» do not ask, while the subcommands that change something,
 #      reveal a secret or call an API do (A19); unattended solo work can delete its build folders
+#   4) ws-audit accepts the new solo ask list and still catches a hole
+#   5) extra settings (a plugin's sandbox profile, ~/.config/claude-levels/extra/*.json): only the tightening keys are
+#      appended to every level, full included; a broken or loose file is skipped with a warning; ws-audit lists them
 # The same cases were run once against the real Claude Code (2.1.332) through a local fake API (see CHANGELOG).
 #
 # Usage: bash tests/level-permissions.sh      (exit 0 = all OK)
@@ -20,11 +23,11 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0 FAIL=0
 check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); echo "  ok   $d"; else FAIL=$((FAIL+1)); echo "  FAIL $d"; fi; }
 not()   { ! "$@"; }
-export HOME="$T/home" WS_LEVELS_DIR="$T/levels" WS_FULL_READ=0
+export HOME="$T/home" WS_LEVELS_DIR="$T/levels" WS_FULL_READ=0 CLAUDE_AUDIT_DIR="$T/audit" CLAUDE_AUDIT_ANCHORS="$T/anchors"
 unset WS_LEVEL WS_PROFILE WS_AGENT CLAUDECODE
 H="$ROOT/files/home"
 mkdir -p "$HOME/.claude" "$HOME/.config/claude-levels" "$HOME/.config/claude-solo"
-cp "$H/.claude/settings.json" "$HOME/.claude/"
+cp "$H/.claude/settings.json" "$HOME/.claude/"; mkdir -p "$HOME/.claude/hooks"; cp "$H/.claude/hooks/audit.sh" "$HOME/.claude/hooks/"
 cp "$H/.config/claude-levels/normal-adds.json" "$H/.config/claude-levels/network.json" "$HOME/.config/claude-levels/"
 cp "$H/.config/claude-solo/settings.json" "$HOME/.config/claude-solo/"
 L="$H/.local/bin/tmux-level"
@@ -118,6 +121,57 @@ print([s for s, n in out if n.startswith("solo profiles")][0])' "$H/.local/bin/w
 check "ws-audit: the generated solo profiles pass" test "$(solo_audit)" == ok
 jq '.permissions.ask -= ["Bash(gh api*)"]' "$WS_LEVELS_DIR/solo-net.json" > "$T/sn" && mv "$T/sn" "$WS_LEVELS_DIR/solo-net.json"
 check "ws-audit: a solo-net profile whose gh asks lost gh api fails" test "$(solo_audit)" == fail
+
+echo "== 5. extra settings: a plugin's sandbox profile in ~/.config/claude-levels/extra/"
+X="$HOME/.config/claude-levels/extra"; mkdir -p "$X"
+cat > "$X/role.json" <<'EOF'
+{"sandbox": {"enabled": true, "filesystem": {"denyRead": ["~/work/confidential"], "allowWrite": ["/"]},
+             "network": {"deniedDomains": ["mail.example.test"], "allowedDomains": ["*"]},
+             "excludedCommands": ["curl *"], "allowUnsandboxedCommands": true, "autoAllowBashIfSandboxed": true},
+ "permissions": {"deny": ["Read(~/work/confidential/**)"], "allow": ["Bash(*)"], "defaultMode": "bypassPermissions"},
+ "env": {"WS_LEVEL": "bare"}, "disableAllHooks": true}
+EOF
+printf '{not json' > "$X/broken.json"
+printf '{"permissions": {"deny": ["Bash(curl *)"]}}\n' > "$X/loose.json"
+chmod 600 "$X/role.json" "$X/broken.json"; chmod 666 "$X/loose.json"
+for l in normal full bare solo solo-net solo-unsandboxed; do
+  bash "$L" --profile "$l" > "$T/x-$l.json" 2> "$T/x-$l.err"; echo "$?" > "$T/x-$l.rc"
+done
+for l in normal full bare solo solo-net solo-unsandboxed; do
+  check "$l: the extra denyRead, deniedDomains and deny are appended" jq -e '
+    (.sandbox.filesystem.denyRead | index("~/work/confidential")) and (.sandbox.network.deniedDomains | index("mail.example.test"))
+    and (.permissions.deny | index("Read(~/work/confidential/**)"))' "$T/x-$l.json"
+done
+check "full keeps its own rules (the base deny list, no exclusions, its asks) with the extras appended" jq -e --slurpfile b "$H/.claude/settings.json" '
+  (.permissions.deny | length) == (($b[0].permissions.deny + ["Read(~/work/confidential/**)"]) | unique | length)
+  and (.sandbox | has("excludedCommands") | not) and (.permissions.ask | index("Bash(git push*)")) and .sandbox.autoAllowBashIfSandboxed' "$T/x-full.json"
+check "only tightening keys are taken: no allow, allowWrite, allowedDomains, excludedCommands, env or bypass mode" \
+  bash -c 'for f in "$@"; do jq -e "(.permissions.allow // [] | index(\"Bash(*)\") | not) and (.sandbox.filesystem.allowWrite | not)
+    and (.sandbox.network.allowedDomains // [] | index(\"*\") | not) and (.sandbox.excludedCommands // [] | index(\"curl *\") | not)
+    and (.env.WS_LEVEL | not) and (.permissions.defaultMode | not) and .disableAllHooks == false" "$f" >/dev/null || exit 1; done' _ "$T"/x-*.json
+check "an extra cannot turn the unsandboxed retry on (normal and full keep it off)" \
+  jq -es 'all(.[]; .sandbox.allowUnsandboxedCommands == false)' "$T/x-normal.json" "$T/x-full.json"
+check "sandbox.enabled true is kept, even at bare" jq -e '.sandbox.enabled == true' "$T/x-bare.json"
+check "the ignored keys are named in a warning" \
+  bash -c 'grep -q "role.json: only tightening keys are taken, ignored: .*permissions.allow" "$1" && grep -q "disableAllHooks" "$1"' _ "$T/x-normal.err"
+check "a file that is not JSON is skipped with a warning, never fatal" \
+  bash -c 'grep -q "broken.json: not a JSON object, skipped" "$1" && [[ $(cat "$2") == 0 ]]' _ "$T/x-normal.err" "$T/x-normal.rc"
+check "a file others can write is skipped (its deny is not taken)" \
+  bash -c 'grep -q "loose.json: not yours or writable by others" "$1" && ! jq -e ".permissions.deny | index(\"Bash(curl *)\")" "$2"' _ "$T/x-normal.err" "$T/x-normal.json"
+check "the warnings are in the audit log" bash -c 'grep -rhq "level-extra" "$1"' _ "$CLAUDE_AUDIT_DIR"
+rm -f "$X/broken.json" "$X/loose.json"; mkdir -p "$T/noextra"
+WS_LEVEL_EXTRA="$T/noextra" bash "$L" --profile normal > "$T/x-none.json" 2>/dev/null
+check "without extras the profile is as before" bash -c 'diff <(jq -S . "$1") <(jq -S . "$2") >/dev/null' _ "$T/x-none.json" "$T/normal.json"
+check "the guard keeps the extra folder away from Claude" \
+  bash -c 'jq -nc --arg c "echo {} > $2/x.json" "{tool_name:\"Bash\", tool_input:{command:\$c}, cwd:\"/tmp\"}" | bash "$1"; [[ $? == 2 ]]' _ "$H/.claude/hooks/guard.sh" "$X"
+xa="$(timeout 60 python3 -I -c '
+import importlib.machinery, sys
+m = importlib.machinery.SourceFileLoader("wsa", sys.argv[1]).load_module()
+out = []
+m.res = lambda st, name, *a, **k: out.append((st, name, a[0] if a else ""))
+m.p_sandbox()
+print([f"{s}|{n}|{d}" for s, n, d in out if n.startswith("extra level settings")][0])' "$H/.local/bin/ws-audit" 2>/dev/null | tail -1)"
+check "ws-audit lists the active extras" bash -c '[[ "$1" == "info|extra level settings (a plugin'"'"'s sandbox profile): 1 active|role.json (3 rule(s), sandbox on)" ]]' _ "$xa"
 
 echo
 echo "Result: $PASS ok · $FAIL failed"

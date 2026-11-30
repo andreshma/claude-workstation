@@ -762,6 +762,24 @@ def p_sandbox() -> None:
             bad.append(f"{name}.json: {', '.join(miss[:3])} leave the sandbox without an ask rule")
     res("ok" if not bad else "fail", "solo profiles: no command leaves the sandbox without asking", "; ".join(bad)[:120],
         "Regenerate them with tmux-level --settings-file solo (ADR-022); a hand-edited profile is not trusted.")
+    # Extra settings merged into every level (a plugin's sandbox profile): what is active, and what tmux-level skips.
+    xd = Path(os.environ.get("WS_LEVEL_EXTRA") or H / ".config/claude-levels/extra")
+    act, skip = [], []
+    for p in sorted(xd.glob("*.json")) if xd.is_dir() else []:
+        st = p.stat()
+        d = jload(p) if st.st_uid == os.geteuid() and not st.st_mode & 0o022 else None
+        if not isinstance(d, dict) or not d:
+            skip.append(p.name)
+            continue
+        sb = d.get("sandbox") or {}
+        n = sum(len(x) for x in ((sb.get("filesystem") or {}).get("denyRead"), (sb.get("network") or {}).get("deniedDomains"),
+                                 (d.get("permissions") or {}).get("deny")) if isinstance(x, list))
+        act.append(f"{p.name} ({n} rule(s){', sandbox on' if sb.get('enabled') is True else ''})")
+    if act or skip:
+        res("warn" if skip else "info", f"extra level settings (a plugin's sandbox profile): {len(act)} active",
+            ", ".join(act + [f"{s} SKIPPED" for s in skip])[:160],
+            "Merged into every level by tmux-level (only denyRead, deniedDomains, deny and sandbox on); a skipped file "
+            "is not JSON, not yours or writable by others.")
     # Environment variables with secrets: the sandbox does NOT filter the environment.
     suspect = [k for k in os.environ if re.search(r"(TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY|CLIENT_SECRET|CONNECTION_STRING)", k) and k not in ("GPG_TTY",)]
     res("ok" if not suspect else "fail", "secrets in environment variables", ", ".join(suspect), "Claude and its commands inherit the environment: move them to a vault.")

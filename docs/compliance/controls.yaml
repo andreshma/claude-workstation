@@ -184,9 +184,9 @@ controls:
     --with-network-tools and --unsandboxed as audited exceptions; expiry; worktree by default)
   - 'files/home/.config/claude-solo/settings.json:1-7 (sandbox enabled, autoAllowBashIfSandboxed,
     allowUnsandboxedCommands false: the unsandboxed retry is ignored)'
-  - 'files/home/.local/bin/tmux-level:221-240 (every solo variant from one generator: normal''s excluded commands become
+  - 'files/home/.local/bin/tmux-level:272-291 (every solo variant from one generator: normal''s excluded commands become
     ask rules; solo excludes nothing; solo-net brings them back, asking)'
-  - 'files/home/.local/bin/tmux-level:87-126 (ADR-038, A19: the read-only exclusions do not ask, az and gh ask by their
+  - 'files/home/.local/bin/tmux-level:93-132 (ADR-038, A19: the read-only exclusions do not ask, az and gh ask by their
     changing subcommands; normal and full get auto-allow inside the sandbox with asks for push and destructive commands)'
   - 'files/home/.local/bin/tmux-solo:44-55 (network tools: 1 h by default, 4 h at most, never with --unsandboxed)'
   - files/home/.local/bin/tmux-solo:60-67 (marks @csolo_until and @csolo_net; audit events solo-on, solo-network-tools,
@@ -244,7 +244,7 @@ controls:
     cmd.exe, wsl.exe, every .exe, Azure, Microsoft 365 and MemPalace writes)'
   - 'files/home/.claude/settings.json:310-324 (A9: publishing a package, npm, cargo, NuGet, PyPI, gem, asks at every level
     but bare)'
-  - 'files/home/.local/bin/tmux-level:87-95 (ADR-038: with auto-allow inside the sandbox, push and the commands that
+  - 'files/home/.local/bin/tmux-level:93-101 (ADR-038: with auto-allow inside the sandbox, push and the commands that
     destroy local work still ask at normal and full)'
   - '''ws-test: the MCP tools that send, delete or touch secrets, and PowerShell, always ask for confirmation'''
   check:
@@ -1137,9 +1137,9 @@ controls:
     files/home/.local/bin/ws-mcp-jail:96-102 (B-13, B-15, B-21: popups, the bar''s subscription and the MCP jail''s
     state dir follow the pane''s profile)'
   - docs/adr/0037-per-tab-isolation-at-use-time.md
-  - 'files/home/.local/bin/tmux-level:325-366 (A8: claude-resume records the tab''s level, profile, identity and solo expiry
+  - 'files/home/.local/bin/tmux-level:371-410 (A8: claude-resume records the tab''s level, profile, identity and solo expiry
     under its own pid before Claude starts, 0600; refused from inside Claude or from any other caller)'
-  - 'files/home/.local/lib/ws-level-state.sh:29-60 (the hooks find that state by walking up their process tree, the start
+  - 'files/home/.local/lib/ws-level-state.sh:29-58 (the hooks find that state by walking up their process tree, the start
     time guarding against a reused pid)'
   - 'files/home/.claude/hooks/guard.sh:64-69 (WS_AGENT and WS_PROFILE from that state, so a repository''s env block
     cannot drop the identity checks)'
@@ -1441,6 +1441,7 @@ controls:
   - 'files/home/.local/bin/ws-mcp-jail:118-119 (jailed MCP servers: no network unless the registration says --net)'
   - 'files/home/.claude/settings.json:969 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
   - files/home/.local/bin/tmux-level:221-240 (in solo no command leaves the sandbox without asking; ADR-022)
+  - files/home/.local/bin/tmux-level:272-291 (in solo no command leaves the sandbox without asking; ADR-022)
   - 'files/home/.local/bin/ws-mcp-jail:107-108 (jailed MCP servers: no network unless the registration says --net)'
   - 'files/home/.claude/settings.json:1018 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
   - 'files/home/.config/claude-levels/network.json (full and solo: strictAllowlist, the GitHub API and github.com denied)'
@@ -1449,8 +1450,12 @@ controls:
   - files/home/.local/bin/ws-egress-proxy:160-211 (jailed MCP servers with egress reach only their listed hosts)
   - files/home/.local/bin/ws-mcp-jail:107,181,195
   - 'files/home/.local/bin/ws-audit:920-944 (ws-audit: base denies, the full profile, Claude Code 2.1.219 or later)'
+  - 'files/home/.local/bin/tmux-level:166-215 (extra settings, a plugin''s sandbox profile in ~/.config/claude-levels/extra:
+    denyRead, deniedDomains and deny appended to every level, sandbox on kept, anything else ignored with an audited warning)'
+  - files/home/.local/bin/ws-audit:633-652 (lists the active extras and the skipped ones)
   check:
   - jq -e '.sandbox.network.allowedDomains | all(test("^[*][.]?(com|net|org|io)$") | not)' files/home/.claude/settings.json
+  - bash tests/level-permissions.sh
   - bash tests/solo-sandbox.sh
   - bash tests/level-network.sh
   - bash tests/mcp-egress.sh
