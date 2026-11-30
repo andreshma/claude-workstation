@@ -36,6 +36,8 @@ All notable changes to this project are documented here. The format is based on
   branch have fixed widths, and the monitor line's numbers and sparklines keep theirs. The other tabs no longer show
   the subagent count `◆N` (their `●` turns purple; the current tab says "🐝 3 agents").
 - `ws-settings help` printed two lines of code after its usage.
+- A menu flickered while the pane behind it was busy (Claude's spinner): tmux now uses synchronized output
+  (`terminal-features xterm*:sync`), so Windows Terminal shows each redraw at once.
 
 ## [4.0.0] - 2026-11-26
 
