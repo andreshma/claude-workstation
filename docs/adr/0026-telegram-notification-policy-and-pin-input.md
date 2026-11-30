@@ -1,6 +1,6 @@
 # 0026. Telegram notification policy (approvals, digest, quiet hours) and PIN input that just works
 
-- Status: Accepted
+- Status: Accepted; amended by [0035](0035-telegram-pin-lockout-reply-window-and-client-tabs.md) (a PIN lockout and 6-digit PINs)
 - Date: 2026-11-26
 
 ## Context and problem statement

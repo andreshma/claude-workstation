@@ -71,6 +71,8 @@ if [[ -f "$G/interop-once" ]]; then rm -f "$G/interop-once"; [[ "$1" == has ]] &
 case "$1" in
   get) [[ -f "$G/secret" ]] && cat "$G/secret" ;;
   has) [[ -f "$G/secret" ]] || exit 3 ;;
+  set) IFS= read -r v; printf '%s' "$v" > "$G/secret" ;;
+  delete) rm -f "$G/secret" ;;
 esac
 EOF
 chmod 755 "$G/bin"/* "$HOME/.local/bin/ws-secret"
@@ -164,6 +166,43 @@ check "  ws-telegram status shows «PIN in the service: no»" bash -c "bash '$W'
 reset; risky_pressed; mkdir -p "$G/state"; : > "$G/state/ws-stop-all"; msg 42 101 "4821"; svc
 check "with the emergency stop on a PIN does nothing, is deleted and the reply says why" \
   bash -c "! test -s '$G/keys' && grep -q 'emergency stop is on' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+
+echo "1b) the PIN lockout (T2) and 6-digit PINs"
+# press_risky <command>: a new risky dialog notified and its 🔐 pressed; PM = the id of the PIN prompt.
+press_risky() {
+  dialog "$1"; tg notify wait %1 "Claude needs your permission: $1"; svc
+  press "$(jq -r .mid "$G"/st/pending/*.json | sort -n | tail -1)" 1; svc
+  PM="$(basename "$(ls -t "$G"/st/to-run/*.json | head -1)" .json)"
+}
+reset; risky_pressed; msg 42 101 "0000"; msg 42 101 "1111"; svc; msg 42 101 "4821"; svc
+check "two wrong PINs, then the right one: approved, and the 24 h count is kept" bash -c "grep -qx 1 '$G/keys' && [[ \$(wc -l < '$G/st/pin-fails-24h') == 2 ]]"
+press_risky "terraform destroy"; msg 42 "$PM" "2222"; msg 42 "$PM" "3333"; svc
+check "  the 4th wrong PIN in 24 h says how many are left" bash -c "cat '$G/calls' '$G'/st/outbox/*.json 2>/dev/null | grep -q '4 of 5 in 24 h'"
+msg 42 "$PM" "5555"; svc
+check "the 5th wrong PIN in 24 h turns Telegram off (locked)" bash -c "test -f '$G/cfg/locked' && ! bash '$W' active"
+check "  says so on the phone, with how to turn it on" grep -q 'I turned Telegram off.*ws-telegram on' "$G/calls"
+check "  drops every pending button and PIN request" bash -c "! ls '$G'/st/to-run/*.json '$G'/st/pending/*.json"
+check "  and is audited" has_ev pin_locked
+msg 42 - "4821"; svc
+check "  after it the right PIN does nothing (the service stays off)" bash -c "[[ \$(grep -cx 1 '$G/keys') == 1 ]]"
+check "  ws-telegram status says it is locked" bash -c "bash '$W' status | grep -q '^Locked: 5 wrong PINs'"
+check "only ws-telegram on, on the PC, clears it (and the count)" bash -c "bash '$W' on | grep -q 'lockout cleared' && bash '$W' active && ! test -f '$G/st/pin-fails-24h'"
+reset; mkdir -p "$G/st"; now=$(date +%s); printf '%s\n' $((now - 90000)) $((now - 90000)) $((now - 90000)) $((now - 90000)) > "$G/st/pin-fails-24h"
+risky_pressed; msg 42 101 "0000"; svc
+check "wrong PINs older than 24 h do not count" bash -c "! test -f '$G/cfg/locked' && [[ \$(wc -l < '$G/st/pin-fails-24h') == 1 ]]"
+reset; printf '%s\n' "$now" "$now" "$now" "$now" > "$G/st/pin-fails-24h"; : > "$G/screen"; : > "$G/cfg/text"
+tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc; msg 42 100 "0000 yes go on"; svc
+check "a wrong PIN in a text reply counts toward the same limit" bash -c "test -f '$G/cfg/locked' && ! test -s '$G/keys'"
+bash "$W" on >/dev/null
+reset; check "a new PIN must have 6 digits (a 4-digit one is refused and not left stored)" \
+  bash -c "! printf '1234\n' | bash '$W' text pin >/dev/null 2>&1 && ! test -f '$G/secret'"
+check "  a 6-digit one is stored" bash -c "printf '482155\n' | bash '$W' text pin 2>&1 | grep -q 'PIN updated' && [[ \$(cat '$G/secret') == 482155 ]]"
+reset; svc
+check "an existing 4-digit PIN still loads, and status warns it is short" bash -c "bash '$W' status | grep -q 'shorter than 6 digits'"
+mkdir -p "$G/st/digest"; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; printf 'notify=approvals\ndigest=1h\n' > "$G/cfg/settings"; tg digest tick
+check "  and every digest reminds you" grep -qs 'fewer than 6 digits' "$G"/st/outbox/*_a.json
+reset; printf '482155' > "$G/secret"; svc
+check "a 6-digit PIN loads with no warning" bash -c "! bash '$W' status | grep -q 'shorter than 6'"
 
 echo "2) never silent"
 reset; sticker; svc

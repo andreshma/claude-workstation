@@ -1126,8 +1126,8 @@ ws-telegram notify approvals   # default: only what needs you at once, the rest 
 ws-telegram notify digest|all|off   # only digests · everything at once · only security alerts
 ws-telegram digest 1h      # digest period: 30m | 1h (default) | 2h | 4h | off; «digest now» sends one now
 ws-telegram quiet 22:00-07:00  # quiet hours (24 h, may cross midnight) · quiet off
-ws-telegram text on        # free-text replies, protected by a 4–6 digit PIN (off by default)
-ws-telegram text pin       # sets or changes the PIN (also needed to approve risky dialogs from the phone)
+ws-telegram text on        # free-text replies, protected by your 6-digit PIN (off by default)
+ws-telegram text pin       # sets or changes the PIN: 6 digits (also needed to approve risky dialogs from the phone)
 ws-telegram approve risky  # default: the PIN only for risky approvals · approve pin: for every approval
 ws-telegram forget         # deletes token, chat and state
 ```
@@ -1155,7 +1155,7 @@ minutes.
 | From the phone | How |
 |---|---|
 | Answer a permission or question dialog | Tap one of the buttons (the dialog's options, or "⎋ Cancel"). Codes are single-use and expire in 10 minutes. Approving a risky dialog (an MCP tool, an ask rule, a command that runs outside the sandbox; marked 🔐) asks for your PIN, and the key is sent only if the same dialog is still on screen. "Don't ask again" and other persistent allows are never offered |
-| Send the PIN (🔐) | Send only the digits (`1234`, or `pin 1234`). With one PIN request pending, any way works: a Reply to the 🔐 message, a Reply to the dialog's notification, or a new message. With several pending, Reply to the 🔐 message you mean (the bot says so). The message is deleted at once; the 🔐 message then shows the outcome. 5 minutes, single use; 3 wrong PINs in 1 h cancel every request |
+| Send the PIN (🔐) | Send only the digits (`123456`, or `pin 123456`). With one PIN request pending, any way works: a Reply to the 🔐 message, a Reply to the dialog's notification, or a new message. With several pending, Reply to the 🔐 message you mean (the bot says so). The message is deleted at once; the 🔐 message then shows the outcome. 5 minutes, single use; 3 wrong PINs in 1 h cancel every request, and **5 wrong PINs in 24 h turn Telegram off** until you run `ws-telegram on` on the PC (a right PIN in between does not reset the count; ADR 0035) |
 | Reply with text to an open question | Reply to the notification starting with your PIN, then a space and the answer (`1234 use the opaque cursor`). Requires `ws-telegram text on` |
 | Run a command Claude proposed | Tap "▶ Run" under the command, then send your PIN. Only read-only commands of an allow list (`git status`, `git log`, `ls`, `kubectl get`, `az account show`…, without shell syntax or `.exe`) get the button; everything else arrives as text only, to be run at the PC |
 | Stop a tab that an anomaly alert names | Tap "⛔ Stop this tab" (runs `ws-stop-all --pane` for it) |

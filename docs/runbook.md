@@ -623,19 +623,25 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   was revoked: `ws-telegram setup`), `HTTP 409` (two services poll the bot: `pkill -f 'ws-telegram service'`, tmux
   starts one again). The service backs off (5 s … 5 min) while the network is down.
 - **The PIN does not work:**
-  1. Send only the digits (`1234` or `pin 1234`). With one 🔐 request pending, a new message or a Reply to the 🔐
+  1. Send only the digits (`123456` or `pin 123456`). With one 🔐 request pending, a new message or a Reply to the 🔐
      message or to the dialog's notification all work; with several pending, Reply to the 🔐 message you mean. The
      bot always answers: read what it says.
   2. "No PIN request is pending": the request expired (5 min) or was used; tap the 🔐 button again.
   3. "The service has no PIN": `ws-telegram status` → «PIN in the service». «no PIN is set» → `ws-telegram text pin`.
      «the Windows Credential Manager did not answer» → Windows interop was not ready; it is retried every minute; check
      `ws-secret has telegram-pin; echo $?` (0 = stored) and, if it keeps failing, `wsl --shutdown` from Windows.
-  4. "Wrong PIN (n of 3)": 3 in 1 h cancel every request (and, for text replies, turn text replies off:
-     `ws-telegram text on`). Change the PIN: `ws-telegram text pin` (or Menu → Workstation → Telegram).
-  5. The 🔐 message shows the outcome: "PIN accepted: approved …" or "the screen changed: nothing was sent" (the dialog
+  4. "Wrong PIN (n of 3 in 1 h, m of 5 in 24 h)": 3 in 1 h cancel every request (and, for text replies, turn text
+     replies off: `ws-telegram text on`). Change the PIN: `ws-telegram text pin` (6 digits; or Menu → Workstation →
+     Telegram). A 4- or 5-digit PIN set before still works; `ws-telegram status` and the digest ask you to change it.
+  5. **"I turned Telegram off" after 5 wrong PINs in 24 h (ADR 0035):** nothing is sent or answered from the phone
+     and every pending button and PIN request was dropped. A right PIN in between does not reset this count. If the
+     wrong PINs were not yours, change the PIN first (`ws-telegram text pin`); then `ws-telegram on` (or the menu's
+     on/off), which clears the lockout and the count. `ws-telegram status` shows «Locked: …» with the time.
+  6. The 🔐 message shows the outcome: "PIN accepted: approved …" or "the screen changed: nothing was sent" (the dialog
      is gone or different: answer on the PC).
-  6. The log has the metadata: `tail ~/.local/share/ws-telemetry/telegram/$(date +%F).jsonl` (`approve_asks_pin`,
-     `approve_authorized`, `pin_ambiguous`, `pin_no_request`, `pin_unavailable`, `pin_wrong`; never the PIN).
+  7. The log has the metadata: `tail ~/.local/share/ws-telemetry/telegram/$(date +%F).jsonl` (`approve_asks_pin`,
+     `approve_authorized`, `pin_ambiguous`, `pin_no_request`, `pin_unavailable`, `pin_wrong`, `pin_locked`; never the
+     PIN).
 - **Too many Telegram messages:** Menu → Workstation → Telegram, or:
   `ws-telegram notify approvals` (only what needs you, plus the digest), `ws-telegram notify digest` (only digests and
   security alerts), `ws-telegram digest 2h` (30m, 1h, 2h, 4h, off), `ws-telegram quiet 22:00-07:00` (only security

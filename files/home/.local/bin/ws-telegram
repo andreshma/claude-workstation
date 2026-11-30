@@ -38,6 +38,8 @@
 #   · Approving a risky permission dialog (an ask rule, a command that runs outside the sandbox, an MCP tool or a
 #     dangerous command) asks for the PIN the same way; `ws-telegram approve pin` asks it for every approval.
 #     "Yes, and don't ask again" (and other persistent allows) is never offered as a button: only on the PC.
+#   · The PIN has 6 digits (an older 4- or 5-digit one still works, with a warning). 3 wrong PINs in 1 h cancel the
+#     pending requests; 5 in 24 h, whatever came between, turn Telegram off until you turn it on on the PC (ADR 0035).
 #   · Everything is logged in ~/.local/share/ws-telemetry/telegram/ (without the screen text); approvals, denials,
 #     PIN checks and ▶ Run commands (redacted) also go to the audit hash chain (~/.claude/audit, WS-SEC-011).
 set -uo pipefail
@@ -57,14 +59,15 @@ die() { echo "✖ $*" >&2; exit 1; }
 chat_id() { sed -n 's/^chat_id=//p' "$CFG/config" 2>/dev/null; }
 configured() { [[ -n "$(chat_id)" ]]; }
 # Marker files are user settings: the old Spanish names (apagado, texto, ejecutar-sin-pin) still count if they exist.
-is_off() { [[ -f "$CFG/off" || -f "$CFG/apagado" ]]; }
+# locked: turned off by 5 wrong PINs in 24 h (pin_strike); only `ws-telegram on` on the PC clears it.
+is_off() { [[ -f "$CFG/off" || -f "$CFG/apagado" || -f "$CFG/locked" ]]; }
 log_event() {   # event detail [command] — the command (▶ Run) goes only to the audit log, redacted there
   mkdir -p "$LOGD" && chmod 700 "$LOGD"
   jq -nc --arg e "$1" --arg d "${2:-}" '{ts: (now | todate), event: $e, detail: $d}' >> "$LOGD/$(date +%F).jsonl" 2>/dev/null || true
   case "$1" in
     approve_authorized|approve_blocked|approve_asks_pin|command_authorized|command_blocked|command_asks_pin|run|\
     pin_wrong|unauthorized|refused_persistent|text_reply|text_rejected|text_off|action|invalid|command_expired|\
-    pin_ambiguous|pin_unavailable|setting_changed)
+    pin_ambiguous|pin_unavailable|pin_locked|setting_changed)
       audit_tg "$1 ${2:-}" "${3:-}" ;;
   esac
   return 0
@@ -92,7 +95,7 @@ remember_message() {   # mid pane → accepts Reply on any notification from tha
   [[ -n "$2" && "$2" != null ]] || return 0
   mkdir -p "$ST/messages"; jq -nc --arg p "$2" '{pane: $p}' > "$ST/messages/$1.json"
 }
-# Text replies to Claude's open questions: off by default; they require a PIN (4–6 digits, in Windows).
+# Text replies to Claude's open questions: off by default; they require the PIN (6 digits, in Windows).
 text_enabled() { [[ -f "$CFG/text" || -f "$CFG/texto" ]]; }
 # State files written by the Spanish version (queued notifications, pending codes) carry the old key names:
 # they are read with the new ones. Nothing on disk is rewritten.
@@ -133,11 +136,46 @@ load_pin() {
   unset out
   mkdir -p "$ST"
   if [[ -n "$PIN" ]]; then
-    printf '%s loaded\n' "$(date +%FT%T)" > "$ST/pin-status"; log_event pin_loaded ""; return 0
+    printf '%s loaded%s\n' "$(date +%FT%T)" "$(pin_short && echo ' short')" > "$ST/pin-status"; log_event pin_loaded ""; return 0
   fi
   printf '%s missing: %s\n' "$(date +%FT%T)" "$PIN_REASON" > "$ST/pin-status"
   log_event pin_unavailable "$PIN_REASON"; return 1
 }
+
+#######################################
+# PIN lockout (T2, ADR 0035). Every wrong PIN (an approval, ▶ Run or a text reply) is also written to
+# $ST/pin-fails-24h, which neither a right PIN nor the 3-in-1-h cancel clears: the 5th wrong PIN in 24 h turns
+# Telegram off with the marker $CFG/locked (a file Claude cannot write or delete), drops every pending code and PIN
+# request and tells you so. Only you turn it on again, on the PC: `ws-telegram on` (or the menu), which also clears
+# the count. Globals: CHAT, PIN_DAY (the count in 24 h, for the messages). Returns: 0 if Telegram was locked now.
+#######################################
+PIN_LOCK_N=5 PIN_DAY=0
+pin_strike() {
+  local f="$ST/pin-fails-24h" now; now=$(date +%s)
+  mkdir -p "$ST"
+  { [[ -f "$f" ]] && awk -v t=$(( now - 86400 )) '$1 > t' "$f"; echo "$now"; } > "$f.tmp" && mv "$f.tmp" "$f"
+  PIN_DAY="$(wc -l < "$f")"
+  (( PIN_DAY >= PIN_LOCK_N )) || return 1
+  mkdir -p "$CFG"; date +%FT%T > "$CFG/locked"
+  rm -f "$ST"/to-run/*.json "$ST"/pending/*.json "$ST"/open/*.json "$ST/pin-fails"
+  log_event pin_locked "$PIN_DAY wrong PINs in 24 h"
+  tg sendMessage "$(jq -nc --arg c "$CHAT" --arg t "🚨 $PIN_DAY wrong PINs in 24 h: I turned Telegram off and dropped every pending button and PIN request. Nothing more is sent or answered from the phone until you turn it on, on the PC: ws-telegram on (Menu → Workstation → Telegram). If it was not you, change the PIN there first: ws-telegram text pin" \
+     '{chat_id: $c, text: $t}')" >/dev/null
+  publish_settings
+  return 0
+}
+pin_locked() { [[ -f "$CFG/locked" ]]; }
+unlock_pin() {   # `ws-telegram on` on the PC: clears the lockout and the count of wrong PINs
+  pin_locked || return 0
+  rm -f "$CFG/locked" "$ST/pin-fails-24h" "$ST/pin-fails"; log_event setting_changed "pin lockout cleared"
+  tell "Telegram PIN lockout cleared (the count of wrong PINs starts again)."
+}
+warn_short_pin() {   # on the PC: a stored PIN of 4 or 5 digits still works, but should be replaced
+  [[ "$(pin)" =~ ^[0-9]{4,5}$ ]] && echo "⚠ Your PIN has fewer than 6 digits; change it: ws-telegram text pin"
+  return 0
+}
+# A PIN of fewer than 6 digits (set before 6 were required) still works; status and every digest ask for a new one.
+pin_short() { [[ -n "$PIN" ]] && (( ${#PIN} < 6 )); }
 
 # ▶ Run asks for your PIN (ADR-013): the button runs nothing; it answers with a message you reply to with the PIN.
 # `ws-telegram run no-pin` goes back to the direct button (less safe: whoever holds your unlocked phone can run).
@@ -220,7 +258,7 @@ handle_message() {
   if [[ -n "$a" ]] && pin_request_for "$a" >/dev/null; then
     if [[ "$txt" =~ $PIN_FIRST_RE ]]; then handle_pin "$a" "$mid" "${BASH_REMATCH[2]}"; return; fi
     log_event message_ignored "format pin"
-    say format-pin "Nothing was done. To approve or run, send only your PIN (4 to 6 digits, e.g. 1234) as a Reply to the 🔐 message, or as a new message when it is the only one pending." "$mid"
+    say format-pin "Nothing was done. To approve or run, send only your PIN (only the digits, e.g. 123456) as a Reply to the 🔐 message, or as a new message when it is the only one pending." "$mid"
     return
   fi
   text_reply "$a" "$mid" "$txt"
@@ -229,8 +267,8 @@ handle_message() {
 help_text() {
   printf '%s\n' "How to answer from Telegram:" \
     "• Dialogs: tap the buttons of the notification." \
-    "• 🔐 (risky approval or ▶ Run): send only your PIN, e.g. 1234, as a Reply to the 🔐 message, or as a new message when it is the only one pending. It is deleted from the chat at once." \
-    "• Open questions (ws-telegram text on): Reply to the notification with your PIN, a space and the answer: 1234 use the opaque cursor." \
+    "• 🔐 (risky approval or ▶ Run): send only your PIN, e.g. 123456, as a Reply to the 🔐 message, or as a new message when it is the only one pending. It is deleted from the chat at once." \
+    "• Open questions (ws-telegram text on): Reply to the notification with your PIN, a space and the answer: 123456 use the opaque cursor." \
     "Settings on the PC: Menu → Workstation → Telegram, or ws-telegram status."
 }
 
@@ -286,11 +324,12 @@ handle_pin() {
   fi
   f="$ST/pin-fails"; find "$f" -mmin +60 -delete 2>/dev/null; echo x >> "$f"; fails="$(wc -l < "$f")"
   log_event pin_wrong "$fails run"
-  alert "🚨 Wrong PIN while trying to run a command or approve a dialog ($fails of 3 in 1 h)." "" "" sec
+  pin_strike && return
+  alert "🚨 Wrong PIN while trying to run a command or approve a dialog ($fails of 3 in 1 h; $PIN_DAY of $PIN_LOCK_N in 24 h turn Telegram off)." "" "" sec
   if (( fails >= 3 )); then
     rm -f "$ST"/to-run/*.json "$f"; log_event command_blocked "3 wrong PINs"
     say pin-blocked "3 wrong PINs: I cancelled every pending PIN request. Do it on the PC." "$pm"
-  else say pin-wrong "Wrong PIN ($fails of 3 in 1 h); nothing was done. Send only your PIN again." "$pm"; fi
+  else say pin-wrong "Wrong PIN ($fails of 3 in 1 h, $PIN_DAY of $PIN_LOCK_N in 24 h); nothing was done. Send only your PIN again." "$pm"; fi
 }
 
 #######################################
@@ -319,7 +358,7 @@ text_reply() {
     log_event text_no_target "a=${a:-none}"
     [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
     if [[ -n "$a" ]]; then say no-target "Nothing was sent: that message is not a live notification of a Claude tab (they last 1 h). Reply to the tab's latest notification: your PIN, a space and the answer." "$mid"
-    else say no-target "Nothing was sent: I do not know which tab it is for. Use Reply (swipe the message to reply) on the tab's notification: your PIN, a space and the answer (e.g. 1234 yes, go ahead)." "$mid"; fi
+    else say no-target "Nothing was sent: I do not know which tab it is for. Use Reply (swipe the message to reply) on the tab's notification: your PIN, a space and the answer (e.g. 123456 yes, go ahead)." "$mid"; fi
     return
   fi
   if (( $(date +%s) > $(load_state "$oq" | jq -r '.expires // 9999999999') )); then
@@ -343,17 +382,19 @@ text_reply() {
   # PIN first: "4821 use an opaque cursor"
   if [[ ! "$txt" =~ ^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?([0-9]{4,6})[[:space:][:punct:]]+(.+)$ ]]; then
     log_event text_rejected "format"
-    say text-format "Nothing was sent. Format of a text reply: your PIN, a space and the answer (e.g. 1234 use the opaque cursor), as a Reply to the tab's notification." "$mid"
+    say text-format "Nothing was sent. Format of a text reply: your PIN, a space and the answer (e.g. 123456 use the opaque cursor), as a Reply to the tab's notification." "$mid"
     return
   fi
   if [[ "${BASH_REMATCH[2]}" != "$PIN" ]]; then
     del_msg "$mid"
     f="$ST/pin-fails"; find "$f" -mmin +60 -delete 2>/dev/null; echo x >> "$f"; fails="$(wc -l < "$f")"
-    log_event pin_wrong "$fails"; alert "🚨 Wrong PIN in a text reply ($fails of 3 in 1 h)." "" "" sec
+    log_event pin_wrong "$fails"
+    pin_strike && return
+    alert "🚨 Wrong PIN in a text reply ($fails of 3 in 1 h; $PIN_DAY of $PIN_LOCK_N in 24 h turn Telegram off)." "" "" sec
     if (( fails >= 3 )); then
       rm -f "$CFG/text" "$CFG/texto" "$f"; log_event text_off "3 wrong PINs"
       say text-blocked "3 wrong PINs: I turned text replies off. To turn them back on, on the PC: ws-telegram text on"
-    else say text-wrong "Wrong PIN ($fails of 3 in 1 h); nothing was sent. Format: your PIN, a space and the answer."; fi
+    else say text-wrong "Wrong PIN ($fails of 3 in 1 h, $PIN_DAY of $PIN_LOCK_N in 24 h); nothing was sent. Format: your PIN, a space and the answer."; fi
     return
   fi
   rest="${BASH_REMATCH[3]}"; rest="${rest:0:2000}"
@@ -1042,6 +1083,8 @@ digest_build() {
   alerts_n="$(jq -s '[.[] | select(.kind != "done" and .kind != "wait" and .kind != "question")] | length' "$ev" 2>/dev/null || echo 0)"
   t+=$'\n\n'"Since $since: ${done_n:-0} turns finished · ${alerts_n:-0} alerts held for this digest."
   t+=$'\n'"Mode: $(notify_mode), digest every $(digest_label)$([[ "$(setting quiet off)" =~ $QUIET_RE ]] && echo ", quiet $(setting quiet off)") (Menu → Workstation → Telegram)."
+  # A PIN set before 6 digits were required (the service wrote «loaded short»): a reminder in every digest.
+  grep -qs ' loaded short$' "$ST/pin-status" && t+=$'\n'"⚠ Your PIN has fewer than 6 digits: on the PC, ws-telegram text pin."
   printf '%s' "$fp" > "$ST/digest/fp"; printf '%s' "$now" > "$ST/digest/last"
   [[ -f "$ev" ]] && mv "$ev" "$ST/digest/events.prev.jsonl"
   DIGEST_TABS="$tabs" alert "$(redact <<<"$t")" "${acts%;}" "" sec-digest
@@ -1518,6 +1561,8 @@ service() {
     while IFS= read -r u; do
       [[ -n "$u" ]] || continue
       offset=$(( $(jq -r .update_id <<<"$u") + 1 ))
+      # Turned off (or locked by wrong PINs) while handling this batch: the rest is read and ignored.
+      if is_off; then log_event message_ignored "telegram off"; continue; fi
       jq -e '.callback_query' <<<"$u" >/dev/null && handle_button "$(jq -c .callback_query <<<"$u")"
       jq -e '.message' <<<"$u" >/dev/null && handle_message "$(jq -c .message <<<"$u")"
     done < <(jq -c '.result[]' <<<"$r")
@@ -1689,6 +1734,7 @@ case "${1:-}" in
     case "${2:-}" in
       pin) rm -f "$CFG/run-no-pin" "$CFG/ejecutar-sin-pin"
            ws-secret has telegram-pin 2>/dev/null || [[ -n "${WS_TELEGRAM_PIN:-}" ]] || echo "You have no PIN yet: ws-telegram text pin"
+           warn_short_pin
            log_event setting_changed "run=pin"; publish_settings; tell "▶ Run: asks for your PIN" ;;
       no-pin) : > "$CFG/run-no-pin"; log_event setting_changed "run=no-pin"; publish_settings
               tell "▶ Run: no PIN (whoever holds your unlocked phone can run)" ;;
@@ -1699,13 +1745,17 @@ case "${1:-}" in
     case "${2:-}" in
       on)
         if ! { [[ -n "${WS_TELEGRAM_PIN:-}" ]] || ws-secret has telegram-pin 2>/dev/null; }; then
-          echo "First set your PIN (4 to 6 digits; it is stored in the Windows Credential Manager):"
+          echo "First set your PIN (6 digits; it is stored in the Windows Credential Manager):"
           ws-secret set telegram-pin || die "the PIN was not saved"
-          [[ "$(pin)" =~ ^[0-9]{4,6}$ ]] || { ws-secret delete telegram-pin 2>/dev/null; die "the PIN must have 4 to 6 digits"; }
-        fi
+          [[ "$(pin)" =~ ^[0-9]{6}$ ]] || { ws-secret delete telegram-pin 2>/dev/null; die "the PIN must have 6 digits"; }
+        else warn_short_pin; fi
         mkdir -p "$CFG"; : > "$CFG/text"; echo "Text replies: on (Reply to the question, starting with your PIN)" ;;
       off) rm -f "$CFG/text" "$CFG/texto"; echo "Text replies: off" ;;
-      pin) ws-secret set telegram-pin && [[ "$(pin)" =~ ^[0-9]{4,6}$ ]] && echo "PIN updated" || die "the PIN must have 4 to 6 digits" ;;
+      pin) echo "Your PIN: 6 digits (approvals, ▶ Run and text replies from Telegram; 5 wrong in 24 h turn Telegram off)."
+           ws-secret set telegram-pin || die "the PIN was not saved"
+           # A PIN of the wrong shape is not left stored: the service would refuse it anyway.
+           [[ "$(pin)" =~ ^[0-9]{6}$ ]] || { ws-secret delete telegram-pin 2>/dev/null; die "the PIN must have 6 digits; set it again: ws-telegram text pin"; }
+           echo "PIN updated" ;;
       toggle)
         if text_enabled; then rm -f "$CFG/text" "$CFG/texto"; m="off"
         elif ws-secret has telegram-pin 2>/dev/null; then mkdir -p "$CFG"; : > "$CFG/text"; m="on"
@@ -1721,9 +1771,9 @@ case "${1:-}" in
   service) shift; service "$@" ;;
   selftest) selftest ;;
   off) mkdir -p "$CFG"; : > "$CFG/off"; log_event setting_changed "telegram off"; publish_settings; tell "Telegram: off" ;;
-  on) rm -f "$CFG/off" "$CFG/apagado"; log_event setting_changed "telegram on"; publish_settings; ensure; tell "Telegram: on" ;;
+  on) unlock_pin; rm -f "$CFG/off" "$CFG/apagado"; log_event setting_changed "telegram on"; publish_settings; ensure; tell "Telegram: on" ;;
   toggle)   # used by the menu
-    if is_off; then rm -f "$CFG/off" "$CFG/apagado"; ensure; m="on"; else mkdir -p "$CFG"; : > "$CFG/off"; m="off"; fi
+    if is_off; then unlock_pin; rm -f "$CFG/off" "$CFG/apagado"; ensure; m="on"; else mkdir -p "$CFG"; : > "$CFG/off"; m="off"; fi
     log_event setting_changed "telegram $m"; publish_settings
     configured || m="not configured (run: ws-telegram setup)"
     tmux display-message "Telegram: $m" 2>/dev/null || echo "Telegram: $m" ;;
@@ -1734,12 +1784,13 @@ case "${1:-}" in
   status)
     if configured; then echo "Configured: bot @$(sed -n 's/^bot=//p' "$CFG/config") · $(is_off && echo off || echo on)"
     else echo "Not configured (ws-telegram setup)"; fi
+    pin_locked && echo "Locked: $PIN_LOCK_N wrong PINs in 24 h turned Telegram off at $(cat "$CFG/locked"). If it was not you: ws-telegram text pin; then: ws-telegram on"
     if service_alive; then echo "Service: running (PID $(cat "$ST/service.pid"))"; else echo "Service: stopped (ws-telegram ensure)"; fi
     echo "Sends: $(notify_mode) — $(mode_text "$(notify_mode)")"
     echo "Digest: $(digest_label)$([[ -s "$ST/digest/last" ]] && echo " · last $(date -d "@$(cat "$ST/digest/last")" +%H:%M 2>/dev/null)") · quiet hours: $(quiet_label)$(in_quiet && echo " (now: quiet)")"
     echo "Pending an answer: $(find "$ST/pending" -name '*.json' 2>/dev/null | wc -l) · PIN requests: $(live_pin_requests | wc -l)"
     # Never the PIN: only whether the running service has it (written by the service, see load_pin).
-    if [[ -s "$ST/pin-status" ]]; then echo "PIN in the service: $(cut -d' ' -f2- "$ST/pin-status" | sed 's/^loaded$/yes (loaded)/; s/^missing: /no — /') (at $(cut -d' ' -f1 "$ST/pin-status"))"
+    if [[ -s "$ST/pin-status" ]]; then echo "PIN in the service: $(cut -d' ' -f2- "$ST/pin-status" | sed 's/^loaded$/yes (loaded)/; s/^loaded short$/yes (loaded), but shorter than 6 digits: change it with ws-telegram text pin/; s/^missing: /no — /') (at $(cut -d' ' -f1 "$ST/pin-status"))"
     else echo "PIN in the service: not known yet (the service reads it when it starts)"; fi
     echo "Text replies: $(text_enabled && echo "on (with PIN)" || echo off)"
     echo "▶ Run: $(run_needs_pin && echo "asks for your PIN" || echo "no PIN") · approvals: PIN for $( [[ $(approve_mode) == pin ]] && echo every one || echo risky dialogs)"
