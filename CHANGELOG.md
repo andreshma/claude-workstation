@@ -208,6 +208,13 @@ All notable changes to this project are documented here. The format is based on
   source-file, the kit's tab options (`@clevel`, `@cprofile*`, `@csolo*`, `@cs*`), set-environment, set-hook,
   bind, new windows or panes and chained `\;`. `TMUX_TMPDIR` is no longer a blocked switch in custom tabs.
 - ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
+### Fixed
+
+- On tmux 3.7 and later, a folder or session name with a control character made `new-window` fail, and
+  `tmux-open`, `tmux-template`, `tmux-bring` and `tw`/`two`/`tp` then typed `claude-resume …` into the pane you were
+  in (E-03). They now replace control characters in names with `?`, double every `#` in `-c`, `-n` and `-s`
+  (`tmux-template` and `tmux-bring` did not), and type nothing unless tmux created the tab. `tests/find-work.sh`
+  passes on tmux 3.8 (`WS_TEST_TMUX=/path/to/tmux`).
 
 ## [4.1.0] - 2026-11-30
 

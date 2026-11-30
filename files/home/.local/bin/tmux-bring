@@ -139,15 +139,22 @@ fi
 read -rp "Open them $( (( start )) && echo "and start Claude in each one" || echo "(ready to resume with Enter)")? [y/N] " r
 [[ "$r" =~ ^([yY]([eE][sS])?|[sS]([iIíÍ])?)$ ]] || { echo "Nothing changed."; exit 0; }
 
+# -s, -n and -c are tmux formats: every # doubled (WS-SEC-028); control characters in a name become «?» (tmux 3.7
+# and later refuse them, E-03).
+lit() { printf '%s' "${1//#/##}"; }
+tname() { lit "${1//[[:cntrl:]]/?}"; }
 ensure_session() {   # creates the group's session if missing, with an initial tab that gets replaced
   tmux has-session -t "=$1" 2>/dev/null && return 0
-  tmux new-session -d -s "$1" -n "·$1" -c "$HOME"
+  tmux new-session -d -s "$(lit "$1")" -n "$(tname "·$1")" -c "$(lit "$HOME")"
 }
 for l in "${list[@]}"; do
   IFS="$TAB" read -r g n d id _ <<<"$l"
-  ensure_session "$g"
+  g="${g//[[:cntrl:]]/?}"
+  ensure_session "$g" || { echo "  ✖ could not create the session [$g]"; continue; }
   (( win )) && import_conv "${file[$d]}" "$d"
-  w="$(tmux new-window -d -P -F '#{window_id}' -t "=$g:" -n "$n" -c "$d")"
+  w="$(tmux new-window -d -P -F '#{window_id}' -t "=$g:" -n "$(tname "$n")" -c "$(lit "$d")")" || w=""
+  # Nothing is typed without the new tab: an empty target would be the pane you are in.
+  [[ "$w" =~ ^@[0-9]+$ ]] || { echo "  ✖ could not open [$g] $n"; continue; }
   # claude-resume: at the normal level, with exactly that conversation.
   if (( start )); then tmux send-keys -t "$w" "claude-resume --resume $id" Enter
   else tmux send-keys -t "$w" "claude-resume --resume $id"; fi   # ready: Enter to resume
@@ -156,7 +163,7 @@ done
 
 if (( reorg )); then
   while IFS="$TAB" read -r wid d; do
-    g="$(group_of "$d")"; ensure_session "$g"
+    g="$(group_of "$d")"; g="${g//[[:cntrl:]]/?}"; ensure_session "$g" || continue
     tmux move-window -d -s "$wid" -t "=$g:" 2>/dev/null && echo "  moved    [$g] $(tmux display -p -t "$wid" '#W')"
   done < <(tmux list-windows -t '=dev' -F "#{window_id}${TAB}#{pane_current_path}" 2>/dev/null | awk -F "$TAB" -v h="$HOME" '$2 != h')
 fi

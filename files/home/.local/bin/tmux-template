@@ -53,9 +53,15 @@ if [[ -z "$name" ]]; then
 fi
 f="$D/$name.conf"; [[ -f "$f" ]] || { echo "Template $name does not exist"; exit 1; }
 
-w="$(tmux new-window -P -F '#{window_id}' -c "$dir" -n "$(basename "$dir")")"
-main_pane="$(tmux display -p -t "$w" '#{pane_id}')"
-run_in() { [[ -n "$2" ]] && tmux send-keys -t "$1" -l -- "$2" && tmux send-keys -t "$1" Enter; }
+# -c and -n are tmux formats: every # doubled (WS-SEC-028); control characters in a name become «?» (tmux 3.7 and
+# later refuse them, E-03).
+lit() { printf '%s' "${1//#/##}"; }
+tname() { lit "${1//[[:cntrl:]]/?}"; }
+w="$(tmux new-window -P -F '#{window_id}' -c "$(lit "$dir")" -n "$(tname "$(basename "$dir")")")" || w=""
+main_pane=""; [[ "$w" =~ ^@[0-9]+$ ]] && main_pane="$(tmux display -p -t "$w" '#{pane_id}')"
+# Nothing is typed without a pane: an empty target would be the pane you are in.
+[[ "$main_pane" =~ ^%[0-9]+$ ]] || { tmux display "✖ Template $(tname "$name"): the tab could not be opened"; exit 1; }
+run_in() { [[ "$1" =~ ^%[0-9]+$ && -n "$2" ]] && tmux send-keys -t "$1" -l -- "$2" && tmux send-keys -t "$1" Enter; }
 layout=""
 # The Spanish instructions of templates saved by earlier versions are still read.
 while IFS= read -r l || [[ -n "$l" ]]; do
@@ -67,11 +73,11 @@ while IFS= read -r l || [[ -n "$l" ]]; do
     right|derecha|below|abajo)
       read -r pct cmd <<<"$rest"; [[ "$pct" =~ ^[0-9]+%$ ]] || { cmd="$rest"; pct=50%; }
       flag=-h; [[ "$inst" == below || "$inst" == abajo ]] && flag=-v
-      p="$(tmux split-window "$flag" -l "$pct" -t "$main_pane" -c "$dir" -d -P -F '#{pane_id}')"
+      p="$(tmux split-window "$flag" -l "$pct" -t "$main_pane" -c "$(lit "$dir")" -d -P -F '#{pane_id}')" || p=""
       run_in "$p" "$cmd" ;;
     window|ventana)
       read -r vn cmd <<<"$rest"
-      v="$(tmux new-window -d -P -F '#{pane_id}' -c "$dir" -n "$vn")"; run_in "$v" "$cmd" ;;
+      v="$(tmux new-window -d -P -F '#{pane_id}' -c "$(lit "$dir")" -n "$(tname "$vn")")" || v=""; run_in "$v" "$cmd" ;;
     layout|acomodo) layout="$rest" ;;
     *) tmux display "Template $name: unknown instruction «$inst»" ;;
   esac

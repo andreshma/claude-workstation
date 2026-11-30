@@ -19,11 +19,13 @@
 # Every tmux server here is private (-L fw with its own TMUX_TMPDIR, never yours); where tmux cannot create its
 # socket (Claude Code's sandbox) the live parts are skipped and say so.
 # Usage: bash tests/find-work.sh      (exit 0 = all OK)
+#        WS_TEST_TMUX=/path/to/tmux bash tests/find-work.sh    the live part with another tmux build (3.8: E-03)
 set -uo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; T="$(realpath "$T")"
+TMUXBIN="${WS_TEST_TMUX:-$(command -v tmux)}"
 cleanup() {
-  [[ -d "$T/tm" ]] && env -u TMUX TMUX_TMPDIR="$T/tm" tmux -L fw kill-server 2>/dev/null
+  [[ -d "$T/tm" ]] && env -u TMUX TMUX_TMPDIR="$T/tm" "$TMUXBIN" -L fw kill-server 2>/dev/null
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -246,14 +248,14 @@ check "tests run for real in the hostile folder: the command gets its exact path
 check "…and nothing in the name ran (no PWNED file anywhere)" no_pwned
 
 echo "== 6. live: a private tmux server"
-TM=(env -u TMUX TMUX_TMPDIR="$T/tm" tmux -L fw)
+TM=(env -u TMUX TMUX_TMPDIR="$T/tm" "$TMUXBIN" -L fw)
 mkdir -p "$T/tm"
 if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/null; then
   tmx() { "${TM[@]}" "$@"; }
   # tmux-open needs the launcher functions: a fake functions.sh whose Claude command is a harmless echo.
   printf '_claude_cmd() { echo "claude-resume"; }\n_claude_mark() { :; }\n' > "$HOME/.config/tmux-claude/functions.sh"
   # Every tmux the scripts run reaches the private server only.
-  mkdir -p "$T/bin"; printf '#!/bin/sh\nexec env TMUX_TMPDIR="%s" %s -L fw "$@"\n' "$T/tm" "$(command -v tmux)" > "$T/bin/tmux"
+  mkdir -p "$T/bin"; printf '#!/bin/sh\nexec env TMUX_TMPDIR="%s" %s -L fw "$@"\n' "$T/tm" "$TMUXBIN" > "$T/bin/tmux"
   chmod +x "$T/bin/tmux"
   export PATH="$T/bin:$PATH"
   tmux new-window -d -t dev: -c "$W/api" "sleep 300"
@@ -269,9 +271,11 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
   # tmux-open with the hostile folder: a new tab whose name and folder stay literal, nothing runs.
   "$B/tmux-open" --dir "$W/$HOSTILE" --new >/dev/null 2>&1
   w2="$(tmux list-windows -t '=other' -F '#{window_id}' 2>/dev/null | head -1)"
-  # Reference: a window given the same values with every # doubled by hand. tmux prints names through its own
-  # escaping (\033, \$), so the hostile tab must print exactly as this one does.
-  wr="$(tmux new-window -d -P -F '#{window_id}' -t dev: -n "${HOSTILE//#/##}" -c "$W/${HOSTILE//#/##}" "sleep 300")"
+  # Reference: a window given the same values with every # doubled by hand and, in the name, the control characters
+  # as «?» (tmux 3.7 and later refuse them in a name, E-03). tmux prints names through its own escaping (\$), so the
+  # hostile tab must print exactly as this one does.
+  hn="${HOSTILE//[[:cntrl:]]/?}"
+  wr="$(tmux new-window -d -P -F '#{window_id}' -t dev: -n "${hn//#/##}" -c "$W/${HOSTILE//#/##}" "sleep 300")"
   # shellcheck disable=SC2016  # the formats are tmux's, not the shell's
   fmtn='#{window_name}' fmtp='#{pane_start_path}'
   check "tmux-open --new: the tab is named literally after the hostile folder" \
@@ -285,6 +289,24 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
   waitcall() { local i; for i in $(seq 1 30); do grep -qx "$1" "$T/claude-calls" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
   check "tmux-open --new typed a new conversation into the new tab's shell (claude-resume --new)" waitcall 'claude-resume --new'
   check "the server is still there" tmux has-session -t dev
+  # E-03: when tmux refuses to create the tab (a tmux that fails new-window and new-session), nothing is typed into
+  # any pane. The wrapper records every send-keys; the launchers must stop before reaching one.
+  mkdir -p "$T/failbin"
+  printf '#!/bin/sh\ncase "$1" in new-window|new-session|split-window) echo "refused" >&2; exit 1 ;; send-keys) echo "$*" >> "%s/sent" ;; esac\nexec "%s" "$@"\n' \
+    "$T" "$T/bin/tmux" > "$T/failbin/tmux"; chmod +x "$T/failbin/tmux"
+  : > "$T/sent"
+  PATH="$T/failbin:$PATH" "$B/tmux-open" --dir "$W/api" --new >/dev/null 2>&1
+  check "E-03 tmux-open: a tab tmux refuses → it stops, nothing typed anywhere" test ! -s "$T/sent"
+  mkdir -p "$HOME/.config/tmux-claude/templates"; printf '# t\nclaude\nright 30%% echo x\n' > "$HOME/.config/tmux-claude/templates/t.conf"
+  : > "$T/sent"; PATH="$T/failbin:$PATH" "$B/tmux-template" t "$W/api" >/dev/null 2>&1
+  check "E-03 tmux-template: the same" test ! -s "$T/sent"
+  : > "$T/sent"; PATH="$T/failbin:$PATH" bash -c 'source "$1"; tw "$2"; two "$2"; tp "$2"' _ "$ROOT/files/home/.config/tmux-claude/functions.sh" "$W/api" >/dev/null 2>&1
+  check "E-03 functions.sh tw, two and tp: the same" test ! -s "$T/sent"
+  # A name with control characters (refused by tmux 3.7+): the tab opens, named with «?» in their place.
+  mkdir -p "$W/ctl"$'\t'"x"$'\x7f'"y"
+  "$B/tmux-open" --dir "$W/ctl"$'\t'"x"$'\x7f'"y" --new >/dev/null 2>&1
+  check "E-03 tmux-open: a folder with control characters opens as ctl?x?y" \
+    bash -c 'tmux list-windows -a -F "#{window_name}" | grep -qxF "ctl?x?y"'
   # Interactive, with the real fzf in a pane of the private server: opens on «work», Alt+Enter lists the actions.
   if command -v fzf >/dev/null; then
     pf="$(tmux new-window -d -P -F '#{pane_id}' -t dev: "env -u FZF_DEFAULT_OPTS '$F'")"
