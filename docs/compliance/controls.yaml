@@ -379,6 +379,7 @@ controls:
   - OWASP-AITM:T17
   - OWASP-MCP10:MCP04
   - ATLAS:AML.T0110
+  - ISO27001:A.5.21
   status: partial
   evidence:
   - files/mcp-servers.lock.json (exact versions and the npm sha512 of each npm server; local servers pinned on first use;
@@ -641,6 +642,7 @@ controls:
   - OWASP-RTM:4.5.2
   - OWASP-RTM:5.2.1
   - ATLAS:AML.T0081
+  - ISO27001:A.8.9
   status: implemented
   evidence:
   - 'files/home/.claude/hooks/guard.sh:68-100 (protected locations: hard for settings, hooks, ~/.claude.json, plugins,
@@ -1219,6 +1221,7 @@ controls:
   - MCSB:IR-2
   - OWASP-AITM:T7
   - CAF:manage.monitor
+  - ISO27001:A.8.16
   status: implemented
   evidence:
   - files/home/.local/bin/ws-anomaly:4-12,52-80 (guard blocks, denials and sandbox hits per session in a window; threshold)
@@ -1328,6 +1331,7 @@ controls:
   - OWASP-MCP10:MCP01
   - ATLAS:AML.T0083
   - ISO25010:Security
+  - ISO27001:A.8.3
   status: implemented
   evidence:
   - files/home/.local/lib/ws-credential-paths.txt (one list, the same entries as sandbox.filesystem.denyRead; a glob
@@ -1519,6 +1523,7 @@ controls:
   - MCSB:IM-8
   - MCSB:DP-6
   - MCSB:DP-8
+  - ISO27001:A.5.17
   status: implemented
   evidence:
   - files/home/.local/bin/ws-secret:1-44
@@ -1547,6 +1552,7 @@ controls:
   - OWASP-LLM26:LLM08
   - OWASP-LLM26:LLM02
   - MCSB:IM-8
+  - ISO27001:A.8.12
   status: implemented
   evidence:
   - files/home/.claude/hooks/guard.sh:406-413 (writes with a secret are blocked)
@@ -1571,6 +1577,7 @@ controls:
   - CIS-v8:3.13
   - WAF-SEC:SE:03
   - OWASP-LLM26:LLM02
+  - ISO27001:A.8.12
   status: implemented
   evidence:
   - files/home/.local/bin/ws-redact:13-24
@@ -1608,6 +1615,7 @@ controls:
   - MCSB:LT-3
   - OWASP-AITM:T8
   - OWASP-MCP10:MCP08
+  - ISO27001:A.8.15
   status: implemented
   evidence:
   - files/home/.claude/hooks/audit.sh:30-46 (command redacted, file path, WebFetch URL without query string, search query,
@@ -1642,6 +1650,8 @@ controls:
   - OWASP-AITM:T8
   - CIS-v8:8.1
   - ISO25010:Security
+  - ISO27001:A.8.15
+  - CSA-AICM:LOG-02
   status: partial
   evidence:
   - files/home/.claude/hooks/audit.sh:8-12,51-62 (each entry carries prev, the sha256 of the line before it; first line
@@ -1712,6 +1722,8 @@ controls:
   - MCSB:DP-4
   - CIS-v8:11.4
   - CAF:manage.protect
+  - ISO27001:A.8.13
+  - CSA-AICM:BCR-08
   status: implemented
   evidence:
   - files/home/.local/bin/ws-backup-lite:13-15,168-183 (encrypted to the age recipients and the cloud key; otherwise a
@@ -1750,6 +1762,7 @@ controls:
   - MCSB:BR-4
   - WAF-REL:RE:09
   - ISO25010:Reliability
+  - ISO27001:A.8.13
   status: implemented
   evidence:
   - files/home/.local/bin/ws-backup-lite:192 (sha256 of each backup)
@@ -1784,6 +1797,8 @@ controls:
   - MCSB:DS-6
   - WAF-OE:OE:06
   - WAF-OE:OE:11
+  - ISO27001:A.5.21
+  - ISO27001:A.8.19
   status: implemented
   evidence:
   - 'files/home/.local/bin/ws-kit-update:44-55 (verify_release: annotated tag, tag name matches, git verify-tag against
@@ -1824,6 +1839,8 @@ controls:
   - MCSB:DS-2
   - MCSB:AM-5
   - OWASP-AITM:T17
+  - ISO27001:A.5.21
+  - ISO27001:A.8.19
   status: partial
   evidence:
   - .github/workflows/ci.yml:25,76,101 (actions pinned by commit SHA with the version as a comment)
@@ -1889,6 +1906,7 @@ controls:
   - WAF-OE:OE:04
   - ISO25010:Maintainability
   - ISO25010:Functional suitability
+  - ISO27001:A.8.25
   status: implemented
   evidence:
   - .github/workflows/ci.yml:19-194 (lint, SAST and secrets, zizmor, SBOM, kit tests, every security suite, clean
@@ -1949,6 +1967,7 @@ controls:
   - NSA-DAISS:Update and patch regularly
   - MCSB:PV-5
   - MCSB:PV-6
+  - ISO27001:A.8.8
   status: implemented
   evidence:
   - files/home/.local/bin/ws-audit:773-786 (counts the security pocket only; warns when unattended-upgrades is not
@@ -2128,6 +2147,7 @@ controls:
   - MCSB:PV-1
   - MCSB:PV-2
   - WAF-REL:RE:10
+  - ISO27001:A.8.9
   status: implemented
   evidence:
   - files/home/.local/bin/ws-audit:1-21,1061-1094
@@ -2201,6 +2221,8 @@ controls:
   maps_to:
   - MCSB:LT-7
   - CSF:PR.PS-04
+  - ISO27001:A.8.17
+  - CSA-AICM:LOG-06
   status: implemented
   evidence:
   - files/home/.local/bin/ws-audit:840-959 (skew against the Windows clock over 5 s warns; without interop, NTP state
@@ -2313,6 +2335,7 @@ controls:
   - WAF-OE:OE:08
   - WAF-REL:RE:09
   - CIS-v8:17.3
+  - ISO27001:A.5.24
   status: implemented
   evidence:
   - docs/governance/AI-INCIDENT-RESPONSE.md#common-steps (stop with ws-stop-all, preserve evidence with ws-audit --verify-log,
@@ -2439,6 +2462,7 @@ controls:
   - ISO42001:A.8
   - CIS-v8:7.2
   - CIS-v8:17.2
+  - ISO27001:A.8.8
   status: implemented
   evidence:
   - SECURITY.md#supported-versions
@@ -2467,6 +2491,7 @@ controls:
   - ISO42001:A.10
   - CAF:govern.assess-risks
   - MCSB:AM-2
+  - ISO27001:A.5.19
   status: implemented
   evidence:
   - docs/governance/AI-BOM.md#external-services (retention and terms of every external service, with the source and the
@@ -2494,6 +2519,7 @@ controls:
   - WAF-OE:OE:05
   - ISO25010:Maintainability
   - ISO25010:Flexibility
+  - ISO27001:A.8.32
   status: implemented
   evidence:
   - GOVERNANCE.md (merging, roles)
@@ -2525,6 +2551,7 @@ controls:
   - MCSB:PA-4
   - MCSB:DP-6
   - CIS-v8:3.5
+  - ISO27001:A.5.17
   status: implemented
   evidence:
   - docs/runbook.md#rotating-secrets (rotate or revoke per secret; uninstall and offboarding)

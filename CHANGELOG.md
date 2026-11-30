@@ -118,6 +118,14 @@ All notable changes to this project are documented here. The format is based on
   provenance, `gh attestation verify`), and are published only then; a published release is never changed again
   (`--clobber` is gone). The runbook says how to turn on immutable releases. OpenSSF Scorecard runs weekly and on
   pushes to main, with its SARIF in code scanning.
+### Changed
+
+- Compliance frameworks brought up to date (D-14): MITRE ATLAS release 2026.11 is recorded (the nine technique ids the
+  catalogue cites keep their names), the OWASP LLM `LLM07:2025` to `LLM08:2026` Hidden Context Exposure crosswalk is
+  confirmed, and `frameworks.md` states that CIS publishes no WSL benchmark. Two framework prefixes are added:
+  `ISO27001` (ISO/IEC 27001:2022 with Amd 1:2024, fifteen Annex A controls) and `CSA-AICM` (CSA AI Controls Matrix
+  v1.1, three controls inherited from the Cloud Controls Matrix). The monthly `framework_currency.py` check now also
+  alerts when MITRE ATLAS tags a newer release than the one recorded.
 
 ## [4.1.0] - 2026-11-30
 

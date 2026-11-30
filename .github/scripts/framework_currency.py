@@ -5,17 +5,20 @@ Checks the OWASP lists the catalogue leans on most (Top 10 for LLM Applications 
 Applications): fetches each official page named in the Sources table and looks for an edition year newer than the one
 recorded. It also watches the Microsoft cloud security benchmark (MCSB, versioned «vN», possibly «(preview)»): a page
 that names a newer major version (v3), or a recorded preview that is no longer marked as preview anywhere on the page
-(it became generally available), is a change. Network trouble is a warning (exit 0): the check is retried next month. A newer edition prints an
+(it became generally available), is a change. MITRE ATLAS publishes monthly data releases tagged «vYYYY.MM» on GitHub:
+a latest release newer than the «Release YYYY.MM» recorded is a change. Network trouble is a warning (exit 0): the
+check is retried next month. A newer edition prints an
 issue-ready message (also to the step summary) and exits 1, so the scheduled run turns red and the owner is told.
 The other frameworks are re-verified by hand at the quarterly review (docs/governance/REVIEW-CADENCE.md).
 
 Usage: python3 .github/scripts/framework_currency.py [--summary FILE] [--root DIR] [--page PREFIX=FILE]...
-       --page replaces the download of that prefix's page with a local file (tests).
+       --page replaces the download of that prefix's page (for ATLAS, its release JSON) with a local file (tests).
 """
 
 from __future__ import annotations
 
 import html
+import json
 import re
 import sys
 import urllib.request
@@ -35,6 +38,10 @@ BENCHMARKS = {"MCSB": r"cloud security benchmark"}
 PREVIEW = re.compile(
     r"\bv(\d+)\s*\(preview\)|\bv(\d+) is currently in preview", re.IGNORECASE
 )
+# Frameworks released as «vYYYY.MM» tags of a GitHub repository: prefix → its latest-release API URL.
+RELEASES = {
+    "ATLAS": "https://api.github.com/repos/mitre-atlas/atlas-data/releases/latest"
+}
 UA = "framework-currency-check/1.0"
 
 
@@ -92,6 +99,23 @@ def benchmark_changes(page: str, recorded: str, words: str) -> list[str]:
     if "preview" in recorded.lower() and have in majors and have not in previews:
         out.append(f"v{have} is no longer marked as preview (generally available)")
     return out
+
+
+def year_month(text: str) -> tuple[int, int] | None:
+    """The first «YYYY.MM» release number in a text (a recorded version, or a tag such as v2026.11)."""
+    m = re.search(r"(?<![\d.])(20\d\d)\.(0[1-9]|1[0-2])(?![\d])", text)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def release_changes(page: str, recorded: str) -> list[str]:
+    """What changed for a monthly-release framework: GitHub's latest-release JSON names a newer «vYYYY.MM» tag than
+    the release recorded in frameworks.md. A page without a readable tag raises (the caller only warns)."""
+    have = year_month(recorded)
+    tag = str(json.loads(page).get("tag_name") or "")
+    latest = year_month(tag)
+    if not have or not latest:
+        raise ValueError(f"no YYYY.MM release in «{recorded}» or in the tag «{tag}»")
+    return [f"the latest release is {tag}"] if latest > have else []
 
 
 def page_years(page: str, words: str) -> set[int]:
@@ -181,6 +205,26 @@ def main(argv: list[str]) -> int:
         )
         if found:
             changed.append((prefix, s, found))
+    for prefix, url in RELEASES.items():
+        s = src.get(prefix)
+        if not s:
+            warned.append(f"{prefix}: not in the Sources table of frameworks.md")
+            continue
+        try:
+            page = (
+                Path(local[prefix]).read_text(encoding="utf-8")
+                if prefix in local
+                else fetch(url)
+            )
+            found = release_changes(page, s["version"])
+        except Exception as e:  # noqa: BLE001 — any network or format failure is a warning, never a red run
+            warned.append(f"{prefix}: could not read {url} ({type(e).__name__}: {e})")
+            continue
+        print(
+            f"{prefix}: recorded «{s['version']}», {'; '.join(found) or 'still the latest release'}"
+        )
+        if found:
+            changed.append((prefix, s, found))
     lines = []
     if changed:
         lines += [
@@ -211,7 +255,8 @@ def main(argv: list[str]) -> int:
             ),
             (
                 "4. Update the ASI cross-reference in `docs/THREAT_MODEL.md` if the agentic list changed; for MCSB, "
-                "re-read the control ids and titles of the new edition (PA-6 was renamed between v1 and v2)."
+                "re-read the control ids and titles of the new edition (PA-6 was renamed between v1 and v2); for "
+                "ATLAS, check that every `ATLAS:` id of controls.yaml keeps its name in the new release's ATLAS.yaml."
             ),
         ]
     for w in warned:
@@ -219,7 +264,7 @@ def main(argv: list[str]) -> int:
         lines.append(f"> warning: {w}")
     if not changed:
         print(
-            "✔ the OWASP LLM and agentic Top 10 and MCSB editions recorded in frameworks.md are still the newest named"
+            "✔ the OWASP LLM and agentic Top 10, MCSB and ATLAS editions recorded in frameworks.md are still the newest"
         )
     if summary and lines:
         with open(summary, "a", encoding="utf-8") as fh:

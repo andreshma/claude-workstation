@@ -192,8 +192,12 @@ printf '<title>OWASP GenAI LLM Top 10 2027</title><h2>LLM Top 10 for 2027</h2>' 
 printf '<title>Overview of the Microsoft cloud security benchmark v2 (preview)</title><h1>Overview of Microsoft cloud security benchmark v2 (preview)</h1><div class="NOTE"><p>Microsoft cloud security benchmark v2 is currently in preview.</p></div>' > "$T/mcsb.html"
 printf '<title>Overview of the Microsoft cloud security benchmark v2</title><h1>Overview of Microsoft cloud security benchmark v2</h1><p>Released.</p>' > "$T/mcsb-ga.html"
 printf '<title>Overview of the Microsoft cloud security benchmark v3 (preview)</title><h1>Microsoft cloud security benchmark v3 (preview)</h1><p>v2 (preview) was superseded.</p>' > "$T/mcsb-v3.html"
+# ATLAS fixtures: GitHub's latest-release JSON for the recorded release, a newer one, and one without a tag.
+printf '{"tag_name": "v2026.11", "name": "v2026.11"}' > "$T/atlas.json"
+printf '{"tag_name": "v2026.12", "name": "v2026.12"}' > "$T/atlas-new.json"
+printf '{"message": "API rate limit exceeded"}' > "$T/atlas-bad.json"
 fc() { python3 -I "$FC" --root "$ROOT" --page "OWASP-ASI=$T/asi.html" --page "OWASP-LLM26=$T/asi.html" --page "OWASP-LLM25=$1" \
-         --page "MCSB=${2:-$T/mcsb.html}" --summary "$T/sum.md"; }
+         --page "MCSB=${2:-$T/mcsb.html}" --page "ATLAS=${3:-$T/atlas.json}" --summary "$T/sum.md"; }
 check "the recorded editions are current: exit 0" fc "$T/asi.html"
 check "a newer LLM edition: exit 1"               not fc "$T/llm27.html"
 check "…with an issue-ready summary"              grep -q 'Framework edition changed' "$T/sum.md"
@@ -205,6 +209,14 @@ check "…named in the summary"                     grep -q 'v2 is no longer mar
 : > "$T/sum.md"
 check "an MCSB v3: exit 1"                        not fc "$T/asi.html" "$T/mcsb-v3.html"
 check "…named in the summary"                     grep -q 'names v3' "$T/sum.md"
+check "frameworks.md records ATLAS as a YYYY.MM release" grep -qE '^\| `ATLAS` \| [^|]+ \| Release 20[0-9]{2}\.[01][0-9] ' "$ROOT/docs/compliance/frameworks.md"
+: > "$T/sum.md"
+check "a newer ATLAS release: exit 1"             not fc "$T/asi.html" "$T/mcsb.html" "$T/atlas-new.json"
+check "…named in the summary"                     grep -q 'MITRE ATLAS.*latest release is v2026.12' "$T/sum.md"
+check "an ATLAS answer without a tag only warns (exit 0)" bash -c "$(declare -f fc); FC='$FC' ROOT='$ROOT' T='$T'; fc '$T/asi.html' '$T/mcsb.html' '$T/atlas-bad.json' | grep -q '::warning::ATLAS'"
+check "ISO27001 and CSA-AICM are frameworks of the catalogue, with coverage rows" bash -c "
+  grep -q '^### \`ISO27001\`' '$ROOT/docs/compliance/frameworks.md' && grep -q '^### \`CSA-AICM\`' '$ROOT/docs/compliance/frameworks.md' &&
+  grep -q '^| ISO27001 | ' '$ROOT/docs/compliance/assessment.md' && grep -q '^| CSA-AICM | ' '$ROOT/docs/compliance/assessment.md'"
 
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

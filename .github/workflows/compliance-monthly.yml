@@ -1,7 +1,8 @@
 # Monthly continuous evidence (WS-GOV-005, WS-GOV-004): the control catalogue, the AI-BOM and the framework editions.
 # tests/compliance.sh and tests/ai-bom.sh also run on every push in ci.yml (suites job); this schedule catches what
 # changes without a commit: an implemented control's check that starts failing on a fresh runner, and a new edition
-# of the OWASP LLM or agentic Top 10 (the run turns red with an issue-ready summary; network errors only warn).
+# of the OWASP LLM or agentic Top 10, MCSB or MITRE ATLAS (the run turns red with an issue-ready summary; network
+# errors only warn).
 # GitHub's own actions are pinned by commit SHA with the version as a comment (Dependabot keeps them current).
 name: compliance-monthly
 
@@ -49,5 +50,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: OWASP Top 10 for LLM and for agentic applications
+      - name: OWASP Top 10 for LLM and for agentic applications, MCSB and MITRE ATLAS
         run: python3 .github/scripts/framework_currency.py --summary "$GITHUB_STEP_SUMMARY"

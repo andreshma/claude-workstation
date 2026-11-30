@@ -319,7 +319,8 @@ GitHub release. See the [runbook](runbook.md#signing-a-release).
 Monthly on a schedule, and by hand (`workflow_dispatch`): `tests/compliance.sh`, `tests/ai-bom.sh` and the
 framework-currency check `.github/scripts/framework_currency.py`, which fetches the OWASP Top 10 for LLM and agentic
 applications pages and the Microsoft cloud security benchmark overview and compares the edition with the one recorded
-in `docs/compliance/frameworks.md` (for MCSB: the end of the v2 preview or a v3); a changed edition fails softly with a message ready to paste into an issue. Review it as part of the
+in `docs/compliance/frameworks.md` (for MCSB: the end of the v2 preview or a v3), and reads the latest MITRE ATLAS data
+release tag (`vYYYY.MM`) from GitHub to compare it with the ATLAS release recorded there; a changed edition fails softly with a message ready to paste into an issue. Review it as part of the
 [review cadence](governance/REVIEW-CADENCE.md).
 
 A branch-protection rule that lists required checks uses the names shown in GitHub: `Lint (shellcheck, Python, JSON,
