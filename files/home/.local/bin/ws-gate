@@ -278,30 +278,50 @@ push_msgs() {
 # push_secrets <git log range…> — gitleaks over the commits being pushed, whatever happened at commit time: a commit
 # made with --no-verify (or -n), before the gate was installed or in another clone is scanned here (A7). Mandatory as
 # at commit time: without gitleaks the push is blocked unless ws.gate.allowNoGitleaks (logged).
+# gitleaks exits 1 both on a finding and on an error (a bad range, a git failure), so the gate asks it for its own
+# code on findings: LEAKS_RC is a finding, any other non-zero exit is an error that names itself (R45).
+LEAKS_RC=42
 push_secrets() {
-  local x
+  local x rc out
   (( $# )) || return 0
   if ! has gitleaks; then missing_tool gitleaks allowNoGitleaks "the commits of this push" "$(root)"; return 0; fi
   for x in "$@"; do
-    gitleaks detect --source "$(root)" --log-opts="$x" --redact --no-banner >/dev/null 2>&1 && continue
-    err "gitleaks found possible secrets in the pushed commits. Details: gitleaks detect --log-opts='$x' --redact -v"
-    note "rewrite those commits without the secret (and rotate it): a later commit that deletes it does not help"
+    out="$(gitleaks detect --source "$(root)" --log-opts="$x" --redact --no-banner --exit-code "$LEAKS_RC" 2>&1 >/dev/null)"; rc=$?
+    (( rc == 0 )) && continue
+    if (( rc == LEAKS_RC )); then
+      err "gitleaks found possible secrets in the pushed commits. Details: gitleaks detect --log-opts='$x' --redact -v"
+      note "rewrite those commits without the secret (and rotate it): a later commit that deletes it does not help"
+    else
+      err "gitleaks could not scan the pushed commits (exit $rc, an error, not a finding) for --log-opts='$x'"
+      printf '%s\n' "$out" | grep -iE 'err|fatal' | sed -E 's/\x1b\[[0-9;]*m//g' | head -3 >&2
+    fi
     return 0
   done
 }
 
 pre_push() {
-  local lsha rref rsha zero=0000000000000000000000000000000000000000 range changed=() r scan=()
+  local lsha rref rsha c rc range changed=() r scan=() sha='^[0-9a-f]{40}([0-9a-f]{24})?$'
   r="$(root)" || return 0
   while read -r _ lsha rref rsha; do
-    [[ "$lsha" == "$zero" ]] && continue
+    # Only ref lines (R45): an empty push gives no line (the dispatcher still passes an empty one), and a line without
+    # two object names would build the range «..».
+    [[ "$lsha" =~ $sha && "$rsha" =~ $sha ]] || continue
+    [[ "$lsha" =~ ^0+$ ]] && continue   # a deleted ref: nothing to check
     if [[ "$rref" =~ ^refs/heads/(main|master)$ && "$(git config --get ws.gate.allowMain)" != true ]]; then
       err "direct push to ${rref#refs/heads/}: use a branch and a PR (or git config ws.gate.allowMain true in personal repos)"
     fi
-    if [[ "$rsha" == "$zero" ]]; then
-      range="$(git merge-base "$lsha" origin/HEAD 2>/dev/null || git rev-list --max-parents=0 "$lsha" | tail -1)..$lsha"
-      push_msgs "$lsha" --not --remotes; scan+=("$lsha --not --remotes")
-    else range="$rsha..$lsha"; push_msgs "$range"; scan+=("$range"); fi
+    c="$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null)" || continue   # a tag of a tree or a blob
+    rc=""; [[ "$rsha" =~ ^0+$ ]] || rc="$(git rev-parse -q --verify "$rsha^{commit}" 2>/dev/null)"
+    if [[ -z "$rc" ]]; then
+      # A new ref (a new tag peels to its commit), or one whose remote tip is not here: what no remote has yet. A
+      # commit that is already on a remote (a tag on a pushed commit) is an empty range.
+      [[ -n "$(git rev-list -n 1 "$c" --not --remotes 2>/dev/null)" ]] || continue
+      range="$(git merge-base "$c" origin/HEAD 2>/dev/null || git rev-list --max-parents=0 "$c" | tail -1)..$c"
+      push_msgs "$c" --not --remotes; scan+=("$c --not --remotes")
+    else
+      [[ "$rc" == "$c" ]] && continue
+      range="$rc..$c"; push_msgs "$range"; scan+=("$range")
+    fi
     mapfile -t -O "${#changed[@]}" changed < <(git diff --name-only "$range" 2>/dev/null)
   done
   push_secrets "${scan[@]}"

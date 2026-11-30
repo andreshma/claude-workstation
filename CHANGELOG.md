@@ -301,6 +301,11 @@ All notable changes to this project are documented here. The format is based on
   and a permission or boolean word, in sync; the screen also treats backticks as quotes and placeholder URL passwords
   and signatures as mentions. Every pattern family still blocks (positive tests per family in
   `tests/hooks-prompt-screen.sh`; parity of the negative cases in `tests/otel-collector.sh`).
+- Pre-push gate (R45): with nothing to push, or a ref the remote already had, the gate built the range `..` and read
+  gitleaks' error as a finding ("possible secrets"). It now reads only lines with two object names, peels a new tag
+  to its commit (a commit the remote already has is an empty range, nothing to scan), and tells a gitleaks error
+  (named as an error, with gitleaks' reason; still blocking) from a finding: gitleaks 8.16 exits 1 for both, so the
+  gate asks it for exit code 42 on findings.
 
 ### Security
 
