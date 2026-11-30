@@ -97,6 +97,11 @@ All notable changes to this project are documented here. The format is based on
   `~/.local/bin`. A file that does not match its hash fails the install, with no override. CI installs bandit the same
   way. Dependabot keeps the requirements current (pip, 7-day cooldown). Copies installed earlier with pipx or
   `uv tool` are not removed: `pipx uninstall <tool>` and `ws-tools install <tool>` move one to its pinned venv.
+- The AWS CLI zip is verified with `gpg --verify` against the AWS CLI Team key (review 360, D-08): the kit ships the key
+  AWS publishes in its install guide (`~/.local/lib/ws-keys/aws-cli.asc`, fingerprint `FB5D B77F … 4672 475C` pinned
+  in `ws-tools`); the signature is checked again as root on root's own copy before `aws/install` runs. A zip signed by
+  another key, or changed after signing, is not installed. The HashiCorp and Helm apt keys were pinned by fingerprint
+  in the D-03 change above, the way the k6 key already was.
 
 ## [4.1.0] - 2026-11-30
 

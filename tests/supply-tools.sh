@@ -285,5 +285,29 @@ check "  no venv and no command are left" bash -c "! test -e '$HOME/.local/share
 printf 'demo-tool==1.0\n' > "$PY/demo-tool/requirements.txt"
 check "a requirement without a hash is refused" not py demo-tool demo-tool
 
+
+echo "8) AWS CLI signature and vendor keys (D-08)"
+# A sudo command line that names a downloaded file or a folder of yours ($d/…, $HOME, ~, /tmp, a .deb/.sh/.zip) is the
+# D-03 pattern: root files go through as_root, which verifies root's own copy.
+check "sudo is never handed a downloaded file or a path you can write (as_root does it)" bash -c "
+  ! grep -vE '^[[:space:]]*#' '$B/ws-tools' | grep -E '(^|[^_[:alnum:]])sudo ' | grep -E '\\\$d/|\\\$HOME|~/|/tmp|\\.(deb|sh|zip)([^[:alnum:]]|\$)'"
+check "  the lint catches one (self-test)" bash -c "printf '  sudo apt-get install -y \"\$d/k9s.deb\"\n' | grep -E '(^|[^_[:alnum:]])sudo ' | grep -qE '\\\$d/'"
+check "the AWS CLI key the kit ships is the one AWS publishes (fingerprint pinned)" bash -c "
+  [ \"\$(GNUPGHOME='$T' gpg --batch --show-keys --with-colons '$ROOT/files/home/.local/lib/ws-keys/aws-cli.asc' 2>/dev/null | awk -F: '\$1 == \"fpr\" { print \$10; exit }')\" = FB5DB77FD5C118B80511ADA8A6310ACC4672475C ] &&
+  grep -qx 'AWS_CLI_KEY_FPR=FB5DB77FD5C118B80511ADA8A6310ACC4672475C' '$B/ws-tools'"
+# A fixture AWS CLI zip signed by the throwaway "vendor" key of section 5, and one signed by "other".
+mkdir -p "$T/awsz/aws" "$T/awskeys"; printf '#!/bin/sh\necho installed > "%s/aws-installed"\n' "$T" > "$T/awsz/aws/install"; chmod 755 "$T/awsz/aws/install"
+(cd "$T/awsz" && python3 -I -c "import sys, zipfile, os; z = zipfile.ZipFile(sys.argv[1], 'w'); i = zipfile.ZipInfo('aws/install'); i.external_attr = 0o755 << 16; z.writestr(i, open('aws/install').read()); z.close()" "$T/aws.zip")
+cp "$T/vendor.asc" "$T/awskeys/aws-cli.asc"
+awssign() { rm -f "$T/aws.zip.sig"; GNUPGHOME="$T/gpg" gpg --batch --local-user "$1@example.invalid" --detach-sign -o "$T/aws.zip.sig" "$T/aws.zip" 2>/dev/null; }
+aws() { rm -f "$T/aws-installed"; env PATH="$T/sb:$PATH" TMPDIR="$T/tmp" WS_TOOLS_KEYS="$T/awskeys" WS_TOOLS_AWS_URL="file://$T/aws.zip" \
+          bash -c "source '$B/ws-tools'; AWS_CLI_KEY_FPR=$FPR; fn_awscli" > "$T/out" 2>&1; }
+awssign vendor
+check "a zip signed by the pinned key is installed (aws/install runs from root's copy)" bash -c "$(declare -f aws); T='$T' B='$B' FPR='$FPR'; aws && test -s '$T/aws-installed'"
+awssign other
+check "a zip signed by another key is refused, aws/install never runs" bash -c "$(declare -f aws); T='$T' B='$B' FPR='$FPR'; ! aws && ! test -e '$T/aws-installed'"
+awssign vendor; printf 'x' >> "$T/aws.zip"
+check "a zip changed after it was signed is refused" bash -c "$(declare -f aws); T='$T' B='$B' FPR='$FPR'; ! aws && ! test -e '$T/aws-installed'"
+
 printf '\n%d ok, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 ))

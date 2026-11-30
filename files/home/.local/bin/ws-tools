@@ -343,10 +343,28 @@ fn_k9s() {
   rm -rf "$d"; return "$rc"
 }
 fn_hadolint() { gh_pinned hadolint "$HOME/.local/bin/hadolint" && chmod 755 "$HOME/.local/bin/hadolint"; }
+# AWS CLI v2: the zip and its detached signature (.sig), verified against the AWS CLI Team key the kit ships in
+# ~/.local/lib/ws-keys/aws-cli.asc, fingerprint FB5D B77F D5C1 18B8 0511 ADA8 A631 0ACC 4672 475C (docs.aws.amazon.com,
+# AWS CLI user guide, "Installing or updating to the latest version": the key block and fingerprint it publishes). The
+# signature is checked as you and again as root on root's own copy, then root unzips and runs aws/install from there.
+AWS_CLI_KEY_FPR=FB5DB77FD5C118B80511ADA8A6310ACC4672475C
 fn_awscli() {
-  local d; d="$(mktemp -d)"
-  curl -fsSL -o "$d/aws.zip" https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip &&
-    unzip -q "$d/aws.zip" -d "$d" && sudo "$d/aws/install" --update; local rc=$?; rm -rf "$d"; return "$rc"
+  local d rc key="${WS_TOOLS_KEYS:-$HOME/.local/lib/ws-keys}/aws-cli.asc"
+  local url="${WS_TOOLS_AWS_URL:-https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip}"   # tests: a file:// fixture
+  [[ -s "$key" ]] || { echo "  ✖ awscli: $key is missing (bash install.sh)"; return 1; }
+  d="$(mktemp -d)"
+  if ! curl -fsSL -o "$d/aws.zip" "$url" || ! curl -fsSL -o "$d/aws.zip.sig" "$url.sig"; then
+    echo "  could not download the AWS CLI or its signature"; rm -rf "$d"; return 1
+  fi
+  if ! sig_ok "$key" "$AWS_CLI_KEY_FPR" "$d/aws.zip.sig" "$d/aws.zip"; then
+    echo "  ✖ awscli: the zip's signature is not a good one by the AWS CLI key $AWS_CLI_KEY_FPR; not installing"
+    rm -rf "$d"; return 1
+  fi
+  cp "$key" "$d/aws-cli.asc"
+  as_root "sig_ok aws-cli.asc $AWS_CLI_KEY_FPR aws.zip.sig aws.zip \\
+      || { echo '  ✖ awscli: the zip changed after it was verified; not running it as root' >&2; exit 1; }
+    unzip -q aws.zip && ./aws/install --update" "$d/aws.zip" "$d/aws.zip.sig" "$d/aws-cli.asc"; rc=$?
+  rm -rf "$d"; return "$rc"
 }
 fn_osv() { gh_pinned osv-scanner "$HOME/.local/bin/osv-scanner" && chmod 755 "$HOME/.local/bin/osv-scanner"; }
 fn_starship() {

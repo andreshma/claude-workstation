@@ -1833,11 +1833,13 @@ controls:
     dependency pinned by sha256; ws-tools py_pinned installs each with --require-hashes --no-deps into its own venv)
   - .github/requirements/bandit/requirements.txt (CI's bandit, hash-pinned the same way)
   - .github/workflows/ci.yml:73-92 (CI gitleaks checked against the same pinned sha256, not the release checksum file)
-  - files/home/.local/bin/ws-tools:180-262 (pinned download, sha256 against the kit's pin, cosign keyless verification where
+  - files/home/.local/bin/ws-tools:206-256 (pinned download, sha256 against the kit's pin, cosign keyless verification where
     upstream signs (tflint), the pinned cosign installed first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
-  - files/home/.local/bin/ws-tools:113-177 (nothing downloaded runs as root from a path the user can write; root's own
+  - files/home/.local/bin/ws-tools:114-181 (nothing downloaded runs as root from a path the user can write; root's own
     copy is verified again before use; vendor apt keys pinned by fingerprint; no fixed /tmp names, linted by
     tests/supply-tools.sh)
+  - files/home/.local/bin/ws-tools:346-371 (AWS CLI zip verified with gpg against the AWS CLI key the kit ships,
+    files/home/.local/lib/ws-keys/aws-cli.asc, fingerprint pinned)
   - files/home/.config/tmux-claude/plugins.lock (TPM and every plugin pinned by commit)
   - files/home/.local/bin/ws-plugins:29-103 (apply puts each plugin at its commit and moves out a changed one; verify)
   - install.sh:298-309 (plugins installed with ws-plugins, not TPM's install_plugins)

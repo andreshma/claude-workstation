@@ -20,5 +20,5 @@ paths = [
 # are published by that vendor; the generic-api-key rule mistakes them for tokens.
 regexTarget = "line"
 regexes = [
-  '''_FPR\s*[=:]\s*["']?[0-9A-F]{40}["']?\s*(#.*)?$''',
+  '''_FPR\s*[=:]\s*["']?[0-9A-F]{40}\b''',
 ]
