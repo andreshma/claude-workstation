@@ -341,6 +341,7 @@ All notable changes to this project are documented here. The format is based on
   anchor file, anchors without logs, a day file deleted within the retention, and `prev` stripped. Opt-in, off by
   default: `offsite=telegram` sends the daily head to your Telegram chat. `tests/audit-chain.sh` has one test per
   tamper case.
+- Guard: `ws-secret hmac` (the audit anchors' key, ADR 0036) is blocked from Claude, like reading a secret.
 
 ### Added
 

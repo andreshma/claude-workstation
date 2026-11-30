@@ -6,7 +6,7 @@
 #   · forced git push (--force, -f, -fu, +refspec) · push to main/master (explicit, refs/heads/… or while on that one)
 #   · bypassing the git gate (--no-verify, core.hooksPath, ws.gate.*) · commits with Co-authored-by
 #   · download and run (curl|wget … | sh, sh <(curl …)) · reading secrets with ws-secret get, gh auth token or
-#     kubectl config view --raw · running ws-learn and «ws-memory save-facts|review» (they ask YOU to approve what
+#     kubectl config view --raw · signing with the audit anchors' key (ws-secret hmac, ADR 0036) · running ws-learn and «ws-memory save-facts|review» (they ask YOU to approve what
 #     they save), «ws-stop-all --clear», «ws-telemetry budgets --override», setting WS_MEMORY_APPROVED/WS_MEMORY_GATE,
 #     and MemPalace's own write commands (mempalace mine|add|kg|…), which skip the memory gate
 #   · mutating az, kubectl, helm and Azure MCP tools against production: a subscription (ID or name) or kube context
@@ -331,6 +331,9 @@ case "$tool" in
       block "sh <(curl …): download the script, review it and run it yourself"
     grep -Eq '(^|[;&|[:space:](])ws-secret[[:space:]]+get([[:space:]]|$)' <<<"$sc" &&
       block "ws-secret get prints a secret: use it yourself, outside Claude"
+    # The audit anchors' key (ADR 0036): its HMAC would let an agent sign anchors of a rewritten log.
+    grep -Eq '(^|[;&|[:space:](])ws-secret[[:space:]]+hmac([[:space:]]|$)' <<<"$sc" &&
+      block "ws-secret hmac signs with a key of yours (the audit anchors): it is not run from Claude"
     grep -Eq '(^|[;&|[:space:](])gh[[:space:]]+auth[[:space:]]+token([[:space:]]|$)' <<<"$sc" &&
       block "gh auth token prints a credential: gh uses it by itself, it is never needed in the conversation"
     grep -Eq '(^|[;&|[:space:](])kubectl([[:space:]]+[^[:space:]|;&]+)*[[:space:]]+config[[:space:]]+view([^|;&]*)--raw' <<<"$sc" &&
