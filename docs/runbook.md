@@ -457,8 +457,14 @@ bash .github/scripts/bump-pinned.sh --list                      # pinned package
 bash .github/scripts/bump-pinned.sh azure-mcp 4.0.0-beta.9      # move a pin yourself
 ```
 
-A Dependabot pull request changes only `package.json` and `package-lock.json`, so its CI fails (supply chain, AI-BOM,
-compliance) until the rest follows. To finish it:
+A Dependabot pull request changes only `package.json` and `package-lock.json` (or a tool's `requirements.in` and
+`requirements.txt`). The `dependabot-sync` workflow (ADR 0041) adds the rest to the PR as one commit by
+`github-actions[bot]`: `files/mcp-servers.lock.json`, the AI-BOM tables and the `ws-tools.lock` row, then starts CI on
+it. Review that commit with the bump, read the release notes, add a `CHANGELOG.md` line and merge. Locally,
+`bash .github/scripts/dependabot-sync.sh --check` reports a companion file that is out of step.
+
+The workflow refuses, and the PR is finished by hand, when the branch changes anything but the manifests or when a
+new prerelease has no `prereleaseReason` yet:
 
 1. `git fetch origin && git switch <dependabot branch>`.
 2. `bash .github/scripts/bump-pinned.sh <name>` (no version: it takes the package files as Dependabot left them).
@@ -493,7 +499,9 @@ repository), and the pinned cosign is installed first when missing. TPM and the 
 | `ws-plugins apply` | Puts each plugin back at its commit; a plugin with an added script or whose commit upstream no longer has is moved to `~/.local/share/ws-kit/plugins-quarantine/` |
 
 To move a pin, change the version and sha256 (or the commit) in the lock after reading the release notes or the
-upstream diff, and run `bash tests/supply-tools.sh`. Nothing moves these pins by itself: the monthly
+upstream diff, and run `bash tests/supply-tools.sh`. The Python tools (checkov, pre-commit, markitdown, uv, ruff) are
+the exception: Dependabot bumps their `requirements.in` and `requirements.txt`, and the `dependabot-sync` workflow
+moves their `ws-tools.lock` row with them (ADR 0041). Nothing moves the other pins by itself: the monthly
 `pin-staleness` workflow opens (or updates) the issue "Pins more than 90 days behind upstream" listing each pin
 whose newest final upstream release is more than 90 days newer; `python3 .github/scripts/pin_staleness.py` prints
 the same report locally. Only when you must install something that fails its check:

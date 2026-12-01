@@ -8,6 +8,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # dependabot-sync.yml starts it on the commit it adds to a Dependabot branch (a GITHUB_TOKEN commit starts nothing).
+  workflow_dispatch:
 
 permissions:
   contents: read            # least privilege: read the repo only
@@ -73,13 +75,13 @@ jobs:
       # The same release and sha256 as files/home/.local/lib/ws-tools.lock (tests/supply-tools.sh keeps them equal).
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-      BANDIT_VERSION: 1.7.10   # for the SBOM; installed from .github/requirements/bandit (tests/supply-tools.sh: equal)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # bandit and its dependencies pinned by sha256 (.github/requirements/bandit, pip-compile --generate-hashes), in a
-      # venv of their own: pip refuses any file that differs from its hash.
+      # venv of their own: pip refuses any file that differs from its hash. Its version is declared only in
+      # requirements.in, which the SBOM and the staleness report read (ADR 0041).
       - name: bandit (medium severity or higher)
         run: |
           python3 -m venv "$RUNNER_TEMP/bandit"

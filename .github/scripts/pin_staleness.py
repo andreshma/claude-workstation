@@ -35,11 +35,11 @@ from pathlib import Path
 
 GH_API = "https://api.github.com"
 PYPI = "https://pypi.org/pypi"
-# CI env pins whose upstream is known: <NAME>_VERSION → (kind, upstream, tag prefix).
+# CI env pins whose upstream is known: <NAME>_VERSION → (kind, upstream, tag prefix). CI's Python tools (bandit) are
+# read from .github/requirements/<tool>/requirements.in instead (ADR 0041).
 KNOWN_ENV = {
     "ZIZMOR": ("github", "zizmorcore/zizmor", "v"),
     "GITLEAKS": ("github", "gitleaks/gitleaks", "v"),
-    "BANDIT": ("pypi", "bandit", ""),
 }
 FINAL = re.compile(
     r"^v?\d+(\.\d+)*$"

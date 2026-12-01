@@ -63,6 +63,32 @@ All notable changes to this project are documented here. The format is based on
   daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
   unchanged.
 
+- The Azure MCP server moves to `@azure/mcp` 4.0.0-beta.10 (Dependabot #30): the newest release past the 7-day
+  cool-down, still no stable 4.x. Release notes: a read-only `monitor healthmodels inspect` tool, MySQL connections
+  verify the server certificate, no breaking change. The lock, the AI-BOM and the WS-AI-009 gap follow. After
+  updating: `ws-pinned install azure-mcp`.
+
+- CI's SAST job runs bandit 1.9.4 instead of 1.7.10 (Dependabot #31; `BANDIT_VERSION` follows for the SBOM). Release
+  notes: Python 3.8 and 3.9 dropped, new checks (B704 `markupsafe.Markup`, B615 Hugging Face downloads, B614
+  `torch.load`, hard-coded passwords in dicts) and fixes; `bandit -ll` on every Python script of the kit still
+  reports nothing at medium severity or above.
+
+- `ws-tools install checkov` installs checkov 3.4.7 instead of 3.4.5 (Dependabot #32; `ws-tools.lock` follows), with
+  `cyclonedx-python-lib` 8.9.0. Release notes: Azure hostname patterns of the secrets scanner without a leading
+  wildcard, and support for `cyclonedx-python-lib` up to 11.x; no breaking change. `ws-tools` skips a tool that is
+  already installed, so after updating: `rm -rf ~/.local/share/ws-kit/venv/checkov && ws-tools install checkov`.
+
+- Dependabot pull requests arrive with their companion files (ADR 0041). Dependabot edits only the manifest of a
+  pinned npm package or Python tool, so every bump failed the security suites until someone added the matching
+  `files/mcp-servers.lock.json`, AI-BOM and `ws-tools.lock` changes by hand (#30, #31 and #32 all failed this
+  way). The new `dependabot-sync` workflow regenerates them with `.github/scripts/dependabot-sync.sh`, commits them to
+  the PR as one commit signed by GitHub and starts CI on it. It runs on `pull_request` only, for Dependabot's own PRs, when the
+  branch changes nothing but manifests; it installs or runs nothing from the package; its one job has `contents: write`
+  and `actions: write` and nothing else. CI's bandit version now lives only in its `requirements.in` (the SBOM and the
+  staleness report read it there), because the workflow token cannot edit workflow files. `ci.yml` can be started by
+  hand (`workflow_dispatch`). `bash .github/scripts/dependabot-sync.sh --check` reports drift locally;
+  `tests/dependabot-sync.sh` covers the script and lints the workflow.
+
 ### Fixed
 
 - `ws-tools` listed az, k9s, checkov and other installed tools as MISSING on a busy machine: they took 20–30 s to print their version, past an 8 s limit. The limit is now 20 s (`WS_TOOLS_TIMEOUT`), a tool that does not answer in time shows as SLOW and counts as installed, and `ws-tools install` no longer reinstalls it (R52).

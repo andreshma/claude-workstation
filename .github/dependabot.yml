@@ -2,8 +2,9 @@
 # Actions are pinned by commit SHA with the version as a trailing comment (`uses: x@<sha> # v1.2.3`): Dependabot
 # updates the SHA and the comment together.
 # npm: the MCP servers and agent tools pinned in files/home/.local/lib/ws-npm/<name>/ (package.json + package-lock.json).
-# A bump PR also needs files/mcp-servers.lock.json updated to the new version and integrity (tests/supply-chain.sh
-# fails until it is): a new pin is reviewed, never merged blind.
+# A bump PR also needs files/mcp-servers.lock.json (version, integrity) and the AI-BOM updated (tests/supply-chain.sh
+# fails until they are): .github/workflows/dependabot-sync.yml commits them to the PR (ADR 0041). A new pin is still
+# reviewed, never merged blind.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -26,6 +27,7 @@ updates:
       - /files/home/.local/lib/ws-npm/azure-mcp
       - /files/home/.local/lib/ws-npm/chrome-devtools-mcp
       - /files/home/.local/lib/ws-npm/agent-browser
+      - /files/home/.local/lib/ws-npm/sandbox-runtime
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -38,7 +40,8 @@ updates:
   # pip: the hash-pinned Python tools ws-tools installs (files/home/.local/lib/ws-py/<tool>, one venv each) and CI's
   # bandit. Each folder has requirements.in (the tool) and requirements.txt compiled from it with pip-compile
   # --generate-hashes: Dependabot recompiles it, hashes included. A bump PR also needs the version of that tool's row
-  # in files/home/.local/lib/ws-tools.lock (tests/supply-tools.sh fails until it matches).
+  # in files/home/.local/lib/ws-tools.lock (tests/supply-tools.sh fails until it matches): dependabot-sync.yml commits
+  # it to the PR. CI's bandit is declared only in its requirements.in (ADR 0041).
   - package-ecosystem: pip
     directories:
       - /files/home/.local/lib/ws-py/checkov
