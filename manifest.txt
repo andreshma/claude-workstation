@@ -161,6 +161,7 @@
 .local/bin/ws-settings
 .local/lib/ws_mcp_policy.py
 .local/lib/ws_secrets.py
+.local/lib/ws_tomd.py
 .local/lib/ws-secret-patterns.txt
 .config/ws-mcp/filter.json
 .config/ws-mcp/egress.json
