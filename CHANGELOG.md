@@ -66,6 +66,11 @@ All notable changes to this project are documented here. The format is based on
   `torch.load`, hard-coded passwords in dicts) and fixes; `bandit -ll` on every Python script of the kit still
   reports nothing at medium severity or above.
 
+- `ws-tools install checkov` installs checkov 3.4.7 instead of 3.4.5 (Dependabot #32; `ws-tools.lock` follows), with
+  `cyclonedx-python-lib` 8.9.0. Release notes: Azure hostname patterns of the secrets scanner without a leading
+  wildcard, and support for `cyclonedx-python-lib` up to 11.x; no breaking change. `ws-tools` skips a tool that is
+  already installed, so after updating: `rm -rf ~/.local/share/ws-kit/venv/checkov && ws-tools install checkov`.
+
 ### Fixed
 
 - `ws-tools` listed az, k9s, checkov and other installed tools as MISSING on a busy machine: they took 20–30 s to print their version, past an 8 s limit. The limit is now 20 s (`WS_TOOLS_TIMEOUT`), a tool that does not answer in time shows as SLOW and counts as installed, and `ws-tools install` no longer reinstalls it (R52).
