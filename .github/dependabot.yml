@@ -27,6 +27,7 @@ updates:
       - /files/home/.local/lib/ws-npm/azure-mcp
       - /files/home/.local/lib/ws-npm/chrome-devtools-mcp
       - /files/home/.local/lib/ws-npm/agent-browser
+      - /files/home/.local/lib/ws-npm/sandbox-runtime
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
