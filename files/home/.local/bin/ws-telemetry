@@ -330,16 +330,62 @@ def process_file(f: Path) -> list[dict]:
     for t in turns:
         t["models"] = {k: dict(v) for k, v in t["models"].items()}
         t["tools"] = dict(t["tools"])
-        # basename of the folder, also for Windows paths (C:\\...\\repo)
+        # basename of the folder, also for Windows paths (C:\\...\\repo); all_turns() replaces it with the repository
         t["project"] = re.split(r"[\\/]", (t["folder"] or "").rstrip("\\/"))[-1] or "?"
-        t["folder"] = ""                          # the full path is not stored
         out.append(t)
     return out
 
 
+# ---------------------------------------------------------------------------------------------
+# Repositories (H1, ADR 0042): one key for a folder, its worktrees and its subfolders, from ~/.local/lib/ws-repo.sh,
+# the same library the launcher (OTel attributes), the traces hook and the spend gate use.
+# ---------------------------------------------------------------------------------------------
+REPO_LIB = next((p for p in (Path(__file__).resolve().parent.parent / "lib/ws-repo.sh", HOME / ".local/lib/ws-repo.sh")
+                 if p.is_file()), None)
+LABELS: dict[str, str] = {}      # repository key → the project label shown (its name, owner/name when names collide)
+
+
+def repos_of(folders: list[str]) -> dict[str, tuple[str, str, str]]:
+    """folder → (key, name, worktree), one bash process for all of them. Folders the library cannot resolve, or no
+    library at all, keep the folder name and no key (the behaviour before ADR 0042)."""
+    out: dict[str, tuple[str, str, str]] = {}
+    todo = sorted({f for f in folders if f})
+    if REPO_LIB and todo:
+        try:
+            r = subprocess.run(["bash", str(REPO_LIB), *todo], capture_output=True, text=True,  # nosec B603 B607
+                               timeout=30 + 4 * len(todo), check=False)
+            for f, line in zip(todo, r.stdout.splitlines()):
+                k, n, w, _ = (line.split("\t") + ["", "", "", ""])[:4]
+                if k and n:
+                    out[f] = (k, n, w or ".")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return out
+
+
+def label_repos(turns: list[dict]) -> None:
+    """Sets each turn's project to its repository's label: the name, or owner/name (the full key for a local one)
+    when two repositories share a name, so same-named repositories of different clients do not merge."""
+    names: dict[str, set] = defaultdict(set)
+    for t in turns:
+        if t.get("repo"):
+            names[t.get("repo_name") or t["repo"].rsplit("/", 1)[-1]].add(t["repo"])
+    LABELS.clear()
+    for n, keys in names.items():
+        for k in keys:
+            local = k.startswith(("local/", "dir/"))
+            LABELS[k] = n if len(keys) == 1 else (k if local else "/".join(k.split("/")[-2:]))
+    for t in turns:
+        if t.get("repo") in LABELS:
+            t["project"] = LABELS[t["repo"]]
+
+
 def all_turns() -> list[dict]:
+    """Turns of every transcript under CLAUDE (other profiles' stores are not read: H2, ADR 0042; their sessions are
+    in the OTel store, tagged ws.profile), each with its repository."""
     CACHE.mkdir(parents=True, exist_ok=True)
     found: list[dict] = []
+    fresh: list[tuple[Path, str, list[dict]]] = []
     live = set()
     for f in glob.glob(str(CLAUDE / "projects/**/*.jsonl"), recursive=True):
         p = Path(f)
@@ -350,7 +396,8 @@ def all_turns() -> list[dict]:
         key = hashlib.sha1(f.encode(), usedforsecurity=False).hexdigest()  # only names the cache file
         live.add(key)
         c = CACHE / f"{key}.json"
-        sig = f"v6:{st.st_mtime_ns}:{st.st_size}"   # v4: only your prompts open a turn; the rest goes into automatic turns. v6: English keys
+        # v4: only your prompts open a turn; the rest goes into automatic turns. v6: English keys. v7: repository key
+        sig = f"v7:{st.st_mtime_ns}:{st.st_size}"
         if c.exists():
             try:
                 d = json.loads(c.read_text())
@@ -358,12 +405,22 @@ def all_turns() -> list[dict]:
                     found.extend(d["turns"]); continue
             except ValueError:
                 pass
-        ts = process_file(p)
+        fresh.append((c, sig, process_file(p)))
+    # The repository of every new folder, in one call; the full path is then dropped (it is never stored).
+    rmap = repos_of([t.get("folder") or "" for _, _, ts in fresh for t in ts])
+    for c, sig, ts in fresh:
+        for t in ts:
+            k = rmap.get(t.get("folder") or "")
+            if k:
+                t["repo"], t["repo_name"], t["worktree"] = k
+                t["project"] = k[1]
+            t["folder"] = ""
         c.write_text(json.dumps({"sig": sig, "turns": ts}))
         found.extend(ts)
     for c in CACHE.glob("*.json"):            # transcripts deleted by Claude: their cache too
         if c.stem not in live:
             c.unlink(missing_ok=True)
+    label_repos(found)
     return found
 
 
@@ -759,9 +816,12 @@ def traces(since: dt.date, until: dt.date | None = None) -> list[dict]:
         with opener(f, "rt", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 try:
-                    rows.append(normalize(json.loads(line)))
+                    r = normalize(json.loads(line))
                 except ValueError:
                     continue
+                if r.get("repo") in LABELS:          # the same project label as the turns (all_turns, ADR 0042)
+                    r["project"] = LABELS[r["repo"]]
+                rows.append(r)
     return rows
 
 
@@ -961,7 +1021,8 @@ def budget_conf() -> tuple[dict, bool]:
 
 
 def budgets(turns: list[dict]) -> list[dict]:
-    """~/.config/ws-telemetry/budgets.conf: lines "project=usd_per_month" (API equivalent); "*=usd" = total;
+    """~/.config/ws-telemetry/budgets.conf: lines "project=usd_per_month" (API equivalent; the project is a repository's
+    name, or its full key such as github.com/org/repo to tell same-named repositories apart); "*=usd" = total;
     "per-session=usd" caps every single Claude session (one conversation, whatever its project). Current month's
     spend, % used and linear projection to the end of the month; a session row only for sessions over half the cap."""
     limits, _ = budget_conf()
@@ -976,7 +1037,11 @@ def budgets(turns: list[dict]) -> list[dict]:
     for t in turns:
         if (t.get("start") or "") >= start:
             c = sum(cost(m, k, table) for k, m in t["models"].items())
-            spend[t.get("project", "?")] += c; spend["*"] += c
+            # A line may name the project label, the repository's name (every repository with that name) or its full
+            # key (github.com/org/repo: only that one), ADR 0042. Worktrees and subfolders count for their repository.
+            for k in {t.get("project", "?"), t.get("repo_name"), t.get("repo")} - {None, ""}:
+                spend[k] += c
+            spend["*"] += c
     rows = []
     for k, lim in limits.items():
         g = spend.get(k, 0.0)
@@ -1016,7 +1081,7 @@ def write_budget_flag(rows: list[dict]) -> None:
 
 def budget_override(project: str, hours: float) -> int:
     """Lets work go on in a project over its hard budget for some hours; recorded in the audit log."""
-    if not re.fullmatch(r"[A-Za-z0-9._@*() -]{1,80}", project) or not 0 < hours <= 24 * 31:
+    if not re.fullmatch(r"[A-Za-z0-9._@*()/~+ -]{1,120}", project) or not 0 < hours <= 24 * 31:
         print("usage: ws-telemetry budgets --override <project> [hours (1 to 744)]", file=sys.stderr); return 2
     f = STATE / "ws-budget-override"
     now = time.time()

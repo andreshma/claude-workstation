@@ -14,7 +14,9 @@
 # times out, crashes or is missing holds the prompt or the tool instead of letting it through. The stop marker blocks
 # with or without jq. The budget gate fails OPEN: a missing, unreadable or stale flag (older than 2 hours: the
 # dashboard stopped updating) lets work continue, because it cannot know the spend.
-# The project is the folder name of the session's cwd, the same key ws-telemetry and budgets.conf use.
+# The project is the repository of the session's cwd (~/.local/lib/ws-repo.sh, ADR 0042): its name, or its full key
+# (github.com/org/repo) when budgets.conf names it so, the same keys ws-telemetry uses. Worktrees and subfolders count
+# for their repository; without the library, the folder name.
 # Every hold is recorded as an audit «held» event, not «blocked» or «denied»: ws-anomaly counts guard blocks, denied
 # permissions and sandbox hits as signs of probing, and a hold is your own switch, not something the agent tried.
 # Usage: called by Claude Code with the hook JSON on stdin · WS_STATE_DIR overrides ~/.local/state, WS_NOW the clock
@@ -62,14 +64,22 @@ command -v jq >/dev/null || exit 0
 (( $(date +%s) - $(stat -c %Y "$OVER" 2>/dev/null || echo 0) <= 7200 )) || exit 0
 cwd="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)"; proj="${cwd%/}"; proj="${proj##*/}"
 [[ -n "$proj" ]] || exit 0
+# The repository, not the folder (H1, ADR 0042): a worktree or a subfolder is its repository's project, and a
+# budget line can name the repository's full key (github.com/org/repo) to tell same-named repositories apart.
+repo=""
+if [[ -r "$HOME/.local/lib/ws-repo.sh" ]] && . "$HOME/.local/lib/ws-repo.sh"; then
+  # 1 s per git call: the hook has 5 s and blocks when it runs out; a git that does not answer leaves the folder name.
+  WS_REPO_GIT_TIMEOUT=1 wsr_of "$cwd"; proj="${WSR_NAME:-$proj}"; repo="$WSR_KEY"
+fi
 sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)"
-hit="$(jq -r --arg p "$proj" --arg s "${sid:-none}" '[.over[]? | select((.session // "") == $s or ((.session // "") == "" and (.project == $p or .project == "(total)")))][0]
+hit="$(jq -r --arg p "$proj" --arg r "${repo:-none}" --arg s "${sid:-none}" '[.over[]? | select((.session // "") == $s
+    or ((.session // "") == "" and (.project == $p or .project == $r or (.repo // "") == $r or .project == "(total)")))][0]
   | if . then "\(.project)\t\(.pct)\t\(.spent)\t\(.budget)" else empty end' "$OVER" 2>/dev/null)"
 [[ -n "$hit" ]] || exit 0
 IFS=$'\t' read -r key pct spent budget <<<"$hit"
 now="$(date +%s)"
 # Overrides: «<project> <until epoch>» per line, written by ws-telemetry budgets --override (audited there).
-if awk -v p="$proj" -v k="$key" -v n="$now" '($1 == p || $1 == k || $1 == "*") && $2 > n { f = 1 } END { exit !f }' "$OVR" 2>/dev/null
+if awk -v p="$proj" -v r="${repo:-none}" -v k="$key" -v n="$now" '($1 == p || $1 == r || $1 == k || $1 == "*") && $2 > n { f = 1 } END { exit !f }' "$OVR" 2>/dev/null
 then exit 0; fi
 audit "budget $key $pct%"
 printf 'BLOCKED: %s is at %s%% of its monthly budget ($%s of $%s) and budgets.conf has hard=1. ' "$key" "$pct" "$spent" "$budget" >&2
