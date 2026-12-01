@@ -499,7 +499,7 @@ repository), and the pinned cosign is installed first when missing. TPM and the 
 | `ws-plugins apply` | Puts each plugin back at its commit; a plugin with an added script or whose commit upstream no longer has is moved to `~/.local/share/ws-kit/plugins-quarantine/` |
 
 To move a pin, change the version and sha256 (or the commit) in the lock after reading the release notes or the
-upstream diff, and run `bash tests/supply-tools.sh`. The Python tools (checkov, pre-commit, markitdown, uv, ruff) are
+upstream diff, and run `bash tests/supply-tools.sh`. The Python tools (checkov, pre-commit, markitdown, docling, uv, ruff) are
 the exception: Dependabot bumps their `requirements.in` and `requirements.txt`, and the `dependabot-sync` workflow
 moves their `ws-tools.lock` row with them (ADR 0041). Nothing moves the other pins by itself: the monthly
 `pin-staleness` workflow opens (or updates) the issue "Pins more than 90 days behind upstream" listing each pin

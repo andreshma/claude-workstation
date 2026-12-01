@@ -10,6 +10,7 @@
 # Usage:
 #   ws-tools                                 inventory
 #   ws-tools install <group|set|tool>...     groups: base cloud aws containers quality python web rust sql dev
+#                                            optional: docling (about 3 GB; only by its name or this group)
 #                                            sets: gate (gitleaks, osv-scanner, checkov: the git gate's scanners)
 #   ws-tools install --force ...             installs even if C: has less than 10 GB free
 #   ws-tools pins                            the pinned versions (ws-tools.lock)
@@ -67,6 +68,7 @@ TOOLS=(
   "cosign|quality|$HOME/.local/bin/cosign version|fn:cosign"
   "slsa-verifier|quality|$HOME/.local/bin/slsa-verifier version|fn:slsa_verifier"
   "markitdown|quality|$HOME/.local/share/ws-kit/venv/markitdown/bin/markitdown --version|fn:markitdown"
+  "docling|optional|test -s $HOME/.local/share/ws-kit/docling-models/SHA256SUMS && $HOME/.local/share/ws-kit/venv/docling/bin/python -I -c 'import importlib.metadata as m; print(\"docling\", m.version(\"docling\"))'|fn:docling"
   "pandoc|quality|pandoc --version|apt:pandoc"
   "pdfimages|quality|pdfimages -v 2>&1|apt:poppler-utils"
   "yamllint|quality|yamllint --version|apt:yamllint"
@@ -382,6 +384,32 @@ fn_checkov()    { py_pinned checkov checkov; }
 fn_pre_commit() { py_pinned pre-commit pre-commit; }
 fn_markitdown() { py_pinned markitdown markitdown; }
 fn_uv()         { py_pinned uv uv uvx; }
+#######################################
+# Docling (ADR 0045): ws-tomd's engine for PDFs with tables or scans. Optional and large (about 3 GB of wheels: PyTorch
+# and its CUDA libraries come from PyPI, the one index every ws-py tool uses), so only `ws-tools install docling` (or
+# the optional group) installs it. ws-tomd runs it in a jail without network, so its models are fetched here, once:
+# layout, TableFormer and RapidOCR, from Hugging Face, into ~/.local/share/ws-kit/docling-models, made read-only, with
+# the sha256 of every file in SHA256SUMS (the first download is trusted; ws-tomd skips Docling when a file no longer
+# matches). A second install replaces the models only after the new download is complete.
+#######################################
+DOCLING_MODELS_DIR="${WS_TOOLS_DOCLING_MODELS:-$HOME/.local/share/ws-kit/docling-models}"   # tests: a scratch folder
+fn_docling() {
+  local venv="$HOME/.local/share/ws-kit/venv/docling" m="$DOCLING_MODELS_DIR" tmp
+  py_pinned docling docling docling-tools || return 1
+  mkdir -p "$(dirname -- "$m")" && tmp="$(mktemp -d "$m.new.XXXXXX")" || return 1
+  if ! HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 HF_HOME="$tmp/.hf" \
+       "$venv/bin/docling-tools" models download -q -o "$tmp" layout tableformer rapidocr >/dev/null; then
+    rm -rf -- "$tmp"; echo "  ✖ docling: its models could not be downloaded (huggingface.co); ws-tomd will not use Docling"
+    return 1
+  fi
+  rm -rf -- "$tmp/.hf"
+  (cd "$tmp" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS) && [[ -s "$tmp/SHA256SUMS" ]] \
+    || { rm -rf -- "$tmp"; echo "  ✖ docling: no model files were downloaded"; return 1; }
+  chmod -R a-w "$tmp"
+  if [[ -e "$m" ]]; then chmod -R u+w "$m" && rm -rf -- "$m"; fi
+  mv -- "$tmp" "$m" || return 1
+  echo "  ✔ docling: $(wc -l < "$m/SHA256SUMS") model files in $m (read-only, sha256 in SHA256SUMS)"
+}
 # Signing keys of the vendor apt repositories, pinned by fingerprint (checked by apt_repo before apt trusts them):
 #   Microsoft  packages.microsoft.com/keys/microsoft.asc, "Microsoft (Release signing)" (learn.microsoft.com, install
 #              the Azure CLI on Linux, manual steps; it also signs packages.microsoft.com/ubuntu/<release>/prod)

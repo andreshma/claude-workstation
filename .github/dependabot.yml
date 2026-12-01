@@ -45,6 +45,7 @@ updates:
   - package-ecosystem: pip
     directories:
       - /files/home/.local/lib/ws-py/checkov
+      - /files/home/.local/lib/ws-py/docling
       - /files/home/.local/lib/ws-py/markitdown
       - /files/home/.local/lib/ws-py/pre-commit
       - /files/home/.local/lib/ws-py/ruff

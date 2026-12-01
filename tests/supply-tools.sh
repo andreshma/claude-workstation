@@ -342,7 +342,7 @@ KPY="$ROOT/files/home/.local/lib/ws-py"
 check "every kit requirements file pins each package by version and sha256 (and nothing else)" python3 -I -c '
 import re, sys, pathlib
 files = sorted(pathlib.Path(sys.argv[1]).glob("*/requirements.txt")) + [pathlib.Path(sys.argv[2])]
-assert len(files) == 6, files
+assert len(files) == 7, files
 for f in files:
     text = re.sub(r"\\\n", " ", f.read_text())
     reqs = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
@@ -355,13 +355,13 @@ check "the lock's pypi rows name a requirements file of the same version" bash -
     [[ \"\$src\" == pypi:* ]] || continue; n=\$((n + 1))
     grep -qixE \"\${src#pypi:}(\\[[a-z,]+\\])?==\$ver\" '$ROOT/files/home/.local/lib/'\"\${asset%/requirements.txt}\"/requirements.in || exit 1
     grep -qiE \"^\${src#pypi:}==\$ver \" '$ROOT/files/home/.local/lib/'\"\$asset\" || exit 1
-  done < <(grep -v '^#' '$ROOT/files/home/.local/lib/ws-tools.lock'); test \$n -eq 5"
+  done < <(grep -v '^#' '$ROOT/files/home/.local/lib/ws-tools.lock'); test \$n -eq 6"
 check "markitdown gets only the extras it needs, not [all]" \
   grep -qx 'markitdown\[docx,pptx,xlsx,xls,pdf,outlook\]==[0-9.]*' "$KPY/markitdown/requirements.in"
 check "no tool is installed with pipx or uv tool install (unpinned dependencies)" \
   bash -c "! grep -qE '\\|pipx:|uv tool install' '$B/ws-tools'"
 check "install.sh installs the requirements files (manifest.txt)" bash -c "
-  for t in checkov markitdown pre-commit ruff uv; do grep -qx \".local/lib/ws-py/\$t/\" '$ROOT/manifest.txt' || exit 1; done"
+  for t in checkov docling markitdown pre-commit ruff uv; do grep -qx \".local/lib/ws-py/\$t/\" '$ROOT/manifest.txt' || exit 1; done"
 check "CI installs bandit with --require-hashes; its version is declared once, in requirements.in (ADR 0041)" bash -c "
   grep -q -- '--require-hashes --no-deps --only-binary :all:' '$ROOT/.github/workflows/ci.yml' &&
   grep -q -- '-r .github/requirements/bandit/requirements.txt' '$ROOT/.github/workflows/ci.yml' &&
@@ -373,7 +373,7 @@ import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 pip = [u for u in d["updates"] if u["package-ecosystem"] == "pip"]
 assert len(pip) == 1 and pip[0]["cooldown"]["default-days"] >= 7
-want = {f"/files/home/.local/lib/ws-py/{t}" for t in ("checkov", "markitdown", "pre-commit", "ruff", "uv")} | {"/.github/requirements/bandit"}
+want = {f"/files/home/.local/lib/ws-py/{t}" for t in ("checkov", "docling", "markitdown", "pre-commit", "ruff", "uv")} | {"/.github/requirements/bandit"}
 assert set(pip[0]["directories"]) == want, pip[0]["directories"]
 ' "$ROOT/.github/dependabot.yml"
 py() { env TMPDIR="$T/tmp" bash -c "source '$B/ws-tools'; py_pinned $*" > "$T/out" 2>&1; }
@@ -387,6 +387,26 @@ check "  pip said why (hash mismatch)" grep -qi 'hash' "$T/out"
 check "  no venv and no command are left" bash -c "! test -e '$HOME/.local/share/ws-kit/venv/demo-tool' && ! test -e '$HOME/.local/bin/demo-tool'"
 printf 'demo-tool==1.0\n' > "$PY/demo-tool/requirements.txt"
 check "a requirement without a hash is refused" not py demo-tool demo-tool
+check "Docling is optional: its own group, never pulled in by quality or python" bash -c "
+  grep -q '\"docling|optional|.*|fn:docling\"' '$B/ws-tools' && grep -qx 'docling\\[rapidocr\\]==[0-9.]*' '$KPY/docling/requirements.in'"
+# fn_docling with a stand-in venv: the models are fetched into a new folder, recorded by sha256, made read-only and
+# moved into place only when complete; a failed download leaves the previous models as they were.
+cat > "$T/docling-tools" <<'EOF'
+#!/bin/sh
+[ "$FAKE_DL" = fail ] && exit 1
+while [ "$1" != -o ]; do shift; done
+mkdir -p "$2/layout" && echo weights > "$2/layout/model.safetensors" && echo cfg > "$2/layout/config.json"
+EOF
+chmod 755 "$T/docling-tools"
+dl() { env TMPDIR="$T/tmp" WS_TOOLS_DOCLING_MODELS="$T/dmodels" bash -c "source '$B/ws-tools'
+  py_pinned() { mkdir -p \"\$HOME/.local/share/ws-kit/venv/docling/bin\" && cp '$T/docling-tools' \"\$HOME/.local/share/ws-kit/venv/docling/bin/\"; }
+  fn_docling" > "$T/out" 2>&1; }
+check "ws-tools install docling fetches the models with their sha256, read-only" bash -c "
+  $(declare -f dl); T='$T' B='$B'; dl && (cd '$T/dmodels' && sha256sum --quiet --strict -c SHA256SUMS) &&
+  [ \"\$(wc -l < '$T/dmodels/SHA256SUMS')\" = 2 ] && ! test -w '$T/dmodels/layout/model.safetensors' && ! test -w '$T/dmodels'"
+check "  a failed download keeps the models in place and leaves no partial folder" bash -c "
+  $(declare -f dl); T='$T' B='$B'; ! FAKE_DL=fail dl && test -s '$T/dmodels/SHA256SUMS' && [ -z \"\$(ls -d '$T'/dmodels.new.* 2>/dev/null)\" ]"
+chmod -R u+w "$T/dmodels" 2>/dev/null
 
 
 echo "8) AWS CLI signature and vendor keys (D-08)"
