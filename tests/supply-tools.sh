@@ -246,6 +246,10 @@ check "sqlcmd on 24.04 (noble): Microsoft's 22.04 prod repository, the exact sou
   [ \"\$(cat '$SQL/microsoft-prod-jammy.list')\" = 'deb [arch=amd64 signed-by=$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main' ]"
 check "  the key comes from packages.microsoft.com and is pinned (keyring made)" bash -c "
   grep -qx 'https://packages.microsoft.com/keys/microsoft.asc' '$T/sq-curl.log' && test -s '$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg'"
+# as_root runs under umask 077, and apt reads keyrings as the _apt user: a 0600 keyring is "NO_PUBKEY" at update time.
+check "  the keyring, the list and the pin are world-readable (0644), as apt's _apt user needs" bash -c "
+  for f in '$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg' '$SQL/microsoft-prod-jammy.list' '$T/sqroot/etc/apt/preferences.d/microsoft-prod-jammy.pref'; do
+    [ \"\$(stat -c %a \"\$f\")\" = 644 ] || exit 1; done"
 check "  apt installs the package sqlcmd after the update" bash -c "grep -qx 'update -qq' '$T/apt.log' && grep -qx 'install -y sqlcmd' '$T/apt.log'"
 check "  an apt pin takes only sqlcmd from that repository" bash -c "
   printf 'Package: sqlcmd\nPin: release o=microsoft-ubuntu-jammy-prod jammy\nPin-Priority: 500\n\nPackage: *\nPin: release o=microsoft-ubuntu-jammy-prod jammy\nPin-Priority: -1\n' |
@@ -284,6 +288,14 @@ pw() {   # pw [VAR=value...] — the version command of the pwsh.exe row of TOOL
   env -u WIN_USER PATH="$T/wfb:/usr/bin:/bin" WS_TOOLS_WIN_C="$WC" "$@" bash -c "source '$B/ws-tools'; v=\$(printf '%s\n' \"\${TOOLS[@]}\" | awk -F'|' '\$1 == \"pwsh.exe\" { print \$3 }'); version_of \"\$v\""
 }
 mkdir -p "$T/wfb"; printf '#!/bin/sh\n[ "$1" = -u ] && printf "%s/wind/%%s\\n" "$(printf "%%s" "$2" | sed "s/^[A-Za-z]://; s#\\\\\\\\#/#g")"\n' "$T" > "$T/wfb/wslpath"; chmod 755 "$T/wfb/wslpath"
+# A slow tool is installed, not missing (R52): az or k9s took 25-30 s on a busy machine, past the old 8 s limit.
+check "a tool that answers after the time limit is SLOW, not MISSING, and counted as installed" bash -c "
+  source '$B/ws-tools'; TOOLS=('slowtool|base|sleep 3; echo slow 1.0|apt:slowtool' 'gone|base|false|apt:gone')
+  out=\$(WS_TOOLS_TIMEOUT=1 inventory | sed 's/\x1b\[[0-9;]*m//g')
+  grep -qE '^slowtool +base +SLOW ' <<<\"\$out\" && grep -qE '^gone +base +MISSING ' <<<\"\$out\" &&
+  grep -q '^1 installed, 1 missing (1 slow to answer' <<<\"\$out\""
+check "  and version_of says 2 for a timeout, 1 for a failure" bash -c "
+  source '$B/ws-tools'; WS_TOOLS_TIMEOUT=1 version_of 'sleep 3'; a=\$?; version_of false; b=\$?; [ \$a = 2 ] && [ \$b = 1 ]"
 check "pwsh.exe: none on the PATH and none in the Windows locations is MISSING" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; ! pw"
 mkpwsh "$WC/Program Files/PowerShell/7/pwsh.exe" 7.5.4
 check "pwsh.exe in C:\\Program Files\\PowerShell\\7, off the WSL PATH, is found with its version (no CR)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.5.4 ]"
