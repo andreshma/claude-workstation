@@ -112,6 +112,7 @@ cfg_hard+=("$H/.claude.json" "$H/.config/git/hooks" "$H/.config/claude-levels" "
   "$H/.local/bin/ws-mcp-filter" "$H/.local/bin/ws-mcp-tools" "$H/.local/bin/ws-egress-proxy" "$H/.local/lib/ws_mcp_policy.py"
   "$H/.local/bin/ws-settings" "$H/.config/ws-secret" "$H/.config/ws-backup" "$H/.config/ws-telemetry/budgets.conf")   # ADR-027, ADR-028
 cfg_hard+=("$H/.local/state/ws-level" "$H/.local/lib/ws-level-state.sh")   # A8: the tab's level state and its reader
+cfg_hard+=("$H/.local/lib/ws-repo.sh")   # ADR 0042: the repository key the launcher and the spend gate source
 # The project's own agent configuration (A6): what a repository's .claude folder and .mcp.json make every later
 # session there load or run (hooks, env, permissions, MCP servers, agents, commands, skills), from the session's
 # folder and from its repository root (a worktree is its own root). The walk up to .git starts no process.

@@ -62,6 +62,8 @@
 #      tmux-level --fenced settings.json   prints the copy of that profile with the fence of this process's profile
 #                                     (WS_PROFILE, else the one of CLAUDE_CONFIG_DIR), or the same path if none
 #      tmux-level --mark-state [level]   (claude-resume only) records the tab's level state for the Claude it starts
+#      tmux-level --session-settings settings.json [pid]   (claude-resume) prints a copy of that profile for the
+#                                     Claude it starts, with the tab's telemetry attributes (ADR 0042)
 # Level state (A8): a repository's .claude/settings.json can set WS_LEVEL, WS_PROFILE, WS_AGENT or WS_SOLO_UNTIL through
 # its «env» block, and Claude Code hands that to its hooks and MCP servers. So claude-resume, before it starts Claude,
 # has --mark-state write what the tab's shell gave it to ~/.local/state/ws-level/<pid of claude-resume> (0600, folder
@@ -377,6 +379,32 @@ fenced() {
 # claude-resume: Claude cannot «exec tmux-level --mark-state bare» from its shell to describe itself. Values that do
 # not look right are left empty, never guessed. Files of processes that are gone are removed on the way.
 NAME_RE='^[a-z0-9][a-z0-9_-]{0,31}$'
+
+# session_settings <settings.json> [pid] — a copy of that profile for ONE Claude (the pid given, else the caller's:
+# claude-resume, which becomes Claude or waits for it) with env.OTEL_RESOURCE_ATTRIBUTES set to this process's value:
+# the tab's repository, worktree, branch, profile, level, agent identity and pane (ws-repo.sh, R27, ADR 0042). Passed
+# with --settings, the value outranks a repository's .claude/settings.json, which Claude Code lets set that variable
+# and whose value would otherwise replace the tab's. In ~/.config/claude-levels/session/<pid>.json (0600; guard.sh
+# keeps the folder away from Claude); the files of processes that are gone are removed on the way. No value, a file
+# that is not JSON or a call from inside Claude: the same path (telemetry attributes never stop a start).
+session_settings() {
+  local f="$1" pid="${2:-$PPID}" sd="$D/session" out tmp g
+  [[ "$pid" =~ ^[0-9]{1,10}$ ]] || pid="$PPID"
+  [[ -f "$f" && -n "${OTEL_RESOURCE_ATTRIBUTES:-}" && -z "${CLAUDECODE:-}" ]] || { printf '%s\n' "$f"; return 0; }
+  { mkdir -p "$sd" && chmod 700 "$sd"; } 2>/dev/null || { printf '%s\n' "$f"; return 0; }
+  for g in "$sd"/[0-9]*.json; do
+    [[ -f "$g" ]] || continue
+    g="${g##*/}"; [[ -d "/proc/${g%.json}" ]] || rm -f -- "${sd:?}/$g"
+  done
+  out="$sd/$pid.json"
+  tmp="$(mktemp "$sd/.session.XXXXXX" 2>/dev/null)" || { printf '%s\n' "$f"; return 0; }
+  if jq --arg a "$OTEL_RESOURCE_ATTRIBUTES" '(. // {}) | .env.OTEL_RESOURCE_ATTRIBUTES = $a' "$f" > "$tmp" 2>/dev/null \
+     && chmod 600 "$tmp" && mv -f -- "$tmp" "$out"; then
+    printf '%s\n' "$out"; return 0
+  fi
+  rm -f -- "$tmp"; printf '%s\n' "$f"
+}
+
 mark_state() {
   local lv="${1:-}" pp="$PPID" sd f tmp st rest prof="${WS_PROFILE:-}" ag="${WS_AGENT:-}" su="${WS_SOLO_UNTIL:-}"
   local pane="${TMUX_PANE:-}"; local -a argv=() fl=()
@@ -460,6 +488,7 @@ case "${1:-}" in
              echo "$(profile_prefix "$ppane")$pre$c"; exit 0 ;;
   --fenced) fenced "${2:?settings file}"; exit $? ;;
   --mark-state) mark_state "${2:-}"; exit 0 ;;
+  --session-settings) session_settings "${2:?settings file}" "${3:-}"; exit 0 ;;
   --new-tab-command) pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(default_level)" "${2:-}")" || exit 1
              echo "$pre$c"; exit 0 ;;
   default)

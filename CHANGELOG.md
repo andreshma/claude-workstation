@@ -6,6 +6,48 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Upgrade notes
+
+After updating: `bash install.sh`, then `ws-otel stop; ws-otel start` (the collector's daily retention and cap) and
+`tmux-claude-restart --all` (the attributes are set when Claude starts). The first `ws-telemetry build` re-reads every
+transcript once (repository keys, cache v7). A `budgets.conf` line keyed by a folder name now matches the repository of
+that name, worktrees and subfolders included; name a repository's full key (`github.com/org/repo=50`) to tell
+same-named repositories apart.
+
+### Added
+
+- OpenTelemetry per repository (R27, [ADR 0042](docs/adr/0042-opentelemetry-attributes-per-repository.md)).
+  `claude-resume`, which every kit launcher runs, gives each Claude `OTEL_RESOURCE_ATTRIBUTES` with `ws.repo` (the
+  `origin` remote as `host/path`, lowercased, with no user, password, token, port, query or `.git`; `local/<name>-<hash>`
+  without a remote), `ws.repo.name`, `ws.worktree`, `ws.branch` (at start), `ws.profile`, `ws.level`, `ws.agent` and
+  `ws.tab`, beside Claude Code's `session.id` and `vcs.*`. Your own keys are kept. The value also goes in a
+  `--settings` copy for that one Claude (`tmux-level --session-settings`, `~/.config/claude-levels/session/<pid>.json`,
+  0600), which outranks a repository's `.claude/settings.json`; a client profile's copy keeps
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and no exporter or endpoint is added (D18, D19). The repository key
+  comes from one library, `~/.local/lib/ws-repo.sh` (protected like `ws-level-state.sh`).
+- The dashboard's OpenTelemetry section and `ws-report` get a "By repository" table: cost (Claude Code's own
+  `cost_usd`), calls, tokens and cache hit, errors, refusals, accepts and rejects, active time, lines, commits, PRs,
+  sessions, profiles and worktrees. Same-named repositories are labelled `owner/name` (H11).
+- `tests/otel-attributes.sh`: two repositories, a worktree and a subfolder end to end, from the launcher through the
+  collector to the readers.
+
+### Changed
+
+- The kit's «project» is the repository, not the folder's basename (H1): `ws-telemetry` turns, the traces hook (new
+  `repo` and `worktree` fields) and the spend gate key a linked worktree or a subfolder to its repository, so neither
+  splits its cost nor slips past a hard budget, and same-named repositories of different owners no longer merge.
+  `ws-telemetry budgets --override` accepts a full key.
+- `settings.json` pins `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`, which the readers' sums assume (H15).
+- The collector applies retention every day, not only when it starts (H12), and stores at most `WS_OTEL_MAX_DAY_MB`
+  (1024) per day, answering 507 past it (H13, WS-SEC-012).
+
+### Fixed
+
+- The dashboard's time to first token was always empty: it is read from the `claude_code.llm_request` span, where
+  Claude Code puts `ttft_ms`; `ws-test`'s fixture no longer carries it on `api_request` (H7).
+- Subagent tokens counted only each subagent's last request (`subagent_completed.total_tokens`): they now add up every
+  `api_request` of that subagent type (H9).
+
 ## [4.2.0] - 2026-11-30
 
 This release ships phase 1 of the 360 plan: Telegram hardening, a verified supply chain for every tool the kit

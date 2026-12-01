@@ -587,6 +587,11 @@ def markdown(d: dict, x: dict) -> str:
                f"| {a['calls']:,} | {s(a['med_ms'])} | {s(a['p95_ms'])} | {s(a.get('ttft_med_ms'))} | {a['errors']} ({a['error_pct']} %) | {a['exhausted']} | ${a['cost']:,.2f} |",
                "", f"Code according to Claude Code: +{c.get('lines_added', 0):,} / −{c.get('lines_removed', 0):,} lines · {c.get('commits', 0)} commits · {c.get('prs', 0)} PR. "
                f"Active time: yours {sum(x['user_min'] for x in ot.get('active', [])) / 60:.1f} h, Claude's {sum(x['claude_min'] for x in ot.get('active', [])) / 60:.1f} h."]
+        if ot.get("repos"):
+            md += ["", "| Repository | Profiles | Sessions | Calls | Cost | Tokens | Cache | Errors | Refusals | Accepts / rejects | +lines | Commits | PRs |",
+                   "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+            md += [f"| {r['label']} | {', '.join(r['profiles']) or '—'} | {r['sessions']} | {r['calls']:,} | ${r['cost']:,.2f} | {r['tokens']:,} | {r['cache_pct']} % | "
+                   f"{r['errors']} | {r['refusals']} | {r['accepts']} / {r['rejects']} | {r['lines_added']:,} | {r['commits']} | {r['prs']} |" for r in ot["repos"]]
         if ot.get("errors"):
             md += ["", "API errors by code: " + ", ".join(f"{e['code']}: {e['n']}" for e in ot["errors"])]
         if ot.get("permissions"):

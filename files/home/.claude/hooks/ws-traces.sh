@@ -17,7 +17,8 @@
 #   compaction   (PreCompact) manual/auto and size of the transcript.
 #   session      (SessionStart/End) source or reason, initial commit, uncommitted files; on close: commits made and
 #                lines +/− since the start (diff against the initial commit).
-# Common: ts, ts_ms, session, project, branch, ticket (from the branch: ABC-123).
+# Common: ts, ts_ms, session, project, branch, ticket (from the branch: ABC-123), repo and worktree (ws-repo.sh, ADR
+# 0042: project is the repository's name, so a worktree or subfolder counts for its repository).
 # Destination: ~/.local/share/ws-telemetry/traces/YYYY-MM-DD.jsonl (0700). ws-telemetry compresses those older
 # than 35 days and deletes those older than 13 months. Silent; always exit 0 (it never blocks Claude).
 set -uo pipefail
@@ -40,7 +41,19 @@ esac
 
 git_() { GIT_OPTIONAL_LOCKS=0 timeout "${T_GIT:-1}" git -C "${cwd:-.}" "$@" 2>/dev/null; }
 branch="$(git_ branch --show-current || true)"
-root="$(git_ rev-parse --show-toplevel || echo "$cwd")"
+# The repository (H1, ADR 0042): its key, name and worktree, from ~/.local/lib/ws-repo.sh, looked up once per session
+# and folder ($S.repo) so most events cost one git call, not three.
+repo="" rname="" wt="" root=""
+if [[ -r "$S.repo" ]] && IFS=$'\t' read -r c0 repo rname wt root < "$S.repo" && [[ "$c0" == "$cwd" ]]; then :
+elif [[ -r "$HOME/.local/lib/ws-repo.sh" ]] && . "$HOME/.local/lib/ws-repo.sh"; then
+  # 1 s per git call (the hook has 5 s); a folder git did not answer for (dir/…) is not cached and is tried again.
+  WS_REPO_GIT_TIMEOUT="${T_GIT:-1}" wsr_of "${cwd:-.}"
+  repo="$WSR_KEY" rname="$WSR_NAME" wt="$WSR_WORKTREE" root="$WSR_TOP"
+  [[ "$repo" == dir/* ]] || printf '%s\t%s\t%s\t%s\t%s\n' "$cwd" "$repo" "$rname" "$wt" "$root" > "$S.repo" 2>/dev/null
+else
+  repo="" rname="" wt="" root=""
+fi
+[[ -n "$root" ]] || root="$(git_ rev-parse --show-toplevel || echo "$cwd")"
 slurp() { cat "$1" 2>/dev/null || true; }
 extra='{}'
 
@@ -73,7 +86,7 @@ case "$ev" in
     [[ -n "$sha" ]] && printf '%s %s' "$sha" "$now" > "$S.git"
     extra="$(jq -nc --arg s "${sha:0:12}" --arg n "$dirty" '{commit: $s, uncommitted: ($n | tonumber? // 0)}')" ;;
   SessionEnd)
-    read -r sha began < <(slurp "$S.git"); rm -f "$S.git" "$S".sub-* "$S.turn" "$S.wait"
+    read -r sha began < <(slurp "$S.git"); rm -f "$S.git" "$S".sub-* "$S.turn" "$S.wait" "$S.repo"
     if [[ -n "${sha:-}" ]]; then
       n="$(git_ rev-list --count "$sha..HEAD" || echo 0)"
       st="$(T_GIT=3 git_ diff --shortstat "$sha" || true)"
@@ -101,7 +114,8 @@ case "$ev" in
   *) exit 0 ;;
 esac
 
-jq -c --argjson x "$extra" --arg ts_ms "$now" --arg branch "$branch" --arg root "$root" --arg ev "$ev" '
+jq -c --argjson x "$extra" --arg ts_ms "$now" --arg branch "$branch" --arg root "$root" --arg ev "$ev" \
+   --arg repo "$repo" --arg rname "$rname" --arg wt "$wt" '
   def rel(p): (p // "") as $p | if $p | startswith($root + "/") then ($p | ltrimstr($root + "/")) else ($p | split("/") | last) end;
   def lines(s): if (s // "") == "" then 0 else ((s | split("\n") | length)) end;
   def segments: [splits("\\s*(&&|\\|\\||;|\\|)\\s*")] | map(select(length > 0));
@@ -121,7 +135,8 @@ jq -c --argjson x "$extra" --arg ts_ms "$now" --arg branch "$branch" --arg root 
   (.tool_name // "") as $t | (.tool_input // {}) as $i | (.tool_response // null) as $r
   | ($t | if startswith("mcp__") then split("__") else null end) as $mp
   | {ts: (now | todate), ts_ms: ($ts_ms | tonumber), event: $ev, session: (.session_id // ""),
-     project: ((.cwd // "") | split("/") | last), branch: $branch,
+     project: (if $rname != "" then $rname else ((.cwd // "") | split("/") | last) end), branch: $branch,
+     repo: (if $repo != "" then $repo else null end), worktree: (if $wt != "" then $wt else null end),
      ticket: (($branch | capture("(?<k>[A-Z][A-Z0-9]+-[0-9]+)").k) // ""), permission: (.permission_mode // null),
      subagent: ((.agent_id // null) != null), agent_type: (.agent_type // null)}
   + (if ($ev | test("^(PostToolUse|PostToolUseFailure|PermissionDenied)$")) then

@@ -133,6 +133,7 @@
       "Edit(~/.claude-profiles/*/.claude.json)",
       "Edit(~/.config/ws-profiles/**)",
       "Edit(~/.local/lib/ws-profile.sh)",
+      "Edit(~/.local/lib/ws-repo.sh)",
       "Edit(~/.config/git/hooks/**)",
       "Edit(~/.config/claude-levels/**)",
       "Edit(~/.config/claude-solo/**)",

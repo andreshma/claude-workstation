@@ -594,6 +594,15 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   `rm -rf ~/.local/share/ws-telemetry "%UserProfile%/ws-telemetry"`.
 - **Open tabs do not send OpenTelemetry data:** export starts when Claude starts; restart the tabs
   (`tmux-claude-restart --all`).
+- **A tab's signals have no `ws.repo` or the wrong repository** (ADR 0042): the attributes are set when
+  `claude-resume` starts Claude, so restart the tab. Check what it got with
+  `jq -r .env.OTEL_RESOURCE_ATTRIBUTES ~/.config/claude-levels/session/<pid>.json` (the pid of the tab's Claude or its
+  `claude-resume`) and the key of a folder with `bash ~/.local/lib/ws-repo.sh <folder>`. A key starting with `dir/`
+  means git did not answer in time (slow `/mnt/c`) or the folder is not a repository; the dashboard then uses
+  Claude Code's `vcs.*` if it has them. Managed settings that set `OTEL_RESOURCE_ATTRIBUTES` win over the tab's value.
+- **The collector answers 507:** today's file reached `WS_OTEL_MAX_DAY_MB` (1024 MB); exports resume tomorrow. Look
+  for a runaway session with `ws-otel summary --days 1` before raising it (`ws-otel stop`, then
+  `WS_OTEL_MAX_DAY_MB=2048 ws-otel start`, and in tmux's environment as for `WS_OTEL_CONTENT`).
 
 ### Traces, estimation and budgets
 

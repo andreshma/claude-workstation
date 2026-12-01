@@ -14,7 +14,8 @@
     "OTEL_LOG_TOOL_DETAILS": "1",
     "OTEL_LOG_USER_PROMPTS": "1",
     "OTEL_LOG_ASSISTANT_RESPONSES": "1",
-    "OTEL_METRICS_INCLUDE_REPOSITORY": "true"
+    "OTEL_METRICS_INCLUDE_REPOSITORY": "true",
+    "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "delta"
   },
   "cleanupPeriodDays": 365,
   "attribution": {
@@ -178,6 +179,7 @@
       "Edit(~/.claude-profiles/*/.claude.json)",
       "Edit(~/.config/ws-profiles/**)",
       "Edit(~/.local/lib/ws-profile.sh)",
+      "Edit(~/.local/lib/ws-repo.sh)",
       "Edit(~/.config/git/hooks/**)",
       "Edit(~/.config/claude-levels/**)",
       "Edit(~/.config/claude-solo/**)",

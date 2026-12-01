@@ -27,7 +27,11 @@ Usage:
   ws-otel ensure            starts it only if it is not running (called by the tmux watcher)
   ws-otel status            whether it is running, port and how many signals are stored today
   ws-otel summary [--days N]   count by signal type and by event
-Variables: WS_OTEL_PORT (14318), WS_OTEL_DIR (destination), WS_OTEL_RETENTION_DAYS (395), WS_OTEL_CONTENT (1; 0 = no content).
+Variables: WS_OTEL_PORT (14318), WS_OTEL_DIR (destination), WS_OTEL_RETENTION_DAYS (395, applied daily),
+WS_OTEL_MAX_DAY_MB (1024: past it, exports get 507 until the next day), WS_OTEL_CONTENT (1; 0 = no content).
+Per repository (ADR 0042): every row carries the tab's resource attributes as Claude Code sends them (ws.repo,
+ws.worktree, ws.branch, ws.profile, ws.level, ws.agent, ws.tab from claude-resume; session.id and vcs.* from Claude
+Code); ws-telemetry groups by them.
 """
 from __future__ import annotations
 
@@ -39,6 +43,7 @@ import re
 import signal
 import subprocess  # nosec B404 — only to relaunch itself in the background
 import sys
+import threading
 import time
 import zlib
 from collections import Counter
@@ -61,6 +66,11 @@ RUN = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / f"ws-otel-{os.getuid()
 PID = RUN / "pid"
 RETENTION = int(env("WS_OTEL_RETENTION_DAYS", "WS_OTEL_RETENCION_DIAS", "395"))
 MAX_BODY = 16 * 1024 * 1024
+# Disk cap (H13, WS-SEC-012): once today's file holds this many bytes, exports are answered 507 and not stored until
+# the next day. Retention (H12) runs when the collector starts and again on the first export of each new day.
+MAX_DAY = int(os.environ.get("WS_OTEL_MAX_DAY_MB") or "1024") * 1024 * 1024
+_CLEANED = {"day": ""}
+_LOCK = threading.Lock()
 
 KEEP_ALL = env("WS_OTEL_CONTENT", "WS_OTEL_CONTENIDO", "1") != "0"
 # Secrets by their shape: always redacted, in both modes, with the kit's one list (ws_secrets reads
@@ -255,6 +265,29 @@ def save(rows: list[dict]) -> None:
             fh.write("\n".join(lines) + "\n")
 
 
+def daily() -> None:
+    """Retention once per local day, from whichever export arrives first (H12): a collector that runs for weeks no
+    longer keeps every file it started with."""
+    today = dt.date.today().isoformat()
+    if _CLEANED["day"] == today:
+        return
+    with _LOCK:
+        if _CLEANED["day"] != today:
+            _CLEANED["day"] = today
+            try:
+                cleanup()
+            except OSError:
+                pass
+
+
+def over_cap() -> bool:
+    """Today's file has reached MAX_DAY bytes (H13)."""
+    try:
+        return (DIR / f"{dt.date.today().isoformat()}.jsonl").stat().st_size >= MAX_DAY
+    except OSError:
+        return False
+
+
 def cleanup() -> None:
     """Compresses days older than 35 and deletes those older than RETENTION."""
     today = dt.date.today()
@@ -299,6 +332,9 @@ class Receiver(BaseHTTPRequestHandler):
         if n <= 0 or n > MAX_BODY:
             return self._resp(413 if n > MAX_BODY else 400)
         raw = self.rfile.read(n)
+        daily()
+        if over_cap():
+            return self._resp(507, b'{"error":"daily storage cap reached (WS_OTEL_MAX_DAY_MB)"}')
         if "json" not in (self.headers.get("Content-Type") or "").lower():
             # protobuf: accepted so Claude does not retry, but not stored (configure http/json)
             return self._resp(415, b'{"error":"use OTEL_EXPORTER_OTLP_PROTOCOL=http/json"}')
@@ -335,10 +371,7 @@ def serve() -> int:
         return 1
     PID.write_text(str(os.getpid()))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    try:
-        cleanup()
-    except OSError:
-        pass
+    daily()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

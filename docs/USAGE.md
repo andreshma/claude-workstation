@@ -1093,6 +1093,7 @@ ws-telemetry estimate --csv ABC            # CSV, filtered
 ws-telemetry week                          # last week against the one before, Markdown
 ws-telemetry budgets                       # month to date against ~/.config/ws-telemetry/budgets.conf
 ws-telemetry budgets --override api 4      # with hard=1: lets project "api" go on over its budget for 4 h (audited)
+# budgets.conf: «api=50» covers every repository named api; «github.com/org/api=50» only that one (ADR 0042)
 ws-telemetry prompts [--days 7] [--json]   # approval fatigue: approvals per hour, time to answer, answers under 2 s
 ws-telemetry prompts --alerts [--rate 30]  # what Telegram would alert on (high rate, rubber-stamping, broad rules)
 ws-telemetry traces --days 7               # tools: uses, time, errors, approximate cost
@@ -1130,6 +1131,24 @@ Notes:
   there (`tmux set-environment -g WS_OTEL_CONTENT 0`) and in `~/.bashrc`.
 - `ws-hooks time` really executes the hooks, with a test session id and without a tmux pane. Events that block or
   modify tools are not run.
+- **Per repository** ([ADR 0042](adr/0042-opentelemetry-attributes-per-repository.md)). Every Claude a kit launcher
+  starts (`claude-resume`: tabs, levels, solo, `ws-profile tab`) carries these resource attributes on each metric,
+  event and span:
+
+  | Attribute | Value |
+  |---|---|
+  | `ws.repo` | The `origin` remote as `host/path`, lowercased, without user, password, token, port or `.git` (`github.com/org/repo`); `local/<name>-<hash>` without a remote |
+  | `ws.repo.name` | The repository's name |
+  | `ws.worktree` | `.` in the main checkout, else the worktree's folder name |
+  | `ws.branch` | The branch when Claude started |
+  | `ws.profile`, `ws.level`, `ws.agent`, `ws.tab` | The tab's profile, protection level, agent identity and tmux pane |
+
+  Claude Code adds `session.id` and its own `vcs.*` keys. A worktree or subfolder counts for its repository. Your own
+  `OTEL_RESOURCE_ATTRIBUTES` keys are kept, and the tab's value is passed in a `--settings` copy for that one Claude
+  (`~/.config/claude-levels/session/`), so a repository's `.claude/settings.json` cannot replace it. A `claude` typed
+  by hand gets only `vcs.*`. The dashboard's "By repository" table and `ws-report` group by repository.
+- Retention runs every day, and the collector stores at most `WS_OTEL_MAX_DAY_MB` (1024) per day: past it, exports
+  get 507 until the next day.
 
 ### Other
 
