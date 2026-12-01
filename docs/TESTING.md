@@ -128,6 +128,7 @@ non-zero exit on any failure. The CI
 | `gate-secret-scan.sh` | WS-SEC-004 | Without gitleaks a commit is blocked with the install command; `ws.gate.allowNoGitleaks` lets it through and logs it; a finding blocks; a clean scan passes; on push, only ref lines build a range, a ref the remote has scans nothing, a new tag is peeled to its commit, and a gitleaks error is named as an error, not a finding (R45); a `v*` tag needs a valid SSH signature where signing is set up (R46); `ws-gate bypasses` lists repositories where the gate does not run in full |
 | `gate-scanners.sh` | WS-SEC-004 | On pre-push, osv-scanner is required for a lock file or manifest and checkov for Terraform, Bicep, a Dockerfile, a Kubernetes manifest or a CI workflow, and neither for other files; a missing one blocks with `ws-tools install …`; `ws.gate.allowNoOsv` and `ws.gate.allowNoCheckov` pass with a warning and a log line and are listed by `ws-gate bypasses`; `ws.gate.skip` still skips; `ws-tools install gate` names the three scanners; checkov runs jailed (outside the repository, unable to write to it or read HOME) with the kit's config, the real checkov does not load a repository's `external-checks-dir` (A4), and without bubblewrap it still runs outside the repository with an empty HOME |
 | `supply-tools.sh` | WS-SEC-016 | Against a local release mirror: `ws-tools` installs a binary only when its sha256 equals the pin of `ws-tools.lock`, verifies a cosign-signed upstream (installing the pinned cosign first), refuses a mismatch or a bad signature, and `WS_TOOLS_ALLOW_UNVERIFIED=1` is logged and chained in the audit log; checkov goes in at its pinned version. Against local git upstreams: `ws-plugins` clones at the pinned commit, restores a changed file, moves out a plugin with an added script or a rewritten history, keeps an untouched checkout when upstream is unreachable, and `verify` fails on an unpinned `@plugin`. `bump-pinned.sh` syncs the lock and the AI-BOM after a Dependabot bump and refuses a prerelease without its reason; the SBOM carries the pins |
+| `dependabot-sync.sh` | WS-SEC-016, WS-AI-009 | `.github/scripts/dependabot-sync.sh` on copies of the kit (ADR 0041): the real kit's companion files agree with its manifests (`--check`); an npm bump brings `mcp-servers.lock.json` and the AI-BOM along, a pip bump the `ws-tools.lock` row (columns kept), idempotently; a prerelease without its reason is refused; `--only-manifests` refuses a branch that changed anything but Dependabot's manifests; `--commit` sends only companion files, as one `createCommitOnBranch` bound to the expected head (a fake `gh` records it). The workflow runs on `pull_request` only, for Dependabot's own PRs from this repository, with `permissions: {}` at the top and `contents: write` plus `actions: write` on the job, no credentials kept and no expression inside `run:`; CI's bandit version is declared once and the SBOM carries it |
 | `pin-staleness.sh` | WS-SEC-016 | Offline, with fixture API answers: `.github/scripts/pin_staleness.py` reports a release pin 120 days behind the newest final release and a plugin commit 200 days behind the branch head, not one 30 days behind, ignores a newer prerelease or draft, reads the PyPI and CI `*_VERSION` pins, and turns a network error into a warning; every pin of the real kit is collected; the monthly workflow opens or updates one issue; Dependabot holds actions 7 days |
 | `telegram-audit.sh` | WS-SEC-011 | An approval, a denial, a PIN approval, a wrong PIN, a press from another chat and a ▶ Run each become one `telegram` line in the audit chain; the run command is recorded and redacted by `audit.sh`; the PIN and message text never reach the audit log; `ws-audit --verify-log` accepts the chain and catches an edited decision |
 | `telegram-quiet.sh` | WS-AI-007, WS-AI-006, WS-AI-025 | The PIN (ADR 0026): a bare PIN as a Reply to the dialog alert or the prompt, a plain PIN with one request pending, `pin 1234`, two pending (asked to Reply), wrong PINs (3 cancel; 5 in 24 h turn Telegram off until `ws-telegram on`, ADR 0035), 6-digit new PINs, expired, used, a PIN never counted as a wrong text reply, deleted from the chat, the outcome on the prompt, the PIN read again after Windows interop was not ready, no PIN set, the emergency stop; a text reply only into the same live, idle Claude within 10 min, control characters stripped (T3, T5); every PIN-shaped message deleted first (T6); forwarded and `via_bot` messages ignored, and setup confirmed by the numeric id (T9); every unhandled message answered, rate-limited; modes `approvals`, `digest`, `all`, `off` and quiet hours (crossing midnight); the digest (tabs, state, context, cost, last event, no conversation text, redacted, only on change, 🔎 buttons); one context and plan-limit alert per crossing; `error_api` reasons (curl 28, HTTP 429 with `retry_after`, 502) and the backoff; the settings commands, status and the Telegram menu (every setting, keys, scripts, the PIN only in a terminal; `tmux source-file -n` where a tmux server may start). Simulated API, tmux and `ws-secret` |
@@ -292,12 +293,13 @@ in Spanish. Those tests run with the language set to `es`.
 
 ## Continuous integration
 
-Four workflows in `.github/workflows/`, all with `contents: read` by default, `persist-credentials: false` on every
-checkout and no third-party actions. GitHub's own actions are pinned by commit SHA with the version as a comment.
+The workflows in `.github/workflows/` have `contents: read` (or no permission at all) by default,
+`persist-credentials: false` on every checkout and no third-party actions; a job that needs more asks for it alone. GitHub's own actions are pinned by commit SHA with the version as a comment.
 
 ### `ci.yml`
 
-Runs on pushes to `main` and on pull requests. Concurrent runs for the same ref are cancelled.
+Runs on pushes to `main`, on pull requests and on `workflow_dispatch` (which `dependabot-sync.yml` uses). Concurrent
+runs for the same ref are cancelled.
 
 | Job | Name shown in GitHub | Steps | Blocking |
 |---|---|---|---|
@@ -320,6 +322,16 @@ On a `vX.Y.Z` tag: job "Signed tag" runs `git verify-tag` against `files/home/.c
 unsigned tag, or no key in the file, fails and nothing is published), then builds the SBOM and attaches it to the
 GitHub release. See the [runbook](runbook.md#signing-a-release).
 
+### `dependabot-sync.yml`
+
+On a Dependabot pull request that changes `files/home/.local/lib/ws-npm/`, `files/home/.local/lib/ws-py/` or
+`.github/requirements/` (ADR 0041): only when the PR's author is `dependabot[bot]` and its branch is in this repository,
+and only when the branch changes nothing but Dependabot's manifests, `.github/scripts/dependabot-sync.sh` regenerates
+`files/mcp-servers.lock.json`, the AI-BOM tables and the `ws-tools.lock` rows, commits them to the branch as one
+commit signed by GitHub (`createCommitOnBranch`, refused if the branch moved) and starts `ci.yml` on it. Trigger
+`pull_request`, never `pull_request_target`; `permissions: {}` at the top, `contents: write` and `actions: write` on
+its one job; nothing from the bumped package is installed or run.
+
 ### `compliance-monthly.yml`
 
 Monthly on a schedule, and by hand (`workflow_dispatch`): `tests/compliance.sh`, `tests/ai-bom.sh` and the
@@ -337,8 +349,9 @@ tmux)`, `SAST and secrets (bandit, gitleaks)`, `Workflow security (zizmor)`, `SB
 
 Dependabot (`.github/dependabot.yml`) updates, weekly, the GitHub Actions used by the workflows (SHA and version
 comment together, one grouped pull request) and the pinned npm packages under `files/home/.local/lib/ws-npm/`, with a
-7-day cool-down. A bump of an npm package also needs `files/mcp-servers.lock.json` updated; `tests/supply-chain.sh`
-fails until it is.
+7-day cool-down, and the hash-pinned Python tools (`files/home/.local/lib/ws-py/`, CI's bandit). The files that
+repeat a bumped version (`files/mcp-servers.lock.json`, the AI-BOM, `ws-tools.lock`) are committed to the PR by
+`dependabot-sync.yml`; until they agree, `tests/supply-chain.sh`, `tests/ai-bom.sh` and `tests/supply-tools.sh` fail.
 
 ## Manual checks
 

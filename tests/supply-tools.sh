@@ -362,9 +362,12 @@ check "no tool is installed with pipx or uv tool install (unpinned dependencies)
   bash -c "! grep -qE '\\|pipx:|uv tool install' '$B/ws-tools'"
 check "install.sh installs the requirements files (manifest.txt)" bash -c "
   for t in checkov markitdown pre-commit ruff uv; do grep -qx \".local/lib/ws-py/\$t/\" '$ROOT/manifest.txt' || exit 1; done"
-check "CI installs bandit with --require-hashes, at the version it declares" bash -c "
+check "CI installs bandit with --require-hashes; its version is declared once, in requirements.in (ADR 0041)" bash -c "
   grep -q -- '--require-hashes --no-deps --only-binary :all:' '$ROOT/.github/workflows/ci.yml' &&
-  v=\$(sed -n 's/^ *BANDIT_VERSION: *\\([0-9.]*\\).*/\\1/p' '$ROOT/.github/workflows/ci.yml') && grep -qx \"bandit==\$v\" '$ROOT/.github/requirements/bandit/requirements.in'"
+  grep -q -- '-r .github/requirements/bandit/requirements.txt' '$ROOT/.github/workflows/ci.yml' &&
+  ! grep -q 'BANDIT_VERSION' '$ROOT/.github/workflows/ci.yml' &&
+  v=\$(sed -n 's/^bandit==\\([0-9.]*\\)\$/\\1/p' '$ROOT/.github/requirements/bandit/requirements.in') && [ -n \"\$v\" ] &&
+  grep -q \"^bandit==\$v \" '$ROOT/.github/requirements/bandit/requirements.txt'"
 check "Dependabot watches every requirements folder, with a 7-day cooldown" python3 -I -c '
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))

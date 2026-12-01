@@ -249,6 +249,31 @@ def ci_components(root):
                     "properties": [prop("scope", "ci"), prop("workflow", wf.name)],
                 }
             )
+    # CI's hash-pinned Python tools (bandit): the version is declared once, in requirements.in (ADR 0041).
+    for req in sorted((root / ".github/requirements").glob("*/requirements.in")):
+        tool = req.parent.name
+        for line in req.read_text(encoding="utf-8").splitlines():
+            m = re.match(
+                rf"^\s*{re.escape(tool)}\s*==\s*([^\s;#]+)", line, re.IGNORECASE
+            )
+            if m:
+                ref = f"pkg:pypi/{quote(tool, safe='')}@{m.group(1)}"
+                comps.append(
+                    {
+                        "type": "application",
+                        "bom-ref": ref,
+                        "name": tool,
+                        "version": m.group(1),
+                        "purl": ref,
+                        "properties": [
+                            prop("scope", "ci"),
+                            prop(
+                                "pinnedIn",
+                                f".github/requirements/{tool}/requirements.txt",
+                            ),
+                        ],
+                    }
+                )
     return comps
 
 

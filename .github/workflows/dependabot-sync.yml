@@ -1,0 +1,62 @@
+# Dependabot sync (ADR 0041): Dependabot edits one manifest (package.json and package-lock.json of a pinned npm
+# package, or requirements.in and requirements.txt of a hash-pinned Python tool); the kit repeats those versions in
+# files/mcp-servers.lock.json, docs/governance/AI-BOM.md and files/home/.local/lib/ws-tools.lock, and the suites fail
+# until they agree. This job regenerates them with .github/scripts/dependabot-sync.sh and commits them back to the
+# Dependabot branch, then runs ci.yml on that commit (a commit made with GITHUB_TOKEN starts no workflow by itself).
+#   · pull_request, never pull_request_target: the token is read-only for forks, and the code checked out is the PR's.
+#   · only Dependabot's own PRs from a branch of this repository, and only when the branch changes nothing but its
+#     manifests: nothing a person pushed there runs with the write token.
+#   · nothing is installed or run from the bumped package: the script reads and writes JSON and text files.
+#   · the commit goes through the GitHub API (signed by GitHub, refused if the branch moved meanwhile); the checkout
+#     keeps no credentials.
+# The merge stays a person's decision: the PR is reviewed as before, now with the companion files in it.
+# GitHub's own actions are pinned by commit SHA with the version as a comment (Dependabot keeps them current).
+name: dependabot-sync
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "files/home/.local/lib/ws-npm/**"
+      - "files/home/.local/lib/ws-py/**"
+      - ".github/requirements/**"
+
+permissions: {}             # least privilege: the job asks for exactly what it uses
+
+concurrency:
+  group: dependabot-sync-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Bring the pinned-version companion files in step
+    # The PR's author, not github.actor (which a re-run or a pushed commit changes).
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write       # one commit on the Dependabot branch (createCommitOnBranch)
+      actions: write        # start ci.yml on that commit (workflow_dispatch)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The branch changes only Dependabot's manifests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/dependabot-sync.sh --only-manifests "$BASE_SHA"
+      - name: Regenerate the companion files
+        run: bash .github/scripts/dependabot-sync.sh
+      - name: Commit them to the Dependabot branch and run CI on it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          out="$(bash .github/scripts/dependabot-sync.sh --commit "$BRANCH" "$HEAD_SHA")" || exit 1
+          echo "$out"
+          case "$out" in *committed*) gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" ;; esac
