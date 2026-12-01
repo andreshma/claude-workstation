@@ -176,6 +176,13 @@ function otel(O, h) {
   ];
   h.push(card("c12", `Last ${O.days} days`, `<div class="comp">${comp.map((c) => `<div><span>${c[0]}</span><b>${c[1]}</b>${c[2]}</div>`).join("")}</div>
     <div class="note">Active time: yours is while you type or read; Claude's, while it responds or runs tools. "First token" is how long the model takes to start answering.</div>`));
+  if ((O.repos || []).length) h.push(card("c12", "By repository", table([
+    ["Repository", (f) => `<span title="${esc(f.repo)}">${esc(f.label)}</span>`], ["Profiles", (f) => esc((f.profiles || []).join(", ") || "—")],
+    ["Sessions", (f) => n(f.sessions)], ["Worktrees", (f) => n(f.worktrees)], ["Calls", (f) => n(f.calls)], ["Cost", (f) => usd(f.cost)],
+    ["Tokens", (f) => k(f.tokens)], ["Cache", (f) => f.cache_pct + "%"], ["Errors", (f) => n(f.errors)], ["Refusals", (f) => n(f.refusals)],
+    ["Accepts / rejects", (f) => n(f.accepts) + " / " + n(f.rejects)], ["Active (you / Claude)", (f) => Math.round(f.user_min) + " / " + Math.round(f.claude_min) + " min"],
+    ["Code", (f) => "+" + n(f.lines_added) + " / −" + n(f.lines_removed) + " · " + n(f.commits) + " commits · " + n(f.prs) + " PR"]], O.repos) +
+    `<div class="note">The repository is the tab's origin remote (ws.repo, set by claude-resume), or Claude Code's vcs.* attributes for a Claude started by hand. Worktrees and subfolders count for their repository. Cost is Claude Code's own cost_usd.</div>`));
   const Dd = (O.api_days || []).filter((d) => d.calls);
   if (Dd.length > 1) h.push(card("c6", "API call duration by day", lines(Dd.map((d) => d.day.slice(8) + "/" + d.day.slice(5, 7)),
     [{ name: "median", values: Dd.map((d) => d.med_ms || 0) }, { name: "p95", values: Dd.map((d) => d.p95_ms || 0) }], ms) + legend(["median", "p95"])));

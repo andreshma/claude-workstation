@@ -1394,6 +1394,55 @@ def otel_rows(days: int):
                     continue
 
 
+NO_REPO = "(no repository)"
+
+
+def otel_repo(f: dict) -> str:
+    """The repository of a stored signal (ADR 0042): ws.repo, which claude-resume sets for every tab; else Claude
+    Code's own vcs.repository.url.full (a Claude started by hand, OTEL_METRICS_INCLUDE_REPOSITORY), normalised to the
+    same host/path form; else NO_REPO. A ws.repo of a folder outside git (dir/…) gives way to a vcs.* value."""
+    r = str(f.get("ws.repo") or "")
+    if r and not r.startswith("dir/"):
+        return r
+    u = str(f.get("vcs.repository.url.full") or "").lower()
+    if u:
+        u = re.sub(r"^[a-z][a-z0-9+.-]*://", "", u).split("@")[-1].rstrip("/").removesuffix(".git")
+        if u:
+            return u
+    return r or NO_REPO
+
+
+def otel_repo_row() -> dict:
+    return {"sessions": set(), "profiles": set(), "worktrees": set(), "branches": set(), "calls": 0, "cost": 0.0,
+            "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 0, "errors": 0,
+            "refusals": 0, "accepts": 0, "rejects": 0, "user_s": 0.0, "claude_s": 0.0, "lines_added": 0, "lines_removed": 0,
+            "commits": 0, "prs": 0}
+
+
+def otel_repos_out(repos: dict[str, dict]) -> list[dict]:
+    """One row per repository for the dashboard and the report: cost and calls (Claude Code's own cost_usd), tokens and
+    cache hit, errors and refusals, approvals, active time, lines, commits and PRs, sessions, profiles, worktrees."""
+    names: dict[str, set] = defaultdict(set)
+    for k in repos:
+        names[k.rsplit("/", 1)[-1]].add(k)
+    out = []
+    for k, v in repos.items():
+        if not (v["calls"] or v["user_s"] or v["claude_s"] or v["accepts"] or v["rejects"]):
+            continue
+        n = k.rsplit("/", 1)[-1]
+        label = k if k == NO_REPO else (n if len(names[n]) == 1 else "/".join(k.split("/")[-2:]))
+        inp = v["input_tokens"] + v["cache_read_tokens"] + v["cache_creation_tokens"]
+        out.append({"repo": k, "label": label, "sessions": len(v["sessions"]), "profiles": sorted(v["profiles"]),
+                    "worktrees": len(v["worktrees"]), "branches": len(v["branches"]), "calls": v["calls"],
+                    "cost": round(v["cost"], 2), "tokens": round(inp + v["output_tokens"]),
+                    "cache_pct": round(100 * v["cache_read_tokens"] / inp, 1) if inp else 0,
+                    "errors": v["errors"], "refusals": v["refusals"], "accepts": v["accepts"], "rejects": v["rejects"],
+                    "user_min": round(v["user_s"] / 60, 1), "claude_min": round(v["claude_s"] / 60, 1),
+                    "lines_added": round(v["lines_added"]), "lines_removed": round(v["lines_removed"]),
+                    "commits": round(v["commits"]), "prs": round(v["prs"])})
+    return sorted(out, key=lambda x: (-x["cost"], -x["calls"]))[:20]
+
+
 def otel_summary(days: int = 30) -> dict | None:
     """API calls (latency, errors, retries), permission decisions, active time, hooks, compactions,
     subagents, MCP and skills, from the OpenTelemetry signals. None if the collector has not stored anything yet."""
@@ -1413,31 +1462,48 @@ def otel_summary(days: int = 30) -> dict | None:
     api, err, dec, hooks, comp, subs, ttft, wait = [], [], [], defaultdict(list), [], defaultdict(list), [], []
     active = defaultdict(lambda: {"user": 0.0, "cli": 0.0})
     code = Counter(); mcp = Counter(); skills = Counter(); signals = Counter(); exhausted = 0; first = ""
+    sub_tokens = Counter()           # tokens of every request a subagent type made (H9: not only its last one)
+    repos: dict[str, dict] = defaultdict(otel_repo_row)
     for f in otel_rows(days):
         s, n, day = f.get("signal"), f.get("name") or "", local_day(f.get("ts")) or (f.get("ts") or "")[:10]
         if s == "event":
             n = "claude_code." + n.removeprefix("claude_code.")      # events arrive without the prefix; metrics, with it
         signals[s] += 1
         first = min(first or day, day)
+        R = repos[otel_repo(f)]
+        if f.get("session.id"):
+            R["sessions"].add(f["session.id"])
+        for k, a in (("profiles", "ws.profile"), ("worktrees", "ws.worktree"), ("branches", "ws.branch")):
+            if f.get(a):
+                R[k].add(str(f[a]))
         if s == "metric":
             v = num(f.get("value")) or 0
             if n == "claude_code.active_time.total":
                 active[day][f.get("type") if f.get("type") in ("user", "cli") else "cli"] += v
+                R["user_s" if f.get("type") == "user" else "claude_s"] += v
             elif n == "claude_code.lines_of_code.count":
                 code["lines_added" if f.get("type") == "added" else "lines_removed"] += v
+                R["lines_added" if f.get("type") == "added" else "lines_removed"] += v
             elif n == "claude_code.commit.count":
-                code["commits"] += v
+                code["commits"] += v; R["commits"] += v
             elif n == "claude_code.pull_request.count":
-                code["prs"] += v
+                code["prs"] += v; R["prs"] += v
             elif n == "claude_code.session.count":
                 code["sessions"] += v
         elif s == "event":
             if n == "claude_code.api_request":
                 api.append((day, f.get("model") or "?", num(f.get("duration_ms")), num(f.get("cost_usd")) or 0, f.get("query_source") or "main"))
-                if num(f.get("ttft_ms")) is not None:
-                    ttft.append(num(f["ttft_ms"]))
+                tk = {k: num(f.get(k)) or 0 for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")}
+                R["calls"] += 1; R["cost"] += num(f.get("cost_usd")) or 0
+                for k, v in tk.items():
+                    R[k] += v
+                if f.get("agent.name"):
+                    sub_tokens[f["agent.name"]] += sum(tk.values())
             elif n == "claude_code.api_error":
                 err.append((day, str(f.get("status_code") or "no code"), num(f.get("attempt")) or 1))
+                R["errors"] += 1
+            elif n == "claude_code.api_refusal":
+                R["refusals"] += 1
             elif n == "claude_code.api_retries_exhausted":
                 exhausted += 1
             elif n == "claude_code.tool_decision":
@@ -1445,6 +1511,7 @@ def otel_summary(days: int = 30) -> dict | None:
                 if tname == "mcp_tool" and f.get("mcp_server_name"):
                     tname = f"mcp:{f['mcp_server_name']}"
                 dec.append((f.get("source") or "?", f.get("decision") or "?", tname))
+                R["accepts" if f.get("decision") == "accept" else "rejects"] += 1
             elif n == "claude_code.hook_execution_complete":
                 hooks[f.get("hook_event") or "?"].append(num(f.get("total_duration_ms")))
             elif n == "claude_code.compaction":
@@ -1457,6 +1524,8 @@ def otel_summary(days: int = 30) -> dict | None:
                 skills[(f.get("skill.name") or "?", f.get("invocation_trigger") or "?")] += 1
         elif s == "span" and n == "claude_code.tool.blocked_on_user" and num(f.get("dur_ms")) is not None:
             wait.append(num(f["dur_ms"]))
+        elif s == "span" and n == "claude_code.llm_request" and num(f.get("ttft_ms")) is not None:
+            ttft.append(num(f["ttft_ms"]))            # time to first token lives on the span, not on api_request (H7)
     if not signals:
         return None
     d_api = [a[2] for a in api]
@@ -1497,8 +1566,12 @@ def otel_summary(days: int = 30) -> dict | None:
                          for k, v in hooks.items()), key=lambda x: -x["total_s"])[:12],
         "compactions": {"n": len(comp), "auto": sum(1 for c in comp if c[0] == "auto"), "before_med": med([c[1] for c in comp]),
                            "after_med": med([c[2] for c in comp]), "med_ms": med([c[3] for c in comp])},
-        "subagents": sorted(({"type": k, "n": len(v), "med_ms": med([x[0] for x in v]), "tokens": sum(x[1] for x in v), "tools": sum(x[2] for x in v)}
+        # Tokens: every request the subagent type made (api_request by agent.name); subagent_completed's total_tokens
+        # is only its last request (H9), used when no request carried the name.
+        "subagents": sorted(({"type": k, "n": len(v), "med_ms": med([x[0] for x in v]),
+                               "tokens": round(sub_tokens.get(k) or sum(x[1] for x in v)), "tools": sum(x[2] for x in v)}
                               for k, v in subs.items()), key=lambda x: -x["tokens"])[:10],
+        "repos": otel_repos_out(repos),
         "mcp": [{"server": k[0], "status": k[1], "n": n} for k, n in mcp.most_common(12)],
         "skills": [{"skill": k[0], "source": k[1], "n": n} for k, n in skills.most_common(12)],
     }
