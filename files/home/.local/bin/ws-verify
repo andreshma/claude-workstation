@@ -204,6 +204,12 @@ done < <(jq -r '[.hooks[]?[]?.hooks[]?.command, .statusLine.command] | .[] | sel
          | grep -oE '(~|\$HOME|/home)/[^ ;|&]+\.(sh|py)|(~|\$HOME|/home)/\.local/bin/[^ ;|&]+' | sort -u)
 (( ${#missing[@]} == 0 )) && ok "all the hook scripts and the status line exist" || fail "missing hooks: ${missing[*]}"
 command -v claude >/dev/null && ok "claude $(claude --version 2>/dev/null | head -1)" || fail "claude is not in PATH"
+# Unix sockets in the sandbox (B-10): the seccomp helper is found and blocks AF_UNIX; fails closed (ws-sandbox-probe).
+if [[ -x "$HOME/.local/bin/ws-sandbox-probe" ]]; then
+  while IFS=$'\t' read -r st chk det adv; do
+    case "$st" in ok) ok "$chk" ;; fail) fail "$chk${det:+: $det}"; [[ -n "$adv" ]] && remedy "$adv" ;; *) warn "$chk${det:+: $det}" ;; esac
+  done < <("$HOME/.local/bin/ws-sandbox-probe" 2>&1)
+else fail "ws-sandbox-probe is missing: Unix-socket blocking in the sandbox is not checked (reinstall the kit)"; fi
 
 #######################################
 # 6. Workstation: ws-check and ws-health

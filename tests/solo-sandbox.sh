@@ -30,7 +30,7 @@ cat > "$F/tmux" <<'EOF'
 printf '%s\n' "$*" >> "$FAKE_DIR/log"
 case "$1" in
   display) case "${!#}" in
-             *pane_current_command*) echo bash ;; *pane_pid*) echo 999999 ;; *pane_current_path*) echo "${FAKE_PATH:-/tmp}" ;;
+             *pane_current_command*) echo "${FAKE_CMD:-bash}" ;; *pane_pid*) echo 999999 ;; *pane_current_path*) echo "${FAKE_PATH:-/tmp}" ;;
              '#W') echo api ;; *window_id*) echo @1 ;; *pane_id*) echo %1 ;; *) echo x ;; esac ;;
   list-windows) [[ "$*" == *"-f #{@csolo}"* ]] && cat "$FAKE_DIR/solo-windows" 2>/dev/null ;;
   new-window) echo @9 ;;
@@ -51,12 +51,24 @@ echo "2) tmux-solo"
 : > "$F/log"; t0="$(date +%s)"
 run bash "$BIN/tmux-solo" this %1 >/dev/null 2>&1
 check "this: restarts Claude in auto mode with the generated solo profile" \
-  grep -qF -- "send-keys -t %1 -l WS_LEVEL=solo claude-resume --permission-mode auto --settings '$WS_LEVELS_DIR/solo.json'" "$F/log"
+  grep -qE -- "send-keys -t %1 -l WS_LEVEL=solo WS_SOLO_UNTIL=[0-9]+ claude-resume --permission-mode auto --settings '$WS_LEVELS_DIR/solo.json'" "$F/log"
+check "  carrying its expiry (WS_SOLO_UNTIL, held inside the session by ws-runtime-gate.sh: A10), the same as @csolo_until" \
+  bash -c "u=\$(sed -n 's/.*WS_SOLO_UNTIL=\([0-9]*\) .*/\1/p' '$F/log' | head -1); [[ -n \$u ]] && grep -q \"@csolo_until \$u\" '$F/log'"
 check "  which keeps the sandbox and excludes NO command from it (ADR-022)" \
   jq -e '.sandbox.enabled and .sandbox.autoAllowBashIfSandboxed and (.sandbox.allowUnsandboxedCommands == false) and (.sandbox | has("excludedCommands") | not)' "$WS_LEVELS_DIR/solo.json"
-n_ex="$(jq '.sandbox.excludedCommands | length' "$ROOT/files/home/.config/claude-levels/normal-adds.json")"
-check "  and makes every command normal excludes an ask rule, so the classifier cannot approve it" \
-  jq -e --argjson n "$n_ex" '(.permissions.ask | index("Bash(gh *)")) and (.permissions.ask | index("Bash(git push *)")) and (.permissions.ask | index("Bash(az *)")) and ([.permissions.ask[] | select(startswith("Bash("))] | length) == $n' "$WS_LEVELS_DIR/solo.json"
+# Every command normal excludes asks, so the classifier cannot approve it, except the ones that only read (A19); az
+# and gh ask for the subcommands that change something, reveal a secret or call an arbitrary API.
+RO='["docker ps *","docker images *","docker logs *","docker inspect *","docker version","docker info","docker compose ps *","docker compose logs *","git ls-remote *","obsidian-ro *"]'
+check "  and makes every command normal excludes an ask rule, so the classifier cannot approve it (A19: not the reads)" \
+  jq -e --slurpfile a "$ROOT/files/home/.config/claude-levels/normal-adds.json" --argjson ro "$RO" '.permissions.ask as $k
+    | ([$a[0].sandbox.excludedCommands[] | select(. != "az *" and . != "gh *" and (. as $c | $ro | index([$c]) | not))
+        | "Bash(" + . + ")" | select(. as $r | $k | index([$r]) | not)] | length == 0)
+    and ([$ro[] | "Bash(" + . + ")" | select(. as $r | $k | index([$r]))] | length == 0)
+    and ($k | index(["Bash(az *)"]) | not) and ($k | index(["Bash(gh *)"]) | not)
+    and ($k | index(["Bash(az * create*)"])) and ($k | index(["Bash(az * get-access-token*)"])) and ($k | index(["Bash(az rest*)"]))
+    and ($k | index(["Bash(gh * merge*)"])) and ($k | index(["Bash(gh api*)"])) and ($k | index(["Bash(git push *)"]))' "$WS_LEVELS_DIR/solo.json"
+check "  and does not ask before deleting its own build folders (rm -r, git clean: normal and full do)" \
+  jq -e '.permissions.ask | (index(["Bash(rm -r*)"]) | not) and (index(["Bash(git clean -*)"]) | not)' "$WS_LEVELS_DIR/solo.json"
 until="$(sed -n 's/.*set -w -t @1 @csolo 1 ; set -w -t @1 @csolo_until \([0-9]*\).*/\1/p' "$F/log")"
 check "marks the tab and its expiry, 4 h by default" bash -c "[[ -n '$until' ]] && (( $until - $t0 >= 14390 && $until - $t0 <= 14410 ))"
 check "solo-on is recorded in the audit log" bash -c "grep -h '\"ev\":\"solo-on\"' '$CLAUDE_AUDIT_DIR'/*.jsonl | grep -q '4 h'"
@@ -67,11 +79,11 @@ check "an expiry over 24 h is refused" not grep -q 'send-keys' "$F/log"
 : > "$F/log"; run bash "$BIN/tmux-solo" this %1 --unsandboxed >/dev/null 2>&1
 check "--unsandboxed uses a generated sandbox-off profile" bash -c "grep -qF -- \"--settings '$WS_LEVELS_DIR/solo-unsandboxed.json'\" '$F/log' && jq -e '.sandbox.enabled == false' '$WS_LEVELS_DIR/solo-unsandboxed.json'"
 check "  built like the other solo profiles: the network tools still ask" \
-  jq -e '(.permissions.ask | index("Bash(gh *)")) and (.permissions.ask | index("Bash(kubectl *)")) and .sandbox.autoAllowBashIfSandboxed' "$WS_LEVELS_DIR/solo-unsandboxed.json"
+  jq -e '(.permissions.ask | index("Bash(gh api*)")) and (.permissions.ask | index("Bash(kubectl *)")) and .sandbox.autoAllowBashIfSandboxed' "$WS_LEVELS_DIR/solo-unsandboxed.json"
 check "and is visible: 🔓 in the tab name, @csolo_nosb and an audit event" bash -c "grep -q 'rename-window -t @1 🔓🤖api' '$F/log' && grep -q '@csolo_nosb 1' '$F/log' && grep -hq '\"ev\":\"solo-unsandboxed\"' '$CLAUDE_AUDIT_DIR'/*.jsonl"
 : > "$F/log"; run bash "$BIN/tmux-solo" this %1 --with-network-tools >/dev/null 2>&1
 check "--with-network-tools: the normal exclusions come back, each one asking" \
-  jq -e '.sandbox.enabled and (.sandbox.excludedCommands | index("gh *")) and (.permissions.ask | index("Bash(gh *)")) and (.permissions.ask | index("Bash(git push *)"))' "$WS_LEVELS_DIR/solo-net.json"
+  jq -e '.sandbox.enabled and (.sandbox.excludedCommands | index("gh *")) and (.permissions.ask | index("Bash(gh * create*)")) and (.permissions.ask | index("Bash(git push *)")) and (.permissions.ask | index(["Bash(rm -r*)"]) | not)' "$WS_LEVELS_DIR/solo-net.json"
 check "  started with that profile, marked 🌐 and @csolo_net, audited as solo-network-tools" \
   bash -c "grep -qF -- \"--settings '$WS_LEVELS_DIR/solo-net.json'\" '$F/log' && grep -q 'rename-window -t @1 🌐🤖api' '$F/log' && grep -q '@csolo_net 1' '$F/log' && grep -hq '\"ev\":\"solo-network-tools\"' '$CLAUDE_AUDIT_DIR'/*.jsonl"
 check "  time-boxed: 1 h by default" bash -c "u=\$(sed -n 's/.*@csolo_until \([0-9]*\).*/\1/p' '$F/log'); (( u - $(date +%s) <= 3610 && u - $(date +%s) >= 3590 ))"
@@ -80,20 +92,35 @@ check "  and 4 h at most" not grep -q 'send-keys' "$F/log"
 : > "$F/log"; run bash "$BIN/tmux-solo" this %1 --with-network-tools --unsandboxed >/dev/null 2>&1
 check "  never together with --unsandboxed" not grep -q 'send-keys' "$F/log"
 : > "$F/log"; run bash "$BIN/tmux-solo" normal %1 >/dev/null 2>&1
-check "normal: back to the normal level and every solo mark removed" bash -c "grep -qF -- \"-l WS_LEVEL=normal claude-resume --settings '$WS_LEVELS_DIR/normal.json'\" '$F/log' && grep -q 'set -wu -t @1 @csolo_until' '$F/log' && grep -q 'set -wu -t @1 @csolo_nosb' '$F/log' && grep -q 'set -wu -t @1 @csolo_net' '$F/log'"
+check "normal: back to the normal level and every solo mark removed" bash -c "grep -qF -- \"-l WS_LEVEL=normal claude-resume --settings '$WS_LEVELS_DIR/normal.json'\" '$F/log' && grep -q 'set -wu -t @1 @csolo_until' '$F/log' && grep -q 'set -wu -t @1 @csolo_nosb' '$F/log' && grep -q 'set -wu -t @1 @csolo_net' '$F/log' && grep -q 'set -wu -t @1 @csolo_expiring' '$F/log'"
+# A Claude that does not close (the pane runs it, /exit is ignored): tmux-solo gives up after its wait and the solo
+# marks stay, so the tab stays held (A10) and tmux-watch tries again. (The wait is real: about 20 s.)
+: > "$F/log"; run env FAKE_CMD=2.1.332 bash "$BIN/tmux-solo" normal %1 >/dev/null 2>&1
+check "normal: when the restart fails, the solo marks are kept (cleared only after a restart that worked)" \
+  bash -c "! grep -q 'set -wu -t @1 @csolo' '$F/log' && ! grep -q 'WS_LEVEL=normal' '$F/log'"
 R="$T/repo"; git init -q "$R" && git -C "$R" commit -q --allow-empty -m "chore: init"
 : > "$F/log"; run bash "$BIN/tmux-solo" new "$R" >/dev/null 2>&1
 check "new in a git repo: its own worktree and branch by default" bash -c "ls -d '$R'.wt/solo-* && git -C '$R' branch --list 'solo/*' | grep -q solo/ && grep -q 'new-window .* -c $R.wt/solo-' '$F/log'"
 : > "$F/log"; run bash "$BIN/tmux-solo" new "$R" --here >/dev/null 2>&1
 check "new --here stays in the folder" grep -q "new-window .* -c $R -n 🤖repo" "$F/log"
+check "new: claude-resume --new, so the tab gets its level state and the expiry (A8, A10)" \
+  grep -qE "new-window .* WS_LEVEL=solo WS_SOLO_UNTIL=[0-9]+ claude-resume --new --permission-mode auto" "$F/log"
 
 echo "3) tmux-watch returns an expired solo tab to normal"
 printf '#!/bin/bash\necho "$*" >> "%s/solo.log"\n' "$T" > "$HOME/.local/bin/tmux-solo"; chmod +x "$HOME/.local/bin/tmux-solo"
-printf '@1|%%1|%s|🤖api\n@2|%%2|%s|🤖web\n' "$(( $(date +%s) - 5 ))" "$(( $(date +%s) + 3600 ))" > "$F/solo-windows"
+printf '@1|%%1|%s|🤖api|\n@2|%%2|%s|🤖web|\n' "$(( $(date +%s) - 5 ))" "$(( $(date +%s) + 3600 ))" > "$F/solo-windows"
 : > "$F/log"; run bash "$BIN/tmux-watch" >/dev/null 2>&1; sleep 1
 check "the expired tab goes back to normal" grep -qx 'normal %1' "$T/solo.log"
 check "the one still in time is left alone" not grep -q '%2' "$T/solo.log"
-check "the expiry mark is cleared first, so it runs once" grep -q 'set -wu -t @1 @csolo_until' "$F/log"
+check "the expiry is not cleared before the restart worked (A10): only the attempt is marked" \
+  bash -c "! grep -q 'set -wu -t @1 @csolo_until' '$F/log' && grep -qE 'set -w -t @1 @csolo_expiring [0-9]+' '$F/log'"
+: > "$T/solo.log"
+printf '@1|%%1|%s|🤖api|%s\n' "$(( $(date +%s) - 5 ))" "$(( $(date +%s) - 10 ))" > "$F/solo-windows"
+run bash "$BIN/tmux-watch" >/dev/null 2>&1; sleep 1
+check "an attempt under a minute old is not repeated" not grep -q '%1' "$T/solo.log"
+printf '@1|%%1|%s|🤖api|%s\n' "$(( $(date +%s) - 5 ))" "$(( $(date +%s) - 90 ))" > "$F/solo-windows"
+run bash "$BIN/tmux-watch" >/dev/null 2>&1; sleep 1
+check "an attempt that did not get through is repeated after a minute" grep -qx 'normal %1' "$T/solo.log"
 mkdir -p "$T/state"; : > "$T/state/ws-stop-all"
 check "the bar shows the emergency stop" bash -c "env FAKE_DIR='$F' PATH='$F:$PATH' WS_STATE_DIR='$T/state' bash '$BIN/tmux-watch' | grep -q 'STOP'"
 

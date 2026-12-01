@@ -20,23 +20,28 @@ check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then PASS=$((PASS+1)); e
 not()   { ! "$@"; }
 W="$ROOT/files/home/.local/bin/ws-telegram"
 REAL_TMUX="$(command -v tmux)"   # before the simulated tmux goes first in PATH (used only to parse the menu)
-export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE
+export HOME="$T/home" G="$T/g"; mkdir -p "$HOME/.claude" "$HOME/.local/bin" "$G/cfg" "$G/st" "$G/log" "$G/bin"; unset TMUX TMUX_PANE WS_PROFILE CLAUDE_CONFIG_DIR
 cp "$ROOT/files/home/.claude/settings.json" "$HOME/.claude/settings.json"
 mkdir -p "$HOME/.claude/hooks" "$HOME/.local/lib"; cp "$ROOT/files/home/.claude/hooks/tmux-state.sh" "$HOME/.claude/hooks/"
+mkdir -p "$HOME/.local/bin" "$HOME/.local/lib"; cp "$ROOT/files/home/.local/bin/ws-redact" "$HOME/.local/bin/"   # the kit's redactor (D-02)
+cp "$ROOT/files/home/.local/lib/ws_secrets.py" "$ROOT/files/home/.local/lib/ws-secret-patterns.txt" "$HOME/.local/lib/"
 cp -a "$ROOT/files/home/.local/lib/ws-lang.sh" "$ROOT/files/home/.local/lib/ws-lang" "$HOME/.local/lib/"   # «waiting for you» detector
 printf 'chat_id=42\nbot=test_bot\n' > "$G/cfg/config"
 
 # Simulated tmux. Screen: $G/screen; keys typed: $G/keys; Claude panes: $G/panes (pane, window, "index name",
-# command, folder); window options: $G/opt/<window>/<option>; global options set by ws-telegram: $G/tmuxset.
+# command, folder); the command in a pane: $G/cmd (default claude); its identity (pane_sig): $G/panesig;
+# window options: $G/opt/<window>/<option>; global options set by ws-telegram: $G/tmuxset.
 cat > "$G/bin/tmux" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
   capture-pane) cat "$G/screen" 2>/dev/null ;;
   send-keys) shift; while (( $# )); do [[ "$1" == -t ]] && { shift 2; continue; }; [[ "$1" == -l ]] && { shift; continue; }; printf '%s\n' "$1" >> "$G/keys"; shift; done ;;
-  display|display-message) if [[ "$*" == *pane_current_command* ]]; then echo claude; elif [[ "$1" == display-message || "$*" != *-p* ]]; then printf '%s\n' "${@: -1}" >> "$G/displayed"; else echo "1 tab"; fi ;;
+  display|display-message) if [[ "$*" == *pane_current_command* ]]; then cat "$G/cmd" 2>/dev/null || echo claude
+    elif [[ "$*" == *pane_pid* ]]; then cat "$G/panesig" 2>/dev/null || echo "%1 100 @1"; elif [[ "$1" == display-message || "$*" != *-p* ]]; then printf '%s\n' "${@: -1}" >> "$G/displayed"; else echo "1 tab"; fi ;;
   list-panes) cat "$G/panes" 2>/dev/null ;;
   show|show-options) w=""; o="${*: -1}"; while (( $# )); do [[ "$1" == -t ]] && w="$2"; shift; done; cat "$G/opt/$w/$o" 2>/dev/null ;;
   set|set-option) printf '%s\n' "$*" >> "$G/tmuxset" ;;
+  load-buffer) cp "${@: -1}" "$G/buffer" ;;   # what a text reply would paste
   *) : ;;
 esac
 exit 0
@@ -71,6 +76,8 @@ if [[ -f "$G/interop-once" ]]; then rm -f "$G/interop-once"; [[ "$1" == has ]] &
 case "$1" in
   get) [[ -f "$G/secret" ]] && cat "$G/secret" ;;
   has) [[ -f "$G/secret" ]] || exit 3 ;;
+  set) IFS= read -r v; printf '%s' "$v" > "$G/secret" ;;
+  delete) rm -f "$G/secret" ;;
 esac
 EOF
 chmod 755 "$G/bin"/* "$HOME/.local/bin/ws-secret"
@@ -80,7 +87,7 @@ export PATH="$G/bin:$PATH" WS_TELEGRAM_CFG="$G/cfg" WS_TELEGRAM_ST="$G/st" WS_TE
 tg() { bash "$W" "$@"; }
 svc() { bash "$W" service --once; }
 reset() {
-  rm -rf "$G/st" "$G/calls" "$G/keys" "$G/updates" "$G/log" "$G/mid" "$G/displayed" "$G/state" "$G/opt" "$G/panes"
+  rm -rf "$G/st" "$G/calls" "$G/keys" "$G/updates" "$G/log" "$G/mid" "$G/displayed" "$G/state" "$G/opt" "$G/panes" "$G/cmd" "$G/panesig"
   mkdir -p "$G/st" "$G/log"; printf '4821' > "$G/secret"; printf 'notify=all\nsummary_hour=99\n' > "$G/cfg/settings"
   rm -f "$G/cfg/text" "$G/cfg/off"; UMID=900
 }
@@ -165,6 +172,103 @@ reset; risky_pressed; mkdir -p "$G/state"; : > "$G/state/ws-stop-all"; msg 42 10
 check "with the emergency stop on a PIN does nothing, is deleted and the reply says why" \
   bash -c "! test -s '$G/keys' && grep -q 'emergency stop is on' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
 
+echo "1b) the PIN lockout (T2) and 6-digit PINs"
+# press_risky <command>: a new risky dialog notified and its 🔐 pressed; PM = the id of the PIN prompt.
+press_risky() {
+  dialog "$1"; tg notify wait %1 "Claude needs your permission: $1"; svc
+  press "$(jq -r .mid "$G"/st/pending/*.json | sort -n | tail -1)" 1; svc
+  PM="$(basename "$(ls -t "$G"/st/to-run/*.json | head -1)" .json)"
+}
+reset; risky_pressed; msg 42 101 "0000"; msg 42 101 "1111"; svc; msg 42 101 "4821"; svc
+check "two wrong PINs, then the right one: approved, and the 24 h count is kept" bash -c "grep -qx 1 '$G/keys' && [[ \$(wc -l < '$G/st/pin-fails-24h') == 2 ]]"
+press_risky "terraform destroy"; msg 42 "$PM" "2222"; msg 42 "$PM" "3333"; svc
+check "  the 4th wrong PIN in 24 h says how many are left" bash -c "cat '$G/calls' '$G'/st/outbox/*.json 2>/dev/null | grep -q '4 of 5 in 24 h'"
+msg 42 "$PM" "5555"; svc
+check "the 5th wrong PIN in 24 h turns Telegram off (locked)" bash -c "test -f '$G/cfg/locked' && ! bash '$W' active"
+check "  says so on the phone, with how to turn it on" grep -q 'I turned Telegram off.*ws-telegram on' "$G/calls"
+check "  drops every pending button and PIN request" bash -c "! ls '$G'/st/to-run/*.json '$G'/st/pending/*.json"
+check "  and is audited" has_ev pin_locked
+msg 42 - "4821"; svc
+check "  after it the right PIN does nothing (the service stays off)" bash -c "[[ \$(grep -cx 1 '$G/keys') == 1 ]]"
+check "  ws-telegram status says it is locked" bash -c "bash '$W' status | grep -q '^Locked: 5 wrong PINs'"
+check "only ws-telegram on, on the PC, clears it (and the count)" bash -c "bash '$W' on | grep -q 'lockout cleared' && bash '$W' active && ! test -f '$G/st/pin-fails-24h'"
+reset; mkdir -p "$G/st"; now=$(date +%s); printf '%s\n' $((now - 90000)) $((now - 90000)) $((now - 90000)) $((now - 90000)) > "$G/st/pin-fails-24h"
+risky_pressed; msg 42 101 "0000"; svc
+check "wrong PINs older than 24 h do not count" bash -c "! test -f '$G/cfg/locked' && [[ \$(wc -l < '$G/st/pin-fails-24h') == 1 ]]"
+reset; printf '%s\n' "$now" "$now" "$now" "$now" > "$G/st/pin-fails-24h"; : > "$G/screen"; : > "$G/cfg/text"
+tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc; msg 42 100 "0000 yes go on"; svc
+check "a wrong PIN in a text reply counts toward the same limit" bash -c "test -f '$G/cfg/locked' && ! test -s '$G/keys'"
+bash "$W" on >/dev/null
+reset; check "a new PIN must have 6 digits (a 4-digit one is refused and not left stored)" \
+  bash -c "! printf '1234\n' | bash '$W' text pin >/dev/null 2>&1 && ! test -f '$G/secret'"
+check "  a 6-digit one is stored" bash -c "printf '482155\n' | bash '$W' text pin 2>&1 | grep -q 'PIN updated' && [[ \$(cat '$G/secret') == 482155 ]]"
+reset; svc
+check "an existing 4-digit PIN still loads, and status warns it is short" bash -c "bash '$W' status | grep -q 'shorter than 6 digits'"
+mkdir -p "$G/st/digest"; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; printf 'notify=approvals\ndigest=1h\n' > "$G/cfg/settings"; tg digest tick
+check "  and every digest reminds you" grep -qs 'fewer than 6 digits' "$G"/st/outbox/*_a.json
+reset; printf '482155' > "$G/secret"; svc
+check "a 6-digit PIN loads with no warning" bash -c "! bash '$W' status | grep -q 'shorter than 6'"
+
+echo "1c) a text reply goes only to the same tab, with Claude still in it (T3)"
+# asked: text replies on, an open question from %3 sent as message 100.
+asked() { reset; : > "$G/screen"; : > "$G/cfg/text"; tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc; }
+asked; msg 42 100 "4821 yes, go on"; svc
+check "a reply to the live Claude is pasted and sent" bash -c "grep -qx Enter '$G/keys' && grep -q 'Sent to Claude' '$G/calls'"
+asked; msg 42 100 $'4821 yes\e[201~\x15 rm -rf ~\u009b'; svc
+check "control characters in a reply are dropped before the paste: no ESC, Ctrl-U or C1 (T5)" \
+  bash -c "test -s '$G/buffer' && ! LC_ALL=C grep -qP '[\\x00-\\x09\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]' '$G/buffer' && grep -q '201~ rm -rf' '$G/buffer'"
+asked; echo bash > "$G/cmd"; msg 42 100 "4821 rm -rf ~"; svc
+check "Claude no longer runs in the tab: nothing is pasted (it would go to the shell)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'Claude no longer runs in that tab' '$G/calls'"
+check "  and the message with the PIN is deleted (T6)" deleted 901
+asked; echo "%3 777 @1" > "$G/panesig"; msg 42 100 "4821 yes"; svc
+check "the tab was closed and another took its place: nothing is pasted" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'closed, restarted or replaced' '$G/calls'"
+asked; printf 'Working…\n· esc to interrupt\n' > "$G/screen"; msg 42 100 "4821 yes"; svc
+check "Claude is working again (answered on the PC): nothing is pasted" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'working in that tab again' '$G/calls'"
+asked
+check "the reply window is 10 min (it was 15)" bash -c "(( \$(jq -r .expires '$G/st/open/100.json') - \$(date +%s) <= 600 ))"
+rm -f "$G/st/open/100.json"; touch -d '11 minutes ago' "$G/st/messages/100.json"; msg 42 100 "4821 yes"; svc
+check "a Reply to a notification older than 10 min is not pasted (it was 1 h)" bash -c "! grep -qx Enter '$G/keys' 2>/dev/null && grep -q 'not a live notification' '$G/calls'"
+
+echo "1d) every message that starts like a PIN is deleted, before any early return (T6)"
+reset; msg 42 - "4821 go on"; svc
+check "text replies off: a PIN with words is deleted anyway" bash -c "grep -q 'text replies are off' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+reset; : > "$G/cfg/text"; msg 42 - "4821 yes"; svc
+check "no tab to send it to: deleted" deleted 901
+reset; : > "$G/cfg/text"; : > "$G/screen"; tg notify "done" %3 "Finished in 2m 0s: Shall I go on?"; svc
+dialog "npm test"; msg 42 100 "4821 yes"; svc
+check "the tab shows a dialog with options: deleted" bash -c "grep -q 'pick an option' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+reset; msg 42 - "48211234 and more"; svc
+check "a longer run of digits that starts like a PIN: deleted" deleted 901
+reset; msg 42 - "hello"; msg 42 - "/help"; svc
+check "plain text and /help are not deleted" not grep -q '^deleteMessage' "$G/calls"
+
+echo "1e) only what you type yourself counts (T9)"
+fwd() {   # fwd <from> <text> <field>: a message forwarded (forward_origin) or sent through a bot (via_bot)
+  UMID=$((UMID + 1))
+  jq -nc --argjson f "$1" --arg t "$2" --arg k "$3" --argjson id "$UMID" \
+    '{message: ({message_id: $id, from: {id: $f}, chat: {id: $f}, text: $t}
+               + (if $k == "via_bot" then {via_bot: {id: 7, is_bot: true}} else {forward_origin: {type: "user", sender_user: {id: 5}}} end))}' >> "$G/updates"
+}
+reset; risky_pressed; fwd 42 "4821" forward_origin; svc
+check "a forwarded PIN approves nothing, and is deleted" bash -c "! test -s '$G/keys' && grep -q 'forwarded messages' '$G/calls' && grep -q '\"message_id\":901}' '$G/calls'"
+reset; risky_pressed; fwd 42 "4821" via_bot; svc
+check "a PIN sent through an inline bot approves nothing" bash -c "! test -s '$G/keys' && grep -q 'forwarded messages' '$G/calls'"
+# Setup: /start from the phone; the id is confirmed on the PC (stdin: the bot token, then the id typed).
+start() {   # start <from> [forwarded]
+  jq -nc --argjson f "$1" --arg w "${2:-}" '{message: ({message_id: 1, from: {id: $f, first_name: "Me\u001b[2J"}, chat: {id: $f, type: "private"}, text: "/start"}
+     + (if $w == "" then {} else {forward_origin: {type: "user", sender_user: {id: 42}}} end))}' >> "$G/updates"
+}
+setup() { rm -rf "$G/cfg-setup"; printf 'token\n%s\n' "$1" | WS_TELEGRAM_CFG="$G/cfg-setup" bash "$W" setup > "$G/setup.out" 2>&1; }
+reset; start 42; setup 42
+check "setup: one /start, its numeric id typed on the PC: linked to that id" bash -c "grep -qx chat_id=42 '$G/cfg-setup/config' && grep -q 'Your Telegram id is 42' '$G/calls'"
+check "  the name shown is stripped of control characters" bash -c "grep -q 'shown as «Me\\[2J»' '$G/setup.out' && ! grep -q \$'\\e' '$G/setup.out'"
+reset; start 42; setup 41
+check "setup: a different id typed: cancelled, nothing linked" bash -c "! test -f '$G/cfg-setup/config' && grep -q 'does not match' '$G/setup.out'"
+reset; start 42; start 99; setup 42
+check "setup: /start from two accounts: refused (someone else knows the bot)" bash -c "! test -f '$G/cfg-setup/config' && grep -q '2 Telegram accounts sent /start' '$G/setup.out'"
+reset; start 99 forwarded; start 42; setup 42
+check "setup: a forwarded /start is ignored, not counted as a second account" bash -c "grep -qx chat_id=42 '$G/cfg-setup/config' && grep -q 'forwarded /start was ignored' '$G/setup.out'"
+
 echo "2) never silent"
 reset; sticker; svc
 check "a message without text gets an answer" grep -q 'I only read text' "$G/calls"
@@ -229,12 +333,14 @@ printf %s "$D" > "$G/digest.json"; jq -r .text "$G/digest.json" > "$G/digest.txt
 check "  each tab: name, project, state, context, cost" bash -c "grep -q \"1 api-work password=.* · backend — ⏳ working · ctx 85% · [$]12.30\" '$G/digest.txt' && grep -q \"2 web — 💤 idle · ctx 20%\" '$G/digest.txt'"
 check "  and its last notable event" grep -q "last: ✔ finished in 4m 12s" "$G/digest.txt"
 check "  no conversation text" not grep -q SECRETWORD "$G/digest.json"
-check "  redacted like the rest of the kit" bash -c "grep -qF 'password=[REDACTED]' '$G/digest.txt' && ! grep -q hunter2 '$G/digest.json'"
+check "  redacted like the rest of the kit" bash -c "grep -qF 'password=***' '$G/digest.txt' && ! grep -q hunter2 '$G/digest.json'"
 check "  with a 🔎 button per tab" jq -e '[.options[].n] == ["d1","d2"] and (.tabs | length) == 2' <<<"$D"
 svc
 check "  sent with the buttons in one row" bash -c "grep '^sendMessage' '$G/calls' | grep 'Digest' | jq -R 'sub(\"^sendMessage \"; \"\") | fromjson | .reply_markup.inline_keyboard | length == 1' -r | grep -q true"
 press 100 d1; svc
 check "  🔎 answers with the tab's detail and the button keeps working" bash -c "grep -q '🔎 1 api-work' '$G/calls' && ls '$G'/st/pending/*.json"
+echo acme > "$G/opt/@1/@cprofile"; press 100 d1; svc; rm -f "$G/opt/@1/@cprofile"
+check "  🔎 of a client tab keeps its details on the PC (D6)" grep -q 'Client profile: its details stay on the PC' "$G/calls"
 rm -f "$G"/st/outbox/*; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; tg digest tick
 check "no change since the last digest: nothing is sent" bash -c "! ls '$G'/st/outbox/*.json && grep -q digest_unchanged '$G'/log/*.jsonl"
 echo thinking > "$G/opt/@2/@cphase"; echo $(( $(date +%s) - 3700 )) > "$G/st/digest/last"; tg digest tick

@@ -1,7 +1,7 @@
 # Frameworks
 
 The AI, security and governance frameworks the control catalogue ([controls.yaml](controls.yaml)) maps to: the version
-in force on 2026-11-26, where it was verified, how it applies to a single-user developer workstation that runs AI
+in force on 2026-11-30, where it was verified, how it applies to a single-user developer workstation that runs AI
 agents, and what is out of scope. The [assessment](assessment.md) uses these sources.
 
 ## Contents
@@ -23,7 +23,9 @@ could not be confirmed from a public source.
 
 ## Sources
 
-Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official pages listed, unless the notes say otherwise.
+Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official pages listed, unless the notes say
+otherwise. The supply-chain review of 2026-11-29 updated ATLAS, the LLM 2025-to-2026 crosswalk and the CIS WSL note, and
+added `ISO27001` and `CSA-AICM` (see [Version notes](#version-notes)).
 
 | Prefix | Framework | Version | Date | Official URL | How it applies to this workstation | Out of scope, and why |
 |---|---|---|---|---|---|---|
@@ -52,7 +54,7 @@ Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official p
 | `SSDF-218A` | NIST SP 800-218A, SSDF Community Profile for Generative AI and Dual-Use Foundation Models | Final | 2024-07-26 | <https://csrc.nist.gov/pubs/sp/800/218/a/final> | It augments SSDF practices with AI considerations; cited at practice level for third-party AI components and testing. | Model training, weights and data pipelines: the kit produces no model. The profile's own new task IDs were not verified. |
 | `CSF` | NIST Cybersecurity Framework | 2.0 | 2024-02-26 | <https://www.nist.gov/cyberframework> | Subcategories for identity, data, platform, logging, monitoring, supply chain and response on one workstation. | Categories that need an organisation: `GV.OC`, `GV.RM`, `PR.AT`, `RS.AN`, `RS.CO`, `RS.MI`, `RC.CO`. The NIST Cyber AI Profile (NIST IR 8596) is still the initial preliminary draft of 2025-12-16 and is not mapped; the SP 800-53 overlays for AI (COSAiS, renamed COSIS on 2026-10-20) have no public draft of any overlay yet. |
 | `CIS-v8` | CIS Critical Security Controls | 8.1 | 2024-06-25 | <https://www.cisecurity.org/controls/v8-1> | Safeguards that make sense for one developer endpoint: software inventory, secure configuration, data protection, logging, backups, application security. Every Implementation Group 1 safeguard was reviewed (56, [CIS Controls Navigator](https://www.cisecurity.org/controls/cis-controls-navigator)); those that apply are mapped. | Enterprise network infrastructure and monitoring (12, 13), physical and HR safeguards, penetration testing programmes (18), awareness programmes (14). IG1 safeguards left to the organisation's Windows and identity baseline: 3.6 device encryption, 4.3 session locking, 4.7 default accounts, 5.2 and 5.3 passwords and dormant accounts, 6.3 to 6.5 MFA, 9.1 and 9.2 browsers and DNS filtering, 10.1 to 10.3 anti-malware, 12.1 network infrastructure, 14.1 to 14.8 awareness. No v8.2 or v9 was found. |
-| `CIS-Ubuntu` | CIS Ubuntu Linux 24.04 LTS Benchmark | 2.0.0 | 2026 (listed in CIS's June 2026 update) | <https://www.cisecurity.org/benchmark/ubuntu_linux> | Only the items the kit configures or checks: updates, permissions, umask, firewall and listening services, sshd, logging. | Section numbers are not cited: the benchmark PDF is licensed and v2.0.0 renumbered sections. Boot, partitioning, kernel modules and AppArmor are not evaluated because the kit neither configures nor checks them and WSL's kernel differs. Whether a WSL-specific benchmark exists was not verified. |
+| `CIS-Ubuntu` | CIS Ubuntu Linux 24.04 LTS Benchmark | 2.0.0 | 2026 (listed in CIS's June 2026 update) | <https://www.cisecurity.org/benchmark/ubuntu_linux> | Only the items the kit configures or checks: updates, permissions, umask, firewall and listening services, sshd, logging. | Section numbers are not cited: the benchmark PDF is licensed and v2.0.0 renumbered sections. Boot, partitioning, kernel modules and AppArmor are not evaluated because the kit neither configures nor checks them and WSL's kernel differs. CIS publishes no benchmark for WSL (none in its benchmark list, checked 2026-11-29), so the distribution inside WSL is held to the Ubuntu benchmark. |
 | - | CIS Microsoft Windows 11 Enterprise Benchmark | 5.1.1 (download page; 5.1.0 was announced in the September 2026 update) | Not stated | <https://www.cisecurity.org/benchmark/microsoft_windows_desktop> | The kit touches Windows only through the Credential Manager, a PowerShell profile and an HKCU protocol handler. | Not mapped: the Windows baseline is the organisation's; the kit changes no Windows security setting. |
 | `NSA-DAISS` | NSA AISC and partners, Deploying AI Systems Securely (CSI) | 1.0 | 2024-04-15 | <https://media.defense.gov/2024/Apr/15/2003439257/-1/-1/0/CSI-DEPLOYING-AI-SYSTEMS-SECURELY.PDF> | The deployment environment here is the workstation: governance, hardening, monitoring, access control, updates. Items are the guidance's headings. | "Protect model weights": the kit hosts no model. |
 | `NSA-AIDATA` | NSA AISC and partners, AI Data Security: Best Practices for Securing Data Used to Train & Operate AI Systems (CSI) | Final | 2025-05-22 | <https://media.defense.gov/2025/May/22/2003720601/-1/-1/0/CSI_AI_DATA_SECURITY.PDF> | The data that operates the agents: prompts, memory, retrieval corpora, telemetry and backups. Items `BP1` to `BP10` are the ten numbered best practices. | Training-data sections (data drift, poisoned training sets): no training happens here. |
@@ -70,15 +72,19 @@ Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official p
 | `MS-RAI` | Microsoft Responsible AI principles | Six principles (Responsible AI Standard v2, June 2022; no newer Standard; 2026 Transparency Report published) | 2022-06 | <https://www.microsoft.com/ai/responsible-ai> | Accountability, transparency, reliability and safety, privacy and security of how the agents are operated. | Fairness and inclusiveness: the kit makes no decisions about people. The Standard's goal IDs were not verified, so only principle names are used. |
 | `ISO42001` | ISO/IEC 42001:2023, AI management system | 2023 (EN ISO/IEC 42001:2026 adopts it unchanged) | 2023-12 | <https://www.iso.org/standard/81230.html> | Clauses 4 to 10 and the Annex A control objective groups `A.2` to `A.10`, for the owner's own management of AI use. | The paid text was not available: clause names follow the ISO harmonized structure and Annex A group names come from public summaries; individual Annex A controls are not cited because summaries disagree on their numbering. Certification and organisational roles are out of scope. iso.org could not be read on 2026-11-25; a search index lists the standard as "to be revised". |
 | `ISO25010` | ISO/IEC 25010:2023, Systems and software Quality Requirements and Evaluation (SQuaRE): Product quality model | Second edition | 2023-11 | <https://www.iso.org/standard/78176.html> | The nine product quality characteristics applied to the kit as a product; items are the characteristic names. | Sub-characteristics are not cited (they come from a secondary source); the quality-in-use model of ISO/IEC 25019 is not mapped. |
-| `ATLAS` | MITRE ATLAS | Release 2026.10 (data format 6.1.0) | 2026-10-28 | <https://atlas.mitre.org>, <https://github.com/mitre-atlas/atlas-data> | Cross-reference for injection, memory poisoning and the agent techniques (tool invocation, configuration, credentials, exfiltration, tool poisoning, agentic resource consumption). | Model-level techniques (weights, training data). |
+| `ISO27001` | ISO/IEC 27001:2022, Information security management systems, with Amendment 1:2024 (climate action changes) | 2022 + Amd 1:2024 | 2022-10; amendment 2024-02 | <https://www.iso.org/standard/27001>, <https://www.iso.org/standard/88435.html> | The Annex A controls (identical to ISO/IEC 27002:2022) that one developer endpoint satisfies: supply chain and software installation, configuration, vulnerabilities, logging and monitoring, clock, backup, data leakage, change and incident management. Items are Annex A control numbers. | Clauses 4 to 10 (the management system: an organisation's ISMS, scope, audits, management review); Amd 1:2024 only adds climate change to clauses 4.1 and 4.2, so no control changes. People and physical controls (`A.6`, `A.7`). iso.org could not be read (HTTP 403 on 2026-11-26): Annex A numbers and titles are the published 27002:2022 list. |
+| `CSA-AICM` | Cloud Security Alliance AI Controls Matrix | v1.1 (247 control objectives in 18 domains) | 2026-06 (announced 2026-07-14) | <https://cloudsecurityalliance.org/artifacts/ai-controls-matrix-v1-1> | Controls inherited from the Cloud Controls Matrix v4 that a workstation operating AI agents meets: audit log protection, clock synchronisation, backup. Items are AICM control ids. | Model Security (`MDS-01` to `MDS-13`) and the model provider and orchestrated-service roles: the kit hosts no model. The supply chain domain (`STA`) is not cited: v1.1 changed STA numbering (a service bill of materials), and the v1.1 spreadsheet was not read. |
+| `ATLAS` | MITRE ATLAS | Release 2026.11 (data format 6.2.0) | 2026-11-27 | <https://atlas.mitre.org>, <https://github.com/mitre-atlas/atlas-data> | Cross-reference for injection, memory poisoning and the agent techniques (tool invocation, configuration, credentials, exfiltration, tool poisoning, agentic resource consumption). | Model-level techniques (weights, training data). |
 | - | EU AI Act (Regulation (EU) 2024/1689), as simplified by the AI Omnibus in force 2026-07-27 | - | - | <https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai> | The owner deploys a hosted general-purpose model for their own professional work: Article 4 (AI literacy) applies, covered by WS-GOV-012 and the AI use policy. The AI Omnibus turned Article 4 into an obligation of means for deployers ("take measures supporting" AI literacy) and moved the high-risk dates to 2027-12-02 (Annex III) and 2028-08-02 (Annex I), according to the Commission's page and law-firm summaries; the Official Journal text was not read. | Not mapped: no provider obligations (the kit trains and places no model on the market) and no high-risk use. |
 
 ## Version notes
 
 - **OWASP LLM Top 10.** The 2026 edition is the current one; the 2025 edition requested for this phase is mapped and
   every 2025 reference is carried to 2026 automatically. The 2026 list has no "System Prompt Leakage" entry; the
-  closest new entry is `LLM08:2026` Hidden Context Exposure. That pairing is inferred from the names; the official
-  2025-to-2026 mapping inside the 2026 document was not read.
+  2025 entry became `LLM08:2026` Hidden Context Exposure, renamed and broadened beyond the system prompt to tool
+  schemas, policy logic and workflow rules. Confirmed on 2026-11-29 (supply-chain review) from CSA's analysis of the
+  2026 edition (<https://cloudsecurityalliance.org/articles/the-owasp-top-10-for-llm-applications-2026-what-changed-and-why-it-matters>)
+  and other 2026 summaries; the OWASP resource page itself gives no 2025-to-2026 table.
 - **OWASP agentic work.** The Top 10 for Agentic Applications (December 2025) uses `ASI01` to `ASI10` and has no
   later revision. The Threats and Mitigations guide 1.1 (December 2025) is now read from its PDF and mapped as
   `OWASP-AITM` (`T1` to `T17`; `T16` Insecure Inter-Agent Protocol Abuse and `T17` Supply Chain Compromise are the
@@ -106,8 +112,17 @@ Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official p
   catalogue uses the new numbers. The Security, Reliability, Cost and Performance checklists kept their numbering.
 - **CIS Ubuntu 24.04.** v2.0.0 replaced v1.0.0 in 2026; Canonical's USG profile still targets v1.0.0 according to its
   documentation. CIS also publishes a separate Ubuntu 24.04 STIG benchmark (v1.0.0), not mapped.
-- **MITRE ATLAS** moved from semantic versions to monthly releases (`YYYY.MM`); release 2026.10 keeps `AML.T0051`,
-  `AML.T0080` and `AML.T0080.000` with their names.
+- **MITRE ATLAS** moved from semantic versions to monthly releases (`YYYY.MM`, GitHub tags `vYYYY.MM`). Release 2026.11
+  (2026-11-27, data format 6.2.0) is current: the nine ids the catalogue cites (`AML.T0034.002`, `AML.T0051`,
+  `AML.T0053`, `AML.T0080`, `AML.T0080.000`, `AML.T0081`, `AML.T0083`, `AML.T0086`, `AML.T0110`) exist in its
+  `ATLAS.yaml` with the same names as in the earlier data (format 5.6.0). `framework_currency.py` now alerts when a
+  newer release is tagged.
+- **CIS and WSL.** CIS publishes no WSL benchmark; the Ubuntu benchmark is the closest and is applied to the
+  distribution inside WSL, with the Windows side left to the organisation's baseline.
+- **Supply-chain review (2026-11-29).** ATLAS 2026.11 recorded; the LLM 2025-to-2026 crosswalk confirmed; added
+  `ISO27001` (ISO/IEC 27001:2022 with Amd 1:2024) and `CSA-AICM` (AI Controls Matrix v1.1, 247 control objectives,
+  Model Security `MDS-01` to `MDS-13` unchanged since v1.0). AICM items are cited only where the id is inherited
+  unchanged from the Cloud Controls Matrix v4 (`LOG-02`, `LOG-06`, `BCR-08`).
 - **Round 4 (2026-11-26).** Every row re-checked: nothing superseded, no draft became final, no preview became GA
   (MCSB v2 still "currently in preview"; SSDF 1.2 and IR 8596 still drafts; ATLAS 2026.10 still the latest release).
   Corrected: the Red Teaming Guide's date (2025-01-22). Now verified: the NSA and partners' agentic guidance headings
@@ -133,7 +148,7 @@ Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official p
 | `LLM04` Data and Model Poisoning | `LLM05` Data and Model Poisoning | Same name |
 | `LLM05` Improper Output Handling | `LLM10` Improper Output Handling | Same name |
 | `LLM06` Excessive Agency | `LLM03` Excessive Agency | Same name |
-| `LLM07` System Prompt Leakage | `LLM08` Hidden Context Exposure | Inferred |
+| `LLM07` System Prompt Leakage | `LLM08` Hidden Context Exposure | Renamed and broadened (confirmed 2026-11-29) |
 | `LLM08` Vector and Embedding Weaknesses | `LLM09` Vector and Embedding Weaknesses | Same name |
 | `LLM09` Misinformation | `LLM07` Misinformation | Same name |
 | `LLM10` Unbounded Consumption | `LLM06` Unbounded Consumption | Same name |
@@ -142,7 +157,9 @@ Verified online on 2026-11-26 (round 4; first on 2026-11-25) from the official p
 
 | Item | What was done instead |
 |---|---|
-| OWASP LLM Top 10 2026 official crosswalk from 2025 | Name-based crosswalk above |
+| OWASP LLM Top 10 2026 official crosswalk from 2025 inside the PDF | The `LLM07` to `LLM08` rename confirmed from CSA's analysis and other summaries (2026-11-29); the other rows keep their names |
+| ISO/IEC 27001:2022 and Amd 1:2024 on iso.org | Annex A numbers and titles from the published ISO/IEC 27002:2022 control list, which Annex A repeats |
+| CSA AI Controls Matrix v1.1 spreadsheet | Only CCM v4 ids that AICM kept (`LOG-02`, `LOG-06`, `BCR-08`) are cited; `STA` supply-chain ids are not, because v1.1 renumbered part of that domain |
 | NSA "Careful Adoption of Agentic AI Services" headings on the official site (cyber.gov.au) | Read on the Canadian Centre for Cyber Security's copy of the same guidance (2026-11-26) |
 | EU AI Act Article 4 as amended by the AI Omnibus | The Commission's page and law-firm summaries; the Official Journal text was not read |
 | ISO/IEC 42001 and 25010 pages, NSA DAISS and AI data security PDFs on 2026-11-26 | HTTP 403; the 2026-11-25 reading stands |
@@ -717,6 +734,34 @@ checked against the catalogue when it was written (no reference outside this lis
 | `Reliability` | Reliability | WS-AI-028, WS-GOV-013, WS-GOV-015, WS-SEC-014 |
 | `Safety` | Safety | WS-AI-002, WS-AI-028 |
 | `Security` | Security | WS-SEC-001, WS-SEC-002, WS-SEC-011 |
+
+### `ISO27001`
+
+| ID | Item | Controls |
+|---|---|---|
+| `A.5.17` | Authentication information | WS-GOV-010, WS-SEC-007 |
+| `A.5.19` | Information security in supplier relationships | WS-GOV-008 |
+| `A.5.21` | Managing information security in the ICT supply chain | WS-AI-009, WS-SEC-015, WS-SEC-016 |
+| `A.5.24` | Information security incident management planning and preparation | WS-GOV-003 |
+| `A.8.3` | Information access restriction | WS-SEC-002 |
+| `A.8.8` | Management of technical vulnerabilities | WS-GOV-007, WS-SEC-019 |
+| `A.8.9` | Configuration management | WS-AI-014, WS-SEC-026 |
+| `A.8.12` | Data leakage prevention | WS-SEC-008, WS-SEC-009 |
+| `A.8.13` | Information backup | WS-SEC-013, WS-SEC-014 |
+| `A.8.15` | Logging | WS-SEC-010, WS-SEC-011 |
+| `A.8.16` | Monitoring activities | WS-AI-030 |
+| `A.8.17` | Clock synchronization | WS-SEC-029 |
+| `A.8.19` | Installation of software on operational systems | WS-SEC-015, WS-SEC-016 |
+| `A.8.25` | Secure development life cycle | WS-SEC-017 |
+| `A.8.32` | Change management | WS-GOV-009 |
+
+### `CSA-AICM`
+
+| ID | Item | Controls |
+|---|---|---|
+| `BCR-08` | Backup | WS-SEC-013 |
+| `LOG-02` | Audit Logs Protection | WS-SEC-011 |
+| `LOG-06` | Clock Synchronization | WS-SEC-029 |
 
 ### `ATLAS`
 

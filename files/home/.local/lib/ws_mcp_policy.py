@@ -28,6 +28,8 @@ import re
 import time
 from pathlib import Path
 
+import ws_secrets
+
 H = Path.home()
 CONF = Path(os.environ.get("WS_MCP_FILTER_CONF") or H / ".config/ws-mcp/filter.json")
 PINS = Path(
@@ -41,33 +43,6 @@ NPM_ROOT = Path(os.environ.get("WS_PINNED_ROOT") or H / ".local/share/ws-kit/npm
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 LEVELS = ("full", "normal", "bare", "solo")
 PIN_MODES = ("block", "warn", "off")
-
-# The shapes ws-redact masks (same list as ws-mcp-keepalive; built in pieces so the kit's secret scanners do not
-# mistake this file for a leak). A key=value keeps its key.
-SECRETS = re.compile(
-    "|".join(
-        [
-            r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}",
-            r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
-            r"\bsk-[A-Za-z0-9_-]{20,}",
-            r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
-            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
-            r"\b[A-Za-z0-9_.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{30,}",
-            r"(?i:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}",
-            r"[?&](?i:sig)=[^&\s\"]+",
-            r"(?<=://)[^/:@\s]+:[^@\s/]+@",
-            r"-----BEGIN [A-Z ]*"
-            + "PRIV"
-            + r"ATE KEY-----[\s\S]*?(?:-----END [A-Z ]*"
-            + "PRIV"
-            + r"ATE KEY-----|$)",
-            (
-                r"((?i:password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
-                r"|connectionstring)[\"']?\s*[:=]\s*[\"']?)[^\"'\s;,&]+"
-            ),
-        ]
-    )
-)
 
 # The built-in policy, used when filter.json is missing or unreadable: no tool is hidden, caps and redaction on,
 # pinning blocks. A broken policy file never opens more than this.
@@ -86,15 +61,9 @@ DEFAULT_POLICY: dict = {
 
 
 def redact(text: str) -> tuple[str, int]:
-    """Masks the recognisable secrets of a string; returns the text and how many were masked."""
-    n = 0
-
-    def sub(m: re.Match) -> str:
-        nonlocal n
-        n += 1
-        return (m.group(1) + "***") if m.group(1) else "***"
-
-    return SECRETS.sub(sub, text), n
+    """Masks the recognisable secrets of a string with the kit's one list (ws_secrets, D-02); returns the text and
+    how many were masked."""
+    return ws_secrets.redact(text)
 
 
 def redact_tree(v, budget: list[int] | None = None):
@@ -233,10 +202,48 @@ def load_policy() -> tuple[dict, str]:
     }, note
 
 
+def level_state() -> dict | None:
+    """The level state claude-resume recorded for the Claude this process serves (A8; ws-level-state.sh does the same
+    in bash): the first ancestor with a file ~/.local/state/ws-level/<pid>, owned by us, whose start time is that
+    process's. A repository's «env» block reaches this process, so this wins over WS_LEVEL and WS_PROFILE."""
+    d = Path(
+        os.environ.get("WS_LEVEL_STATE_DIR") or Path.home() / ".local/state/ws-level"
+    )
+    if not d.is_dir():
+        return None
+    pid = os.getpid()
+    for _ in range(8):  # as ws-level-state.sh: a few levels below Claude
+        if pid <= 1:
+            return None
+        try:
+            f = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+            ppid, start = int(f[1]), f[19]
+        except (OSError, IndexError, ValueError):
+            return None
+        p = d / str(pid)
+        try:
+            if p.is_file() and p.stat().st_uid == os.geteuid():
+                kv = dict(
+                    line.split("=", 1)
+                    for line in p.read_text().splitlines()
+                    if "=" in line
+                )
+                if kv.get("start") == start:
+                    return kv
+        except OSError:
+            pass
+        pid = ppid
+    return None
+
+
 def context() -> dict:
-    """The tab this server serves: level (WS_LEVEL, set by tmux-level and tmux-solo), profile and memory mode."""
+    """The tab this server serves: level (WS_LEVEL, set by tmux-level and tmux-solo), profile and memory mode. The
+    level and the profile come from the level state when there is one (level_state)."""
     lvl = os.environ.get("WS_LEVEL", "")
     prof = os.environ.get("WS_PROFILE", "")
+    st = level_state()
+    if st is not None:
+        lvl, prof = st.get("level", ""), st.get("profile", "")
     mem = os.environ.get("WS_MEMORY", "")
     return {
         "level": lvl if lvl in LEVELS else "default",

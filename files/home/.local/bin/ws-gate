@@ -7,7 +7,9 @@
 #   ws-gate commit-msg <file>     Conventional Commits and no Co-authored-by; from a Claude Code session it adds
 #                                 the Agent-Session (and Agent) trailers (ADR-020)
 #   ws-gate pre-push <remote>     push to main/master, secrets in every pushed commit (gitleaks), dependencies
-#                                 (osv-scanner), IaC (checkov), tflint and clippy on what changed (stdin = git refs)
+#                                 (osv-scanner), IaC (checkov) and tflint on what changed (stdin = git refs); checkov
+#                                 and tflint run jailed with the kit's config (A4, see scan_jailed);
+#                                 a v* tag needs a valid SSH signature where signing is set up (R46)
 #   ws-gate file <file>           lint of a single file (Claude uses it after editing)
 #   ws-gate repo [folder]         full report of the repo in Markdown (prints the path)
 #   ws-gate repo-view [folder]    same, and opens it in less (used by the menu, Q)
@@ -15,7 +17,7 @@
 #                                 full: a local core.hooksPath, ws.gate.skip or a ws.gate.allowNo* opt-out (ws-audit)
 #
 # Per-repo configuration (git config):
-#   ws.gate.skip       comma-separated list: lint,size,osv,checkov,tflint,clippy,msg,yaml (yaml: only yamllint, for
+#   ws.gate.skip       comma-separated list: lint,size,osv,checkov,tflint,msg,yaml (yaml: only yamllint, for
 #                      repos whose YAML is a dialect checked by their own CI; the rest of lint still runs)
 #   ws.gate.allowMain  true to allow a direct push to main/master (e.g. personal repos)
 #   ws.gate.strict     true so that checkov and tflint also block on pre-push
@@ -119,6 +121,9 @@ agent_trailer() {
   agent="${WS_AGENT:-}"
   [[ "$agent" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] && args+=(--trailer "Agent: $agent")
   sed -i -E '/^(agent-session|agent)[[:space:]]*:/Id' "$file" 2>/dev/null
+  # git merge -m (and --no-edit) hands the hook a message without its final newline; interpret-trailers then puts the
+  # trailer right under the subject, with no blank line, and it becomes part of the subject (R42).
+  [[ -s "$file" && -n "$(tail -c 1 -- "$file")" ]] && printf '\n' >> "$file"
   git interpret-trailers --in-place --if-exists add "${args[@]}" "$file" 2>/dev/null \
     || wrn "could not add the Agent-Session trailer"
 }
@@ -275,30 +280,112 @@ push_msgs() {
 # push_secrets <git log range…> — gitleaks over the commits being pushed, whatever happened at commit time: a commit
 # made with --no-verify (or -n), before the gate was installed or in another clone is scanned here (A7). Mandatory as
 # at commit time: without gitleaks the push is blocked unless ws.gate.allowNoGitleaks (logged).
+# gitleaks exits 1 both on a finding and on an error (a bad range, a git failure), so the gate asks it for its own
+# code on findings: LEAKS_RC is a finding, any other non-zero exit is an error that names itself (R45).
+LEAKS_RC=42
 push_secrets() {
-  local x
+  local x rc out
   (( $# )) || return 0
   if ! has gitleaks; then missing_tool gitleaks allowNoGitleaks "the commits of this push" "$(root)"; return 0; fi
   for x in "$@"; do
-    gitleaks detect --source "$(root)" --log-opts="$x" --redact --no-banner >/dev/null 2>&1 && continue
-    err "gitleaks found possible secrets in the pushed commits. Details: gitleaks detect --log-opts='$x' --redact -v"
-    note "rewrite those commits without the secret (and rotate it): a later commit that deletes it does not help"
+    out="$(gitleaks detect --source "$(root)" --log-opts="$x" --redact --no-banner --exit-code "$LEAKS_RC" 2>&1 >/dev/null)"; rc=$?
+    (( rc == 0 )) && continue
+    if (( rc == LEAKS_RC )); then
+      err "gitleaks found possible secrets in the pushed commits. Details: gitleaks detect --log-opts='$x' --redact -v"
+      note "rewrite those commits without the secret (and rotate it): a later commit that deletes it does not help"
+    else
+      err "gitleaks could not scan the pushed commits (exit $rc, an error, not a finding) for --log-opts='$x'"
+      printf '%s\n' "$out" | grep -iE 'err|fatal' | sed -E 's/\x1b\[[0-9;]*m//g' | head -3 >&2
+    fi
     return 0
   done
 }
 
+# release_tag <object> <tag> — a v* tag must carry a valid SSH signature where signing is set up (R46): a repository
+# with gpg.format=ssh and gpg.ssh.allowedSignersFile, and the kit's own repository (checked against its
+# allowed_signers, as release.yml does). «git tag -s» with a wrong passphrase still creates the tag, unsigned.
+release_tag() {
+  local obj="$1" tag="$2" r signers="" fmt
+  r="$(root)"; fmt="$(git config --get gpg.format 2>/dev/null)"
+  if [[ -f "$r/files/home/.config/ws-kit/allowed_signers" && -f "$r/install.sh" && -f "$r/files/home/.local/bin/ws-gate" ]]; then
+    signers="$r/files/home/.config/ws-kit/allowed_signers"
+  elif [[ "$fmt" == ssh && -n "$(git config --get gpg.ssh.allowedSignersFile 2>/dev/null)" ]]; then
+    signers="$(git config --get gpg.ssh.allowedSignersFile)"
+  else
+    return 0
+  fi
+  if [[ "$(git cat-file -t "$obj" 2>/dev/null)" != tag ]]; then
+    err "tag $tag is not signed (a lightweight tag): a release tag needs a valid SSH signature"
+    note "git tag -d $tag && git tag -s $tag -m '$tag'"
+  elif ! git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$obj" >/dev/null 2>&1; then
+    err "tag $tag has no valid SSH signature (git tag -s with a wrong passphrase still creates it, unsigned)"
+    note "check it: git verify-tag $tag · redo it: git tag -d $tag && git tag -s $tag -m '$tag'"
+  fi
+}
+
+#######################################
+# A4: «git push» runs outside Claude's sandbox at the normal level, and so does this hook; checkov loaded Python from
+# the repository through its .checkov.yaml (external-checks-dir) and tflint loads plugins a .tflint.hcl names. So the
+# scanners that read the repository run jailed: through ws-mcp-jail (bubblewrap) with the repository and the kit's
+# config read-only, no network, an empty HOME and a working folder outside the repository, and with the kit's own
+# config (~/.config/ws-gate: checkov.yaml, tflint.hcl), never the repository's. Where bubblewrap cannot run (inside
+# another sandbox, no user namespaces) the scanner still gets the kit's config, an empty HOME and a folder outside
+# the repository, and the gate says so. clippy is no longer run here: it builds the crate (build.rs, proc macros are
+# repository code); run it in CI.
+# Arguments: name, read-only paths, --, the command. Returns: the command's exit status.
+#######################################
+JAIL="$HOME/.local/bin/ws-mcp-jail"
+GATE_CONF="$HOME/.config/ws-gate"
+# The gate's own stderr, for scan_jailed's notes: its callers send the scanner's stderr elsewhere (checkov's to
+# /dev/null, tflint's to a file shown only when it fails), and a scan without the jail must still say so.
+exec {GATE_STDERR}>&2
+scan_jailed() {
+  local name="$1" ro=() h rc; shift
+  while (( $# )) && [[ "$1" != -- ]]; do [[ -e "$1" ]] && ro+=(--ro "$1"); shift; done; shift
+  if [[ -x "$JAIL" ]] && "$JAIL" --probe 2>/dev/null; then
+    # --print first: the jail refuses some paths (a repository on /mnt/c, the credential stores), and a refusal must
+    # not read as a clean scan.
+    if "$JAIL" --print --name "gate-$name" --no-net "${ro[@]}" -- "$@" >/dev/null 2>&1; then
+      "$JAIL" --name "gate-$name" --no-net "${ro[@]}" -- "$@"; return
+    fi
+    note "the jail refuses a path of this repository: $name runs without it (the kit's config, an empty HOME, outside the repo)" 2>&"$GATE_STDERR"
+  else
+    note "bubblewrap is not available here: $name runs without the jail (the kit's config, an empty HOME, outside the repo)" 2>&"$GATE_STDERR"
+  fi
+  h="$(mktemp -d)" || return 1
+  ( cd "$h" && HOME="$h" XDG_CONFIG_HOME="$h/.config" TFLINT_PLUGIN_DIR="$h/plugins" "$@" ); rc=$?
+  rm -rf "$h"; return "$rc"
+}
+# venv_of <command> — the Python virtual environment a command lives in (pipx), so the jail can see it.
+venv_of() {
+  local v; v="$(command -v "$1" 2>/dev/null)" || return 0; v="$(dirname "$(dirname "$(realpath "$v")")")"
+  [[ -f "$v/pyvenv.cfg" ]] && printf '%s\n' "$v"
+}
+
 pre_push() {
-  local lsha rref rsha zero=0000000000000000000000000000000000000000 range changed=() r scan=()
+  local lsha rref rsha c rc range changed=() r scan=() sha='^[0-9a-f]{40}([0-9a-f]{24})?$'
   r="$(root)" || return 0
   while read -r _ lsha rref rsha; do
-    [[ "$lsha" == "$zero" ]] && continue
+    # Only ref lines (R45): an empty push gives no line (the dispatcher still passes an empty one), and a line without
+    # two object names would build the range «..».
+    [[ "$lsha" =~ $sha && "$rsha" =~ $sha ]] || continue
+    [[ "$lsha" =~ ^0+$ ]] && continue   # a deleted ref: nothing to check
     if [[ "$rref" =~ ^refs/heads/(main|master)$ && "$(git config --get ws.gate.allowMain)" != true ]]; then
       err "direct push to ${rref#refs/heads/}: use a branch and a PR (or git config ws.gate.allowMain true in personal repos)"
     fi
-    if [[ "$rsha" == "$zero" ]]; then
-      range="$(git merge-base "$lsha" origin/HEAD 2>/dev/null || git rev-list --max-parents=0 "$lsha" | tail -1)..$lsha"
-      push_msgs "$lsha" --not --remotes; scan+=("$lsha --not --remotes")
-    else range="$rsha..$lsha"; push_msgs "$range"; scan+=("$range"); fi
+    [[ "$rref" == refs/tags/v* ]] && release_tag "$lsha" "${rref#refs/tags/}"
+    c="$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null)" || continue   # a tag of a tree or a blob
+    rc=""; [[ "$rsha" =~ ^0+$ ]] || rc="$(git rev-parse -q --verify "$rsha^{commit}" 2>/dev/null)"
+    if [[ -z "$rc" ]]; then
+      # A new ref (a new tag peels to its commit), or one whose remote tip is not here: what no remote has yet. A
+      # commit that is already on a remote (a tag on a pushed commit) is an empty range.
+      [[ -n "$(git rev-list -n 1 "$c" --not --remotes 2>/dev/null)" ]] || continue
+      range="$(git merge-base "$c" origin/HEAD 2>/dev/null || git rev-list --max-parents=0 "$c" | tail -1)..$c"
+      push_msgs "$c" --not --remotes; scan+=("$c --not --remotes")
+    else
+      [[ "$rc" == "$c" ]] && continue
+      range="$rc..$c"; push_msgs "$range"; scan+=("$range")
+    fi
     mapfile -t -O "${#changed[@]}" changed < <(git diff --name-only "$range" 2>/dev/null)
   done
   push_secrets "${scan[@]}"
@@ -332,7 +419,9 @@ pre_push() {
   if (( ${#iac[@]} )) && ! skip checkov; then
     if has checkov; then
       local out cargs=(); for f in "${iac[@]}"; do cargs+=(-f "$f"); done
-      out="$(checkov --compact --quiet --skip-download "${cargs[@]}" 2>/dev/null)"
+      [[ -f "$GATE_CONF/checkov.yaml" ]] && cargs=(--config-file "$GATE_CONF/checkov.yaml" "${cargs[@]}")
+      out="$(scan_jailed checkov "$r" "$GATE_CONF" "$(venv_of checkov)" -- \
+               checkov --compact --quiet --skip-download "${cargs[@]}" 2>/dev/null)"
       if grep -q 'FAILED' <<<"$out"; then
         printf '%s\n' "$out" | grep -E 'Check:|FAILED|File:' | head -30 >&2
         if [[ "$strict" == true ]]; then err "checkov: findings in IaC"; else wrn "checkov: findings in IaC"; fi
@@ -343,17 +432,13 @@ pre_push() {
 
   mapfile -t dirs < <(for f in "${changed[@]}"; do [[ "$f" == *.tf ]] && dirname "$r/$f"; done | sort -u)
   if (( ${#dirs[@]} )) && ! skip tflint && has tflint; then
+    local tf targs=(--format compact); tf="$(mktemp)" || return 0
+    [[ -f "$GATE_CONF/tflint.hcl" ]] && targs+=(--config "$GATE_CONF/tflint.hcl")
     for d in "${dirs[@]}"; do
-      tflint --chdir "$d" --format compact >/tmp/ws-gate-tflint.$$ 2>&1 || {
-        head -20 /tmp/ws-gate-tflint.$$ >&2
+      scan_jailed tflint "$r" "$GATE_CONF" -- tflint --chdir "$d" "${targs[@]}" >"$tf" 2>&1 || {
+        head -20 "$tf" >&2
         if [[ "$strict" == true ]]; then err "tflint: $d"; else wrn "tflint: $d"; fi; }
-    done; rm -f /tmp/ws-gate-tflint.$$
-  fi
-
-  if printf '%s\n' "${changed[@]}" | grep -qE '(\.rs|Cargo\.toml)$' && ! skip clippy && has cargo && [[ -f "$r/Cargo.toml" ]]; then
-    ( cd "$r" && cargo clippy --quiet -- -D warnings >/tmp/ws-gate-clippy.$$ 2>&1 ) || {
-      head -30 /tmp/ws-gate-clippy.$$ >&2; wrn "clippy: findings in Rust"; }
-    rm -f /tmp/ws-gate-clippy.$$
+    done; rm -f "$tf"
   fi
 }
 

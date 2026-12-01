@@ -5,6 +5,8 @@
 #   1) list on fixtures (WS_FIND_SRC_WTABS/CONVS, a fake HOME, .git files written by hand: no git runs): worktrees
 #      grouped under their main repo, the sort order, the level icon per tab, profile labels from tabs and pins, the
 #      PR/CI mark from @cbranch or tmux-branch's cache, the hidden fields Enter and the actions use
+#  1b) recent work (R43): --within 24h, 7d and 30d keep only the projects active in the window, bad windows are refused,
+#      the popup title changes only on tmux 3.6+ and only for the attached client that opened it, Alt+r is bound
 #   2) fixed widths: every column keeps its screen width with extreme values (empty, 200 characters, CJK, emoji,
 #      control characters, a 10-year-old and a future timestamp)
 #   3) no network while listing: gh, git, az, curl, wget and ssh on PATH are stubs that record any call; the list
@@ -19,11 +21,13 @@
 # Every tmux server here is private (-L fw with its own TMUX_TMPDIR, never yours); where tmux cannot create its
 # socket (Claude Code's sandbox) the live parts are skipped and say so.
 # Usage: bash tests/find-work.sh      (exit 0 = all OK)
+#        WS_TEST_TMUX=/path/to/tmux bash tests/find-work.sh    the live part with another tmux build (3.8: E-03)
 set -uo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; T="$(realpath "$T")"
+TMUXBIN="${WS_TEST_TMUX:-$(command -v tmux)}"
 cleanup() {
-  [[ -d "$T/tm" ]] && env -u TMUX TMUX_TMPDIR="$T/tm" tmux -L fw kill-server 2>/dev/null
+  [[ -d "$T/tm" ]] && env -u TMUX TMUX_TMPDIR="$T/tm" "$TMUXBIN" -L fw kill-server 2>/dev/null
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -93,16 +97,17 @@ mkdir -p "$XDG_RUNTIME_DIR/tmux-branch-$UID"
 k="$(printf '%s|%s' https://github.com/o/pinned.git release/2.0 | md5sum | cut -c1-16)"
 printf 'CI✔ #48✓' > "$XDG_RUNTIME_DIR/tmux-branch-$UID/$k"
 
-# Tabs: group session window path @cphase @cstall @clevel @csolo @cprofile_label @cprofile @cbranch activity @cts @cdet
+# Tabs: group session window path @cphase @cstall level-icon (#{E:@ws_lvl_ico}) @cprofile_label @cprofile @cbranch
+# activity @cts @cdet
 tab() { local IFS=$'\t'; echo "$*"; }
 {
-  tab dev dev @1 "$W/kit" "done" - - - - - "CI✔ #12" $(( NOW - 600 )) $(( NOW - 600 )) -
-  tab dev dev @2 "$W/kit.wt/feat-x" permission - full - Acme acme "CI● #13📝" $(( NOW - 3600 )) $(( NOW - 120 )) "Bash: npm test"
-  tab dev mon @2 "$W/kit.wt/feat-x" permission - full - - - - $(( NOW - 1 )) $(( NOW - 1 )) -   # linked session
-  tab api api @3 "$W/api/src/deep" tool - bare - - personal - $(( NOW - 30 )) $(( NOW - 30 )) "Read: x"
-  tab x x @4 "$W/$LONG" thinking 1 full 1 "$(printf 'L%.0s' {1..40})" acme "$(printf '✖%.0s' {1..30})" $(( NOW - 7200 )) 0 -
-  tab x x @5 "$W/solo" "done" - - 1 - - - $(( NOW - 86400 * 400 )) 0 -
-  tab x x @6 "$W/$CJK" yourturn - - - "日本語ラベル" - "#1📝✎" $(( NOW - 5000 )) 0 -
+  tab dev dev @1 "$W/kit" "done" - 🔐 - - "CI✔ #12" $(( NOW - 600 )) $(( NOW - 600 )) -
+  tab dev dev @2 "$W/kit.wt/feat-x" permission - 🔒 Acme acme "CI● #13📝" $(( NOW - 3600 )) $(( NOW - 120 )) "Bash: npm test"
+  tab dev mon @2 "$W/kit.wt/feat-x" permission - 🔒 - - - $(( NOW - 1 )) $(( NOW - 1 )) -   # linked session
+  tab api api @3 "$W/api/src/deep" tool - 🔓 - personal - $(( NOW - 30 )) $(( NOW - 30 )) "Read: x"
+  tab x x @4 "$W/$LONG" thinking 1 ⚡ "$(printf 'L%.0s' {1..40})" acme "$(printf '✖%.0s' {1..30})" $(( NOW - 7200 )) 0 -
+  tab x x @5 "$W/solo" "done" - ⚡ - - - $(( NOW - 86400 * 400 )) 0 -
+  tab x x @6 "$W/$CJK" yourturn - 🔐 "日本語ラベル" - "#1📝✎" $(( NOW - 5000 )) 0 -
 } > "$T/wtabs"
 # Conversations (tmux-recent --projects): mtime folder file branch.
 conv() { mkdir -p "$T/c"; : > "$T/c/$2.jsonl"; printf '%s\t%s\t%s\t%s\n' "$1" "$3" "$T/c/$2.jsonl" "${4:-main}"; }
@@ -140,8 +145,8 @@ p="$(plain "$(field "$r" 2)")"
 check "kit: 🔒 full level, the tab's profile label, the worktree's branch, approve, its @cbranch, 1m" \
   bash -c '[[ "$1" == "🔒 Acme     kit "*" feat/x "*"✋ approve "*"CI● #13📝 "*"  1m" ]]' _ "$p"
 check "api: 🔓 bare, «personal», 🔧 Read, age now" bash -c '[[ "$1" == "🔓 personal api "*"🔧 Read"*" now" ]]' _ "$(plain "$(field "$(row "$W/api")" 2)")"
-check "solo wins over the level: ⚡" bash -c '[[ "$1" == "⚡ "* ]]' _ "$(plain "$(field "$(row "$W/$LONG")" 2)")"
-check "a normal tab: 🔐" bash -c '[[ "$1" == "🔐 "* ]]' _ "$(plain "$(field "$(row "$W/$CJK")" 2)")"
+check "the icon the tab gives (⚡ solo)" bash -c '[[ "$1" == "⚡ "* ]]' _ "$(plain "$(field "$(row "$W/$LONG")" 2)")"
+check "the icon the tab gives (🔐 normal)" bash -c '[[ "$1" == "🔐 "* ]]' _ "$(plain "$(field "$(row "$W/$CJK")" 2)")"
 r="$(row "$W/pinned")"; p="$(plain "$(field "$r" 2)")"
 check "no tab: blank icon, the pinned profile's label, the CI mark from tmux-branch's cache" \
   bash -c '[[ "$1" == "   Acme Co… pinned "*"release/2.0"*"CI✔ #48✓"*" 10d" ]]' _ "$p"
@@ -155,6 +160,48 @@ check "a favorite never touched: its folder's age (3d)" bash -c '[[ "$1" == *"  
 check "a favorite that no longer exists is left out" not grep -qF "missing-folder" "$T/list"
 check "every row: ref, text, root, folder, conversation" bash -c '! grep -qvP "^(tab:[^:\t]+:@[0-9]+|dir:/[^\t]*|conv:/[^\t]*\.jsonl)\t[^\t]+\t/[^\t]*\t/[^\t]*\t[^\t]*$" "$1"' _ "$T/list"
 check "the default view of tmux-find is work" test "$("$F" --list)" == "$LIST"
+
+echo "== 1b. recent work (R43)"
+# roots <list> — the project of each row, relative to the fixture folder, in order.
+roots() { cut -f3 <<<"$1" | sed "s|^$W/||" | tr '\n' ' '; }
+r24="$("$F" --list work --within 24h)"
+check "24 h: only what moved in the last day (kit, cjk, api, long, old's removed worktree at exactly 1 d)" \
+  test "$(roots "$r24")" == "kit $CJK api $LONG old "
+[[ "$(roots "$r24")" == "kit $CJK api $LONG old " ]] || echo "       got: $(roots "$r24")"
+check "7 d: also notes (2 d), the favorite (3 d) and the hostile project (5 d), in the same order as the full view" \
+  test "$(roots "$("$F" --list work --within 7d)")" == "kit $CJK api $LONG old notes favonly $HOSTILE "
+check "30 d: also pinned (10 d); solo (400 d) never" \
+  test "$(roots "$("$F" --list work --within 30d)")" == "kit $CJK api $LONG old notes favonly $HOSTILE pinned "
+check "the rows of the window are the full view's rows, unchanged" \
+  bash -c 'while IFS= read -r l; do grep -qxF -- "$l" "$2" || exit 1; done <<<"$1"' _ "$r24" "$T/list"
+check "no window: the default view keeps its 14 days (every row)" test "$(wc -l <<<"$("$F" --list work)")" == 10
+for bad in 0h 24 1w 91d '24h;x' -1d; do
+  check "--within $bad is refused (exit 2)" bash -c '"$1" --list work --within "$2" >/dev/null 2>&1; [[ $? == 2 ]]' _ "$F" "$bad"
+done
+# The popup title (tmux 3.6+ modify a popup from inside it): a fake tmux answers the version and the clients and
+# records display-popup; the functions come from the script itself.
+title_calls() {   # title_calls <version> <recorded client> <listed clients> <title>
+  bash -c '
+    source <(sed -n "/^TITLE_CLIENT=/,/^# The list. fzf/p" "$1")
+    V="$2" C="$3" L="$4" TT="$5"
+    tmux() { case "$1" in
+      display) [[ "$*" == *version* ]] && echo "$V" ;;
+      show) echo "$C" ;;
+      list-clients) printf "%s\n" $L ;;
+      display-popup) echo "display-popup $*" ;;
+    esac; }
+    WS_POPUP_SESSION=f1 TMUX=x; popup_title_init; popup_title "$TT"; popup_title "$TT"' _ "$F" "$@" 2>/dev/null
+}
+check "title: tmux 3.8 retitles the popup of the recorded client, once per change" \
+  test "$(title_calls 3.8 /dev/pts/3 /dev/pts/3 ' Recent work · 7 d ')" == "display-popup display-popup -c /dev/pts/3 -T  Recent work · 7 d "
+check "title: tmux 3.4 is never asked (display-popup there would do nothing)" test -z "$(title_calls 3.4 /dev/pts/3 /dev/pts/3 ' Recent work · 7 d ')"
+check "title: a recorded client that is not attached is never targeted (it would open a new popup)" \
+  test -z "$(title_calls 3.8 /dev/pts/9 /dev/pts/3 ' Recent work · 7 d ')"
+check "Alt+r opens the work view of the last 24 h (.tmux.conf)" \
+  grep -qE "^bind -n M-r .*display-popup .*-T ' Recent work ' .*tmux-find --within 24h\"$" "$ROOT/files/home/.tmux.conf"
+check "the finder keys record their client for the title (Ctrl+b f, Alt+s, Alt+r)" \
+  test "$(grep -cE "^bind (-n M-[sr]|f) set -gF @ws_find_client '#\{client_name\}'" "$ROOT/files/home/.tmux.conf")" == 3
+check "tmux-help shows Alt+r and Alt+d" bash -c 'grep -q "Alt+r" "$1" && grep -q "Alt+d" "$1"' _ "$B/tmux-help"
 
 echo "== 2. fixed widths"
 # The colour codes delimit the columns: icon+sp | label | sp | name | sp+branch+sp | state | sp | ci+sp+age;
@@ -215,6 +262,15 @@ r="$(row "$W/api")"; IFS=$'\t' read -r ref _ root dir conv <<<"$r"
 check "tests: npm test where package.json has a test script (found at the root from a subfolder)" \
   test "$(A tests "$ref" "$root" "$dir" "$conv")" == "cd $(printf '%q' "$W/api") && npm test"
 check "tests: none found says so" not A tests "dir:$W/pinned" "$W/pinned" "$W/pinned" ""
+# B-13: the popup actions run with the profile a new tab there would get (the pin, else the default).
+check "checks in a project pinned to acme: run with acme's profile; elsewhere with the default (work)" bash -c "
+  [[ \$('$F' --work-action checks 'dir:$W/pinned' '$W/pinned' '$W/pinned' '' 2>&1 >/dev/null) == 'profile acme' ]] \
+  && [[ \$('$F' --work-action checks 'dir:$W/old' '$W/old' '$W/old' '' 2>&1 >/dev/null) == 'profile work' ]]"
+printf '#!/bin/sh\necho "$WS_PROFILE|$GH_CONFIG_DIR|$GIT_CONFIG_VALUE_1" > "%s/envran"\n' "$T" > "$W/pinned/ws-test"; chmod +x "$W/pinned/ws-test"
+( unset WS_FIND_DRY; printf 'x' | "$F" --work-action tests "dir:$W/pinned" "$W/pinned" "$W/pinned" "" >/dev/null 2>&1 )
+check "  run for real: the tests of the pinned project get acme's gh folder and git helper, not the server's" \
+  test "$(cat "$T/envran" 2>/dev/null)" == "acme|$HOME/.config/ws-agent/acme/gh|!gh auth git-credential"
+rm -f "$W/pinned/ws-test"
 check "an unknown action is refused" not A rm "$ref" "$root" "$dir" "$conv"
 r="$(row "$W/kit")"; IFS=$'\t' read -r ref _ root dir conv <<<"$r"
 check "the actions list offers resume only with a conversation" bash -c '
@@ -237,14 +293,14 @@ check "tests run for real in the hostile folder: the command gets its exact path
 check "…and nothing in the name ran (no PWNED file anywhere)" no_pwned
 
 echo "== 6. live: a private tmux server"
-TM=(env -u TMUX TMUX_TMPDIR="$T/tm" tmux -L fw)
+TM=(env -u TMUX TMUX_TMPDIR="$T/tm" "$TMUXBIN" -L fw)
 mkdir -p "$T/tm"
 if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/null; then
   tmx() { "${TM[@]}" "$@"; }
   # tmux-open needs the launcher functions: a fake functions.sh whose Claude command is a harmless echo.
   printf '_claude_cmd() { echo "claude-resume"; }\n_claude_mark() { :; }\n' > "$HOME/.config/tmux-claude/functions.sh"
   # Every tmux the scripts run reaches the private server only.
-  mkdir -p "$T/bin"; printf '#!/bin/sh\nexec env TMUX_TMPDIR="%s" %s -L fw "$@"\n' "$T/tm" "$(command -v tmux)" > "$T/bin/tmux"
+  mkdir -p "$T/bin"; printf '#!/bin/sh\nexec env TMUX_TMPDIR="%s" %s -L fw "$@"\n' "$T/tm" "$TMUXBIN" > "$T/bin/tmux"
   chmod +x "$T/bin/tmux"
   export PATH="$T/bin:$PATH"
   tmux new-window -d -t dev: -c "$W/api" "sleep 300"
@@ -252,17 +308,30 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
   tmux set -w -t "$w1" @cphase permission
   tmux set -w -t "$w1" @clevel full
   unset WS_FIND_SRC_WTABS
+  # The level icon comes from the bar's format (R38): the kit's own @ws_lvl_ico, read from .tmux.conf.
+  ico_fmt="$(sed -n "s/^set -g @ws_lvl_ico '\(.*\)'\$/\1/p" "$ROOT/files/home/.tmux.conf")"
+  tmux set -g @ws_lvl_ico "$ico_fmt"
   r="$("$F" --list work | head -1)"
   check "live: the tab waiting for approval is first, as a tab: row with its icon" bash -c '[[ "$1" == "tab:dev:$2"$'"'"'\t'"'"'*"🔒"*"✋ approve"* ]]' _ "$r" "$w1"
+  w0="$(tmux display -p -t dev:0 '#{window_id}')"
+  tmux set -w -t "$w0" @clevel bare; tmux set -w -t "$w0" @csolo 1
+  check "live: solo wins over the level (⚡), as in the bar" bash -c '"$1" --list work | grep -F "tab:dev:$2"$'"'"'\t'"'"' | grep -q "⚡"' _ "$F" "$w0"
+  tmux set -wu -t "$w0" @csolo
+  check "live: bare is 🔓" bash -c '"$1" --list work | grep -F "tab:dev:$2"$'"'"'\t'"'"' | grep -q "🔓"' _ "$F" "$w0"
+  tmux set -wu -t "$w0" @clevel
+  check "live: normal (no @clevel) is 🔐" bash -c '"$1" --list work | grep -F "tab:dev:$2"$'"'"'\t'"'"' | grep -q "🔐"' _ "$F" "$w0"
+  check "the finder no longer maps levels itself (one mapping, @ws_lvl_ico)" not grep -q '"🔒"' "$F"
   : > "$T/calls"
   "$F" --list work >/dev/null
   check "live: listing ran no network command" test ! -s "$T/calls"
   # tmux-open with the hostile folder: a new tab whose name and folder stay literal, nothing runs.
   "$B/tmux-open" --dir "$W/$HOSTILE" --new >/dev/null 2>&1
   w2="$(tmux list-windows -t '=other' -F '#{window_id}' 2>/dev/null | head -1)"
-  # Reference: a window given the same values with every # doubled by hand. tmux prints names through its own
-  # escaping (\033, \$), so the hostile tab must print exactly as this one does.
-  wr="$(tmux new-window -d -P -F '#{window_id}' -t dev: -n "${HOSTILE//#/##}" -c "$W/${HOSTILE//#/##}" "sleep 300")"
+  # Reference: a window given the same values with every # doubled by hand and, in the name, the control characters
+  # as «?» (tmux 3.7 and later refuse them in a name, E-03). tmux prints names through its own escaping (\$), so the
+  # hostile tab must print exactly as this one does.
+  hn="${HOSTILE//[[:cntrl:]]/?}"
+  wr="$(tmux new-window -d -P -F '#{window_id}' -t dev: -n "${hn//#/##}" -c "$W/${HOSTILE//#/##}" "sleep 300")"
   # shellcheck disable=SC2016  # the formats are tmux's, not the shell's
   fmtn='#{window_name}' fmtp='#{pane_start_path}'
   check "tmux-open --new: the tab is named literally after the hostile folder" \
@@ -276,6 +345,24 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
   waitcall() { local i; for i in $(seq 1 30); do grep -qx "$1" "$T/claude-calls" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
   check "tmux-open --new typed a new conversation into the new tab's shell (claude-resume --new)" waitcall 'claude-resume --new'
   check "the server is still there" tmux has-session -t dev
+  # E-03: when tmux refuses to create the tab (a tmux that fails new-window and new-session), nothing is typed into
+  # any pane. The wrapper records every send-keys; the launchers must stop before reaching one.
+  mkdir -p "$T/failbin"
+  printf '#!/bin/sh\ncase "$1" in new-window|new-session|split-window) echo "refused" >&2; exit 1 ;; send-keys) echo "$*" >> "%s/sent" ;; esac\nexec "%s" "$@"\n' \
+    "$T" "$T/bin/tmux" > "$T/failbin/tmux"; chmod +x "$T/failbin/tmux"
+  : > "$T/sent"
+  PATH="$T/failbin:$PATH" "$B/tmux-open" --dir "$W/api" --new >/dev/null 2>&1
+  check "E-03 tmux-open: a tab tmux refuses → it stops, nothing typed anywhere" test ! -s "$T/sent"
+  mkdir -p "$HOME/.config/tmux-claude/templates"; printf '# t\nclaude\nright 30%% echo x\n' > "$HOME/.config/tmux-claude/templates/t.conf"
+  : > "$T/sent"; PATH="$T/failbin:$PATH" "$B/tmux-template" t "$W/api" >/dev/null 2>&1
+  check "E-03 tmux-template: the same" test ! -s "$T/sent"
+  : > "$T/sent"; PATH="$T/failbin:$PATH" bash -c 'source "$1"; tw "$2"; two "$2"; tp "$2"' _ "$ROOT/files/home/.config/tmux-claude/functions.sh" "$W/api" >/dev/null 2>&1
+  check "E-03 functions.sh tw, two and tp: the same" test ! -s "$T/sent"
+  # A name with control characters (refused by tmux 3.7+): the tab opens, named with «?» in their place.
+  mkdir -p "$W/ctl"$'\t'"x"$'\x7f'"y"
+  "$B/tmux-open" --dir "$W/ctl"$'\t'"x"$'\x7f'"y" --new >/dev/null 2>&1
+  check "E-03 tmux-open: a folder with control characters opens as ctl?x?y" \
+    bash -c 'tmux list-windows -a -F "#{window_name}" | grep -qxF "ctl?x?y"'
   # Interactive, with the real fzf in a pane of the private server: opens on «work», Alt+Enter lists the actions.
   if command -v fzf >/dev/null; then
     pf="$(tmux new-window -d -P -F '#{pane_id}' -t dev: "env -u FZF_DEFAULT_OPTS '$F'")"
@@ -288,7 +375,20 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
     check "interactive: Alt+Enter lists the project's actions" waitfor 'New Claude here'
     tmux send-keys -t "$pf" Escape
     check "interactive: Esc goes back to the list" waitfor 'work> '
+    check "interactive: the default work view says its 14 days and offers Alt+d" waitfor '14 d · Alt+d 24 h'
+    tmux send-keys -t "$pf" M-d
+    check "interactive: Alt+d → recent work, 24 h (prompt and header)" bash -c "$(declare -f screen waitfor); pf='$pf'; waitfor 'work 24 h> ' && waitfor 'Recent: 24 h · Alt+d 7 d'"
+    tmux send-keys -t "$pf" Tab; tmux send-keys -t "$pf" M-d
+    check "interactive: Alt+d from another view comes back to work, 7 d" waitfor 'work 7 d> '
+    tmux send-keys -t "$pf" M-d
+    check "interactive: then 30 d" waitfor 'work 30 d> '
+    tmux send-keys -t "$pf" M-d
+    check "interactive: then 24 h again" waitfor 'work 24 h> '
     tmux send-keys -t "$pf" Escape
+    pr="$(tmux new-window -d -P -F '#{pane_id}' -t dev: "env -u FZF_DEFAULT_OPTS '$F' --within 24h")"
+    tmux resize-window -t "$pr" -x 200 -y 50
+    check "interactive: --within 24h (Alt+r) opens on recent work, 24 h" bash -c "$(declare -f screen waitfor); pf='$pr'; waitfor 'work 24 h> '"
+    tmux send-keys -t "$pr" Escape
   else
     SKIP=$((SKIP+1)); echo "  skip interactive checks: no fzf"
   fi

@@ -108,6 +108,9 @@ if [[ "${1:-}" == --dir ]]; then
   esac
 fi
 lit() { printf '%s' "${1//#/##}"; }   # a literal value for tmux's -c and -n, which are expanded as formats
+# tname <text> — a tab or session name tmux accepts: control characters become «?» (tmux 3.7 and later refuse a
+# name that has one, E-03) and every # is doubled (lit).
+tname() { lit "${1//[[:cntrl:]]/?}"; }
 if [[ -z "$dir" ]]; then
 [[ -f "$conf" ]] || { echo "Missing $conf"; read -rsn1; exit 1; }
 self="$(printf '%q' "$0")"
@@ -144,12 +147,14 @@ if [[ "$fn" == tw ]] && (( groups_on || fresh )); then
   if (( fresh )); then
     if [[ "$cmd" == *claude-resume* ]]; then cmd="${cmd/claude-resume/claude-resume --new}"; else cmd="claude"; fi
   fi
+  # Nothing is typed unless the tab exists: with an empty target, send-keys types into the pane you are in (E-03).
+  group="${group//[[:cntrl:]]/?}"; w=""
   if tmux has-session -t "=$group" 2>/dev/null; then
-    w="$(tmux new-window -P -F '#{window_id}' -t "=$group:" -n "$(lit "$name")" -c "$(lit "$dir")")"
-  else
-    tmux new-session -d -s "$group" -n "$(lit "$name")" -c "$(lit "$dir")"
-    w="$(tmux list-windows -t "=$group" -F '#{window_id}' | sed -n 1p)"
+    w="$(tmux new-window -P -F '#{window_id}' -t "=$group:" -n "$(tname "$name")" -c "$(lit "$dir")")" || w=""
+  elif tmux new-session -d -s "$(lit "$group")" -n "$(tname "$name")" -c "$(lit "$dir")"; then
+    w="$(tmux list-windows -t "=$group" -F '#{window_id}' | sed -n 1p)" || w=""
   fi
+  [[ "$w" =~ ^@[0-9]+$ ]] || { tmux display "✖ tmux-open: no tab could be opened for $(tname "$(basename "$dir")")"; exit 1; }
   # Marked first: ws-profile tab reads the tab's level (@clevel) to choose the Claude command.
   bash -c 'source ~/.config/tmux-claude/functions.sh && _claude_mark "$1"' _ "$w"
   if [[ -n "$profile" ]]; then

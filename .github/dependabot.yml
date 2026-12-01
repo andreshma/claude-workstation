@@ -16,6 +16,9 @@ updates:
       actions:
         patterns: ["*"]
     open-pull-requests-limit: 2
+    # Seven days of cool-down, as for npm: a compromised action release is usually caught and pulled within that window.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: ci
   - package-ecosystem: npm
@@ -27,6 +30,26 @@ updates:
       interval: weekly
     open-pull-requests-limit: 3
     # Seven days of cool-down: a compromised release is usually caught and pulled within that window.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+  # pip: the hash-pinned Python tools ws-tools installs (files/home/.local/lib/ws-py/<tool>, one venv each) and CI's
+  # bandit. Each folder has requirements.in (the tool) and requirements.txt compiled from it with pip-compile
+  # --generate-hashes: Dependabot recompiles it, hashes included. A bump PR also needs the version of that tool's row
+  # in files/home/.local/lib/ws-tools.lock (tests/supply-tools.sh fails until it matches).
+  - package-ecosystem: pip
+    directories:
+      - /files/home/.local/lib/ws-py/checkov
+      - /files/home/.local/lib/ws-py/markitdown
+      - /files/home/.local/lib/ws-py/pre-commit
+      - /files/home/.local/lib/ws-py/ruff
+      - /files/home/.local/lib/ws-py/uv
+      - /.github/requirements/bandit
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
     cooldown:
       default-days: 7
     commit-message:

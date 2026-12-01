@@ -415,9 +415,24 @@ The kit ships the maintainer's key since 4.0.0, the first signed release; a tag 
 2. Add one line to `files/home/.config/ws-kit/allowed_signers`, `<email> namespaces="git" <contents of
    kit_signing.pub>`, and commit it through a reviewed pull request.
 3. Release from `main`: `git tag -s vX.Y.Z -m vX.Y.Z`, then `git push origin vX.Y.Z`. The `release` workflow
+   (`.github/workflows/release.yml`, job "Signed tag") runs `git verify-tag` against the committed `allowed_signers`;
+   an unsigned tag fails there and no release is published. The next job creates the release as a **draft**,
+   attaches the CycloneDX SBOM, attests it with `actions/attest` (build provenance signed with Sigstore) and only
+   then publishes it. A release that is already published is never changed: the job fails instead of replacing
+   its assets.
+4. Check locally: `git -c gpg.ssh.allowedSignersFile=files/home/.config/ws-kit/allowed_signers verify-tag vX.Y.Z`,
+   and the SBOM's provenance: `gh release download vX.Y.Z -p '*.cdx.json'`, then
+   `gh attestation verify claude-workstation-vX.Y.Z.cdx.json --repo andreshma/claude-workstation`.
+
+**Immutable releases (owner step, once).** Turn them on in the repository: Settings → General → Releases →
+**Enable release immutability**. From then on GitHub refuses to change the assets or move the tag of a published
+release, even with a token that has `contents: write`; the workflow already publishes only after the SBOM is attached
+and attested, so the order works with it. Releases published before the switch stay mutable.
    (`.github/workflows/release.yml`, job "Signed tag") runs `git verify-tag` against the committed `allowed_signers`
    and attaches the CycloneDX SBOM; an unsigned tag fails there and no release is published.
 4. Check locally: `git -c gpg.ssh.allowedSignersFile=files/home/.config/ws-kit/allowed_signers verify-tag vX.Y.Z`.
+   The pre-push gate does the same check before the tag leaves the PC (R46): with a wrong passphrase `git tag -s`
+   still creates the tag, unsigned, and the push is refused with the command to redo it.
 
 | Situation | Steps |
 |---|---|
@@ -478,7 +493,10 @@ repository), and the pinned cosign is installed first when missing. TPM and the 
 | `ws-plugins apply` | Puts each plugin back at its commit; a plugin with an added script or whose commit upstream no longer has is moved to `~/.local/share/ws-kit/plugins-quarantine/` |
 
 To move a pin, change the version and sha256 (or the commit) in the lock after reading the release notes or the
-upstream diff, and run `bash tests/supply-tools.sh`. Only when you must install something that fails its check:
+upstream diff, and run `bash tests/supply-tools.sh`. Nothing moves these pins by itself: the monthly
+`pin-staleness` workflow opens (or updates) the issue "Pins more than 90 days behind upstream" listing each pin
+whose newest final upstream release is more than 90 days newer; `python3 .github/scripts/pin_staleness.py` prints
+the same report locally. Only when you must install something that fails its check:
 `WS_TOOLS_ALLOW_UNVERIFIED=1 ws-tools install <tool>` or `WS_PLUGINS_ALLOW_UNPINNED=1 ws-plugins apply`; each use is
 logged under `~/.local/state/ws-tools/` or `ws-plugins/` and recorded in the audit log.
 
@@ -495,8 +513,9 @@ logged under `~/.local/state/ws-tools/` or `ws-plugins/` and recorded in the aud
 
 ### WSL interop and firewall
 
-Windows executables run outside the Linux sandbox, so every `.exe` an agent names asks you first (`Bash(*.exe*)` in
-`permissions.ask`; `pwsh.exe`, `powershell.exe`, `cmd.exe` and `wsl.exe` are listed by name too) and the guard blocks
+Windows executables run outside the Linux sandbox, so every `.exe` an agent runs asks you first (`Bash(*.exe)` and
+`Bash(*.exe *)` in `permissions.ask`;
+`pwsh.exe`, `powershell.exe`, `cmd.exe` and `wsl.exe` are listed by name too) and the guard blocks
 PowerShell that downloads and runs code or uses `-EncodedCommand`. The kit's own hooks run Windows executables
 (`pwsh.exe`, `mempalace.exe`, recall's `python.exe`) outside Claude's permission system, so they are not affected.
 `bash tests/interop-adversarial.sh` checks the cases; `--live` also probes interop from inside bubblewrap (report
@@ -613,7 +632,9 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
 ## 13. Telegram
 
 - **Set up (once):** `ws-telegram setup`. Create the bot in @BotFather, paste the token (it is stored in Windows
-  Credential Manager as `ws/telegram-bot-token`) and send `/start` to your bot.
+  Credential Manager as `ws/telegram-bot-token`) and send `/start` to your bot. The bot sends you your numeric
+  Telegram id; type it on the PC to confirm (a name proves nothing). "2 Telegram accounts sent /start" means someone
+  else knows your bot: `/revoke` it in @BotFather and run setup again. A forwarded `/start` is ignored.
 - **Notifications do not arrive:** `ws-telegram status` (configured, turned on, service running) and
   `ws-telegram test`. tmux starts the service every minute; by hand: `ws-telegram ensure`. With `notify approvals`
   (the default) only what needs you goes out at once; finished turns and most alerts wait for the digest (see "Too
@@ -623,19 +644,25 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   was revoked: `ws-telegram setup`), `HTTP 409` (two services poll the bot: `pkill -f 'ws-telegram service'`, tmux
   starts one again). The service backs off (5 s … 5 min) while the network is down.
 - **The PIN does not work:**
-  1. Send only the digits (`1234` or `pin 1234`). With one 🔐 request pending, a new message or a Reply to the 🔐
+  1. Send only the digits (`123456` or `pin 123456`). With one 🔐 request pending, a new message or a Reply to the 🔐
      message or to the dialog's notification all work; with several pending, Reply to the 🔐 message you mean. The
      bot always answers: read what it says.
   2. "No PIN request is pending": the request expired (5 min) or was used; tap the 🔐 button again.
   3. "The service has no PIN": `ws-telegram status` → «PIN in the service». «no PIN is set» → `ws-telegram text pin`.
      «the Windows Credential Manager did not answer» → Windows interop was not ready; it is retried every minute; check
      `ws-secret has telegram-pin; echo $?` (0 = stored) and, if it keeps failing, `wsl --shutdown` from Windows.
-  4. "Wrong PIN (n of 3)": 3 in 1 h cancel every request (and, for text replies, turn text replies off:
-     `ws-telegram text on`). Change the PIN: `ws-telegram text pin` (or Menu → Workstation → Telegram).
-  5. The 🔐 message shows the outcome: "PIN accepted: approved …" or "the screen changed: nothing was sent" (the dialog
+  4. "Wrong PIN (n of 3 in 1 h, m of 5 in 24 h)": 3 in 1 h cancel every request (and, for text replies, turn text
+     replies off: `ws-telegram text on`). Change the PIN: `ws-telegram text pin` (6 digits; or Menu → Workstation →
+     Telegram). A 4- or 5-digit PIN set before still works; `ws-telegram status` and the digest ask you to change it.
+  5. **"I turned Telegram off" after 5 wrong PINs in 24 h (ADR 0040):** nothing is sent or answered from the phone
+     and every pending button and PIN request was dropped. A right PIN in between does not reset this count. If the
+     wrong PINs were not yours, change the PIN first (`ws-telegram text pin`); then `ws-telegram on` (or the menu's
+     on/off), which clears the lockout and the count. `ws-telegram status` shows «Locked: …» with the time.
+  6. The 🔐 message shows the outcome: "PIN accepted: approved …" or "the screen changed: nothing was sent" (the dialog
      is gone or different: answer on the PC).
-  6. The log has the metadata: `tail ~/.local/share/ws-telemetry/telegram/$(date +%F).jsonl` (`approve_asks_pin`,
-     `approve_authorized`, `pin_ambiguous`, `pin_no_request`, `pin_unavailable`, `pin_wrong`; never the PIN).
+  7. The log has the metadata: `tail ~/.local/share/ws-telemetry/telegram/$(date +%F).jsonl` (`approve_asks_pin`,
+     `approve_authorized`, `pin_ambiguous`, `pin_no_request`, `pin_unavailable`, `pin_wrong`, `pin_locked`; never the
+     PIN).
 - **Too many Telegram messages:** Menu → Workstation → Telegram, or:
   `ws-telegram notify approvals` (only what needs you, plus the digest), `ws-telegram notify digest` (only digests and
   security alerts), `ws-telegram digest 2h` (30m, 1h, 2h, 4h, off), `ws-telegram quiet 22:00-07:00` (only security
@@ -646,9 +673,12 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   Claude moved on); nothing was sent. Buttons expire after 10 min.
 - **`!` commands from Telegram:** each command arrives in a code message (tap it to copy it). "▶ Run" is offered only
   for read-only commands on the allow list in `ws-telegram` (`git status`, `git log`, `ls`, `kubectl get`, `az account
-  show`…; no shell syntax, no `.exe`, no `--output`) that also pass the block lists; it asks for your PIN and runs the
-  command in that tab as `!`, replying with the redacted output. Anything else arrives without a button: run it on
-  the PC. Nothing is offered in `bare` or solo-mode tabs. Forwarding or typing text to the bot executes nothing.
+  show`…; no shell syntax, no control characters, no `.exe`, no `--output`) that also pass the block lists; it asks
+  for your PIN and runs the command in that tab as `!`, replying with the redacted output. `cat`, `head` and `tail`
+  run only on files inside the tab's folder ("read only files inside the tab's folder" means the path, or a link in
+  it, leads out). `ps`, `tree`, credential files (`.env`, `*.pem`, `*.key`, `*.tfstate`, `*.tfvars`, `.npmrc`…),
+  Kubernetes secrets, `git diff --ext-diff`/`--textconv`, `--files0-from` and `tail -f` never get the button.
+  Anything else arrives without a button: run it on the PC. Nothing is offered in `bare` or solo-mode tabs. Forwarding or typing text to the bot executes nothing.
 - **Approving from the phone asks for the PIN:** approving a risky dialog (an MCP tool, an ask rule, a command that
   runs outside the sandbox, or one the block lists match; marked 🔐) needs your PIN; a plain approval is one tap.
   `ws-telegram approve pin` asks for it on every approval, `ws-telegram approve risky` goes back to the default.
@@ -658,14 +688,20 @@ Then `ws-audit` again; keep the kit read-only on the Windows side (it exports a 
   5 in 10 minutes by default: `anomaly_n`, `anomaly_min`, `anomaly=off` in the settings) offers a button that runs
   `ws-stop-all --pane` for that tab. While the emergency stop is on, buttons and ▶ Run send nothing.
 - **Replying with text:** `ws-telegram text on` (asks for the PIN the first time). In Telegram, use Reply on Claude's
-  question (the ones that show ↩), starting with the PIN: `4821 use an opaque cursor`. Change the PIN:
-  `ws-telegram text pin`. If it was turned off because of wrong PINs: `ws-telegram text on` on the PC.
+  question (the ones that show ↩), starting with the PIN: `482155 use an opaque cursor`. Change the PIN:
+  `ws-telegram text pin`. If it was turned off because of wrong PINs: `ws-telegram text on` on the PC. A reply is
+  accepted for 10 minutes after the notification and pasted only into the same tab, with Claude still running and
+  idle in it: "Claude no longer runs in that tab", "closed, restarted or replaced" or "working in that tab again" mean
+  nothing was pasted (answer on the PC).
 - **Alerts and daily summary:** adjusted in `~/.config/ws-telegram/settings` (`summary_hour`, `usage_usd_h`,
   `context_pct`, `stalled_min`, `alerts=on|off`, `dedup_hours`, `remind_min`). Test the summary: `ws-telegram
   summary` (the daily summary is sent on its own only with `notify all`; otherwise the digest replaces it:
   `ws-telegram digest now`). Buttons: `/compact` and switch account; a digest has a 🔎 button per tab.
 - **Turn off:** Menu → "Workstation" → "Telegram" → "Notifications", or `ws-telegram off` (security alerts stop too;
   `ws-telegram notify off` keeps only the security alerts).
+- **A notification says "🔒 … (client profile)" and shows nothing:** that tab runs a custom profile (ADR 0040, the
+  owner's decision D6): only the tab's name and the tool kind leave the PC. Approve with the buttons (the PIN for
+  risky dialogs) or look at the tab on the PC. `ws-profile` shows the tab's profile.
 - **Lost phone or compromised Telegram account:** `ws-telegram forget` and, in @BotFather, `/revoke` the bot. Without
   the token, nobody can send keys to your tabs.
 
@@ -964,9 +1000,12 @@ tmux-claude-restart --all
 ### Verifying the audit log
 
 `audit.sh` chains every line of `~/.claude/audit/YYYY-MM-DD.jsonl` to the previous one with sha256 (the first line
-of a day points to the last line of the day before), and on every session end appends the day's head hash to
-`%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the agent's sandbox, so rewriting a whole chain shows too. The
-log keeps 395 days.
+of a day points to the last line of the day before), and anchors the day's head hash in
+`%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the agent's sandbox, on start, on end, on a new day and every
+50 lines or 15 minutes. Each anchor carries an HMAC keyed by `ws/audit-anchor` in Windows Credential Manager (made on
+first use; ADR 0036), so rewriting a whole chain and its anchors shows too. The anchor path is in
+`~/.config/ws-audit/audit.conf` (`anchors=…`, written on first use); `offsite=telegram` there sends the previous
+day's head to your Telegram chat once a day (off by default: it leaves the machine). The log keeps 395 days.
 
 ```bash
 ws-audit --verify-log              # checks ~/.claude/audit against the anchors; exit 1 on any break
@@ -974,8 +1013,10 @@ ws-audit --verify-log <folder>     # checks a copy (for example one taken during
 ```
 
 - **Exit 0:** no line was edited, deleted or reordered. Lines written before the chain started (an installation
-  older than this version) are accepted only before the first chained line. Run it once after upgrading: the anchors
-  file appears after the first session end.
+  older than this version) are accepted only before the first chained line and the first anchored day. Anchors
+  written before 4.2 have no MAC and are accepted before the first keyed one. Run it from a plain WSL shell: the MACs
+  are checked with `ws-secret hmac`, which needs Windows (inside Claude's sandbox it reports that it could not check
+  them). `mac=unavailable` anchors (Windows unreachable when they were written) are noted, not failed.
 - **Exit 1:** the output names each break (file and line). It reports and never repairs. Copy `~/.claude/audit/` and
   the anchors file to a 0700 folder outside the kit before anything else, then follow the incident playbooks.
 - `ws-audit` itself fails its Security pillar when the chain is broken.

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Extra settings for every level, for a plugin's sandbox profile: `tmux-level` merges every `*.json` in
+  `~/.config/claude-levels/extra/` (owner-local, 0600, never in the kit) into the profile it generates for each level,
+  full included. Only tightening keys are taken (`sandbox.filesystem.denyRead`, `sandbox.network.deniedDomains` and
+  `permissions.deny` appended, `sandbox.enabled: true` kept); anything else is ignored, and a file that is not JSON or
+  that others can write is skipped, each with a warning on stderr and in the audit log, never fatal. `ws-audit` lists
+  the active files; the guard already keeps `~/.config/claude-levels` away from Claude. See USAGE.
+
+- Recent work (R43): `Alt+r` opens the finder's work view with only the projects you touched in the last 24 hours (a
+  tab's output or Claude state, a conversation, a checkout), outside the menu. Inside the finder, `Alt+d` goes to 7
+  days, then 30, then back to 24 hours; the prompt (`work 24 h>`) and the header show the window, and on tmux 3.6 and
+  later so does the popup's title. `Ctrl+b f` and `Alt+s` keep the full 14-day view. `tmux-find --within 24h|7d|30d`
+  (any 1 h to 90 d).
+
 ### Changed
 
 - Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`
@@ -15,7 +30,70 @@ All notable changes to this project are documented here. The format is based on
   (B-02), and so do writes to them, links to other files and recursive commands on their folders. After updating:
   `bash install.sh`, and `bash install.sh --managed` again if you use the managed drop-in.
 
+- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0040).** In a tab with a custom profile
+  (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
+  kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
+  only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
+  daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
+  unchanged.
+
+- Compliance frameworks brought up to date (D-14): MITRE ATLAS release 2026.11 is recorded (the nine technique ids the
+  catalogue cites keep their names), the OWASP LLM `LLM07:2025` to `LLM08:2026` Hidden Context Exposure crosswalk is
+  confirmed, and `frameworks.md` states that CIS publishes no WSL benchmark. Two framework prefixes are added:
+  `ISO27001` (ISO/IEC 27001:2022 with Amd 1:2024, fifteen Annex A controls) and `CSA-AICM` (CSA AI Controls Matrix
+  v1.1, three controls inherited from the Cloud Controls Matrix). The monthly `framework_currency.py` check now also
+  alerts when MITRE ATLAS tags a newer release than the one recorded.
+
+
+- Pre-push gate: clippy is no longer run on push (A4): it builds the crate, and `build.rs` and procedural macros are
+  repository code. Run `cargo clippy` in the repository's CI; `ws.gate.skip=clippy` is no longer needed.
+
+
+- **Telegram in client tabs: minimal messages (owner decision D6, ADR 0040).** In a tab with a custom profile
+  (`WS_PROFILE` other than work or personal), notifications and approval requests carry only the tab's name and the
+  kind of tool (Bash, Edit, an MCP tool…): no screen text, no answer text, no proposed commands, and the buttons say
+  only Yes or No. Approving, with the PIN when the dialog is risky, works as before. The digest's 🔎 details, the
+  daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
+  unchanged.
+
 ### Fixed
+
+- The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
+  gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
+  itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local
+  commands leave the hook before it starts jq.
+
+- On tmux 3.7 and later, a folder or session name with a control character made `new-window` fail, and
+  `tmux-open`, `tmux-template`, `tmux-bring` and `tw`/`two`/`tp` then typed `claude-resume …` into the pane you were
+  in (E-03). They now replace control characters in names with `?`, double every `#` in `-c`, `-n` and `-s`
+  (`tmux-template` and `tmux-bring` did not), and type nothing unless tmux created the tab. `tests/find-work.sh`
+  passes on tmux 3.8 (`WS_TEST_TMUX=/path/to/tmux`).
+
+
+- Git gate (R42): a merge commit made with `git merge -m` (or `--no-edit`) from a Claude session got its
+  `Agent-Session:` trailer right under the subject, with no blank line, so the trailer became part of the subject.
+  git hands the hook that message without its final newline; the gate now adds it before `git interpret-trailers`.
+  Merge, `-m`, `-F`, amend and squash commits are covered by `tests/gate-commit-msg.sh`.
+- Guard (R44): the rules on `git commit -n`, `--no-verify`, `core.hooksPath` and the other command words no longer
+  fire on a heredoc body (a python script or a file being written that mentions them) or on a quoted message that spans
+  lines. A heredoc fed to a shell (`bash <<EOF`, `cat <<EOF | sh`) is still read as commands, and a real `-n` after a
+  heredoc is still blocked.
+- Settings (A16): the deny rule on `core.hooksPath` also blocked the read-only `git config --get core.hooksPath`. It
+  now names only the write forms (a value after the key, and `--unset`/`unset`), in `settings.json` and in the managed
+  template; the guard already let the reads through.
+- Prompt secret screen and `ws-redact` (false positives): a GitHub Actions permission such as `id-token: write`
+  quoted in backticks, `token: write-all`, `secret: [REDACTED]`, an empty `api_key=` in a markdown table, and
+  hand-back reports that describe the patterns in words (X-01: `://user:password@`, `?sig=<signature>`) were blocked
+  as secrets. `ws-redact` and the OTel collector now keep, for a known key, a reference (`$VAR`, `${{ … }}`), `***`
+  and a permission or boolean word, in sync; the screen also treats backticks as quotes and placeholder URL passwords
+  and signatures as mentions. Every pattern family still blocks (positive tests per family in
+  `tests/hooks-prompt-screen.sh`; parity of the negative cases in `tests/otel-collector.sh`).
+- Pre-push gate (R45): with nothing to push, or a ref the remote already had, the gate built the range `..` and read
+  gitleaks' error as a finding ("possible secrets"). It now reads only lines with two object names, peels a new tag
+  to its commit (a commit the remote already has is an empty range, nothing to scan), and tells a gitleaks error
+  (named as an error, with gitleaks' reason; still blocking) from a finding: gitleaks 8.16 exits 1 for both, so the
+  gate asks it for exit code 42 on findings.
+
 
 - The MemPalace logs of ADR 0035 were still unreadable after installing it: Claude Code applies the
   `Read(%UserProfile%\.mempalace\**)` deny rule to Bash reads too, and a deny always wins. That rule is now one rule
@@ -26,6 +104,253 @@ All notable changes to this project are documented here. The format is based on
   `head`, `tail`, `grep`, `wc`… and the Read, Grep and Glob tools), treats `<>` as a write, refuses a listed log that
   is a link or has more than one hard link, and blocks Grep or Glob searches rooted at or above the palace. The
   settings test now matches the Read rules with gitignore semantics.
+
+### Security
+
+- A repository can no longer hand the guard and the MCP filter another level, profile or agent identity through the
+  `env` block of its `.claude/settings.json` (A8). `claude-resume`, which every kit launcher runs, records the tab's
+  level, profile, identity and solo expiry before Claude starts (`tmux-level --mark-state`, in
+  `~/.local/state/ws-level/<pid>`, 0600); the guard, the MCP filter and the runtime gate find it by walking up their
+  process tree (`~/.local/lib/ws-level-state.sh`) and trust it over the environment. A `claude` typed by hand has no
+  such state and keeps reading the environment, as before. The guard protects the folder. Run `install.sh` so the new
+  library is in place.
+- Solo mode ends inside the session too (A10). The launch carries `WS_SOLO_UNTIL`, and after that time
+  `ws-runtime-gate.sh` holds every prompt and tool (except `/exit`) until the tab is back at normal, even if
+  tmux-watch is not running. tmux-watch no longer clears the expiry before restarting the tab: it retries every minute,
+  and `tmux-solo normal` clears the solo marks only once the restart worked. `ws-profile tab` keeps the expiry when it
+  restarts a solo tab with another profile; `tmux-solo new` starts through `claude-resume --new`.
+- The `explorer` and `architect` subagents are read-only for real (owner decision D7, AG-11). Before, they only lacked
+  Edit, Write and NotebookEdit and kept Bash, every MCP tool and Agent. Now each one has an explicit tool list
+  (`explorer`: Read, Grep, Glob, Bash; `architect`: the same plus WebFetch, WebSearch and Write), withholds every MCP
+  tool (`disallowedTools: mcp__*`) and cannot start subagents. A PreToolUse hook in their frontmatter
+  (`~/.claude/hooks/agent-readonly.sh`) lets Bash run only reads (ls, cat, grep, rg, find, `sed -n`, `git log`, `git
+  show`, `git diff`, `git status`…) and lets the architect write only `docs/adr/drafts/*.md`. The sub-agents docs offer
+  no per-agent permission rules, and a `Bash(…)` entry in `disallowedTools` removes the whole tool, so the hook is the
+  documented way. Checked against Claude Code 2.1.332 through a local fake API: the subagent requests list exactly
+  those tools, and `touch` or a Write outside the drafts folder is blocked.
+
+
+- **Telegram: a button answers only its own dialog (T1).** A button code used to be bound to the dialog's options
+  only, so the code of one edit or command could approve the next one with the same options in the same tab. The
+  code is now bound to the whole redacted dialog, command, file and diff included, and a new dialog in a tab drops
+  the button codes and approval PIN requests of its earlier ones (the old buttons answer "replaced by a newer
+  dialog").
+- **Telegram: 5 wrong PINs in 24 h turn Telegram off (T2, ADR 0040).** The old limit (3 in 1 h) only cancelled the
+  pending requests and was reset by a right PIN, so guessing could go on: 12 wrong PINs and then the right one were
+  accepted. Now every wrong PIN also counts toward a 24 h limit that nothing on the phone resets; the 5th turns
+  Telegram off (`~/.config/ws-telegram/locked`), drops every pending button and PIN request and says so. Only
+  `ws-telegram on` on the PC turns it back on. New PINs must have 6 digits; a 4- or 5-digit PIN still works, and
+  `ws-telegram status` and the digest ask you to change it.
+- **Telegram: a text reply goes only into the same live Claude (T3).** A text reply used to be pasted even when Claude
+  no longer ran in the tab, so it would have reached the shell. It is now refused unless the tab is the same one as
+  the notification (not closed, restarted or replaced), Claude still runs in it and is not working again. Replies are
+  accepted for 10 minutes after the notification (it was 15 for an open question and 1 h for any notification).
+- **Telegram: ▶ Run is narrowed to what is really read-only, and control bytes are refused (T4, T5).** `ps` and
+  `tree` left the allow list; `cat`, `head` and `tail` read only files inside the tab's folder (links resolved); the
+  block lists now refuse the environment of other processes (`ps e`, `auxeww`, `environ`), credential files by name
+  (`.env`, keys, certificates, `*.tfstate`, `*.tfvars`, `.npmrc`, `.netrc`…), Kubernetes secrets,
+  `git diff --ext-diff`/`--textconv`, `--files0-from` and `tail -f`. A command with a control character gets no
+  button, and a text reply has ESC, Ctrl-U and the other control characters removed before it is pasted, so it
+  cannot end the bracketed paste early.
+- **Telegram: every message that starts like a PIN is deleted first (T6, ADR 0026).** Some paths returned before
+  deleting it (text replies off, no tab to send to, a dialog on screen), so the PIN stayed in the chat. A message that
+  starts with 4 to 6 digits (or `pin` and digits) is now deleted before anything else is decided.
+- **Telegram: setup confirms the account by its numeric id, and forwarded messages never count (T9).** Setup used to
+  ask "Are you @name?", and a name proves nothing. The bot now sends the id of the account that sent `/start` to that
+  chat and you type it on the PC; `/start` from two accounts stops the setup (someone else knows the bot), and a
+  forwarded `/start` is ignored. In use, a forwarded message or one sent through an inline bot (`via_bot`) is never
+  taken as a PIN, an answer or a command.
+
+
+- `ws-tools` no longer hands sudo a file from a fixed `/tmp` name (review 360, D-03): another process of yours could
+  swap it while sudo asked for the password and get root. Downloads go to `mktemp -d` folders; whatever root installs
+  is first copied into a root-only folder and verified there (sha256 pin or pinned key), so a swapped file is refused.
+  The Azure CLI comes from Microsoft's signed apt repository instead of the `InstallAzureCLIDeb` script run as root;
+  sqlcmd's repository is added with the pinned Microsoft key instead of running `packages-microsoft-prod.deb`; azd is
+  a release binary pinned in `ws-tools.lock` instead of `install-azd.sh`. The Microsoft, HashiCorp and Helm apt keys
+  are pinned by fingerprint (a different key stops the install). rustup and fnm still run their vendor scripts, as
+  you, from a private folder. New installs of fnm keep their fallback runtime folder in `~/.cache/fnm-runtime`
+  instead of `/tmp/fnm-$UID` (an existing `.bashrc` line is not rewritten). `tests/supply-tools.sh` rejects a fixed
+  `/tmp/<name>` in the installers and replays the race: a `.deb` swapped during the sudo prompt is refused.
+- Claude Code updates from the `stable` channel, never below 2.1.332 (ADR 0039, review 360 D-04): the managed drop-in
+  sets `autoUpdatesChannel` and `minimumVersion`, so updates arrive about a week after release with the worst
+  regressions skipped. `ws-audit` downloads the GPG-signed release manifest of the installed version, verifies it
+  against Anthropic's release key shipped in `~/.local/lib/ws-keys/claude-code.asc` (fingerprint pinned in the kit)
+  and checks the binary's sha256 against it; it reports whether the drop-in has the stable channel.
+  `tests/supply-claude-release.sh` covers a good signature, a bad one, another key and a checksum mismatch offline.
+  Run `sudo bash install.sh --managed` again to apply the channel.
+- gitleaks is pinned at 8.30.1 by sha256 in `ws-tools.lock` and installed into `~/.local/bin` (review 360, D-05);
+  Ubuntu's apt package was 8.16.0, from 2023. CI uses the same release and checks it against the pinned sha256
+  instead of the release's own checksum file; `tests/supply-tools.sh` keeps the two pins equal. To get it:
+  `ws-tools install gitleaks` (the git gate uses the first gitleaks in your PATH, and `~/.local/bin` comes first).
+- The Python tools are hash-pinned (review 360, D-06): pre-commit 4.7.0, markitdown 0.1.9 (only the docx, pptx, xlsx,
+  xls, pdf and outlook extras, not `[all]`), uv 0.13.9, ruff 0.17.6 and checkov 3.4.5 each have a
+  `~/.local/lib/ws-py/<tool>/requirements.txt` that pins every package, dependencies included, by version and sha256
+  (pip-compile `--generate-hashes`), and `ws-tools` installs each into its own venv under
+  `~/.local/share/ws-kit/venv/` with `pip --require-hashes --no-deps --only-binary :all:`, linking its commands into
+  `~/.local/bin`. A file that does not match its hash fails the install, with no override. CI installs bandit the same
+  way. Dependabot keeps the requirements current (pip, 7-day cooldown). Copies installed earlier with pipx or
+  `uv tool` are not removed: `pipx uninstall <tool>` and `ws-tools install <tool>` move one to its pinned venv.
+- The AWS CLI zip is verified with `gpg --verify` against the AWS CLI Team key (review 360, D-08): the kit ships the key
+  AWS publishes in its install guide (`~/.local/lib/ws-keys/aws-cli.asc`, fingerprint `FB5D B77F … 4672 475C` pinned
+  in `ws-tools`); the signature is checked again as root on root's own copy before `aws/install` runs. A zip signed by
+  another key, or changed after signing, is not installed. The HashiCorp and Helm apt keys were pinned by fingerprint
+  in the D-03 change above, the way the k6 key already was.
+- Signature checks use the kit's own verifiers (review 360, D-15, D-16): cosign is always `~/.local/bin/cosign`,
+  re-checked against its pinned sha256 (and reinstalled from the pin when it differs) before it verifies anything,
+  never the first cosign on the PATH; tflint's signature must come from exactly
+  `https://github.com/terraform-linters/tflint/.github/workflows/release.yml@refs/tags/<version>` instead of any
+  workflow of the repository. slsa-verifier 2.7.1 is pinned by sha256 and verifies osv-scanner's SLSA provenance
+  (`multiple.intoto.jsonl`, source repository and tag). The WS-SEC-016 and WS-SEC-018 texts no longer describe the
+  tmux plugins or slsa-verifier as unpinned. tflint publishes no cosign bundle, so the certificate and signature
+  flags stay (deprecated in cosign v3, still accepted by the pinned 3.1.4).
+- A monthly `pin-staleness` workflow compares every pin without a Dependabot path (the `ws-tools.lock` binaries
+  and PyPI tools, the tmux plugins' commits, the hash-pinned Python tools, the CI's `*_VERSION` tools) with its
+  newest final upstream release and opens or updates one issue when a pin is more than 90 days behind;
+  network errors only warn. Dependabot now holds GitHub actions for 7 days too (cooldown).
+- Releases are created as drafts, get their SBOM attached and attested with `actions/attest` (Sigstore build
+  provenance, `gh attestation verify`), and are published only then; a published release is never changed again
+  (`--clobber` is gone). The runbook says how to turn on immutable releases. OpenSSF Scorecard runs weekly and on
+  pushes to main, with its SARIF in code scanning.
+- `ws-mcp-jail` forbids nested user namespaces (`--unshare-user --disable-userns`): a jailed MCP server can no longer
+  `unshare -U` to regain capabilities and reach the kernel interfaces they open. `--probe` exits 2, and the server is
+  not started (exit 125, fail closed), with a bubblewrap older than 0.8 (Ubuntu 22.04 ships 0.6); `ws-audit` says so.
+
+
+- git credentials per profile (B-05): a custom profile's tabs get command-scope git config (`GIT_CONFIG_COUNT`,
+  `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`) that clears every credential helper of your git config, Git Credential
+  Manager included, and leaves only `!gh auth git-credential` with the profile's `GH_CONFIG_DIR`. With
+  `ws-profile new … --git-ado az` (`git_ado=az` in `profile.conf`), git to `dev.azure.com` takes a token of the
+  profile's own az login. Going back to `work` or `personal` drops the reset. `ws-profile audit` warns about a global
+  helper every profile shares.
+- A profile's SSH key no longer stays after a switch (B-06): `GIT_SSH_COMMAND` is in `WSP_VARS`, and it is unset when
+  it points under `~/.config/ws-agent` and the new profile has no key. Your own `GIT_SSH_COMMAND` is left alone.
+- `ws-profile login NAME gh` runs `gh auth login --insecure-storage`: the token stays in the profile's 0700 folder,
+  which the sandbox denies, and never in the system keyring that every `GH_CONFIG_DIR` shares (B-18).
+- The guard has a per-tab isolation block (B-04, B-05, B-10, B-11, B-12, B-19, B-20). In any tab it blocks
+  `ws-profile --export` and `claude-as`/`claude-work`/`claude-personal` (another profile's environment), the profile
+  variables written as `env --unset=VAR`, `env -u"VAR"` or inside `bash -c "…"`/`eval "…"`,
+  `gh auth status --show-token`, and tmux beyond reading: `send-keys`, `run-shell`, popups, new windows, options,
+  `capture-pane` of another pane, `-L`/`-S` (another server) and chained `\;`, because the tmux server runs them
+  outside the sandbox. In a custom profile's tab it also blocks those quoted forms of the credential switches,
+  `GIT_CONFIG_*`, `GIT_ASKPASS`, `TMUX_TMPDIR`, `git -c credential.*`, `kubectl config set-*|unset|delete-*` and
+  `aws configure set|import` (a profile or sso-session written there could use another profile's token from the
+  shared SSO cache), and it **asks** before a Windows program (`*.exe`, `*.cmd`, `*.bat`, `*.ps1`), which runs as your
+  Windows identity, not the profile's (blocked in solo).
+- Project pins hold at use time, not only when a shell starts (B-07). After a `cd` into a project pinned to another
+  profile, `claude`, `az`, `gh` and `aws` (shell functions from `accounts.sh`) refuse and say how to get the pinned
+  profile (`command az …` runs the real one), the prompt warns once, `claude-resume` does not start Claude, and the
+  guard blocks Claude's `az`, `gh`, `aws`, `kubectl`, `helm`, `terraform`, `claude` and `git push|pull|fetch|clone`
+  there. `ws-profile tab NAME` over a pin passes `claude-resume --pin-override` (yours only; the guard blocks it from
+  Claude) and audits the override.
+- The profile fence is wider (B-09): a tab can no longer read another Claude dir's state (`.claude.json`, and
+  `~/.claude.json` from a custom profile: MCP servers with their tokens, the account, project paths), shell
+  snapshots, debug logs, session environments and backups. Once a custom profile exists, every tab, work included,
+  is also fenced from what all tabs write to one place: the MemPalace hand-off copies, the audit log,
+  tmux-resurrect's pane contents and `~/logs`. `work` and `personal` still do not fence each other (D5).
+- Client tabs send Anthropic no telemetry, error reports or `/feedback` (owner decision D18, ADR 0037): a custom
+  profile's shells and fenced settings set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, which also turns off
+  auto-update, release notes and feature-flag features (Remote Control) in those tabs. Your OTel export to `ws-otel`
+  is untouched. `ws-audit` fails a custom profile's fenced settings without it, the guard keeps Claude from unsetting
+  it, and the AI-BOM lists the three flows and where each is on or off. `work` and `personal` are unchanged.
+- Unix sockets in the sandbox (B-10): `ws-tools install sandbox-seccomp` (base group) installs
+  `@anthropic-ai/sandbox-runtime` 0.0.83 with `ws-pinned` and links it to `~/.npm-global/lib/node_modules`, one of
+  the places Claude Code looks for its `apply-seccomp` helper; without it a sandboxed command can open the tmux
+  socket (and the server runs commands outside the sandbox) and WSL's interop socket. `ws-sandbox-probe` proves the
+  helper refuses AF_UNIX and fails closed (no helper, no python3, a leaky helper, `allowAllUnixSockets`, or a command
+  run from Claude that still gets a socket); `ws-verify` and `ws-audit` run it, and `ws-audit --ai` asks Claude to
+  open a Unix socket. Restart Claude after installing: it looks for the helper when it starts.
+- The work view's popup actions (lazygit, tests, the commit gate, PR checks) run with the profile a new tab in that
+  project would get, its pin or the default, instead of the tmux server's environment (B-13); the popup header names
+  the profile. The status bar's Azure subscription and the subscription switcher (Menu → Workstation → `z`) use the
+  pane's profile: a client's tab shows and switches the client's subscription, not `~/.azure`'s (B-15).
+- A jailed MCP server started from a custom profile's tab gets its own state dir, `~/.local/state/ws-mcp/NAME@PROFILE`
+  (B-21): its caches and tokens from one client are not what the same server sees for another. `work` and `personal`
+  keep `~/.local/state/ws-mcp/NAME`.
+- A custom profile records its Claude organisation (B-14): the first `ws-profile login NAME claude` saves
+  `claude_org=<uuid>|<name>` from the login's state (no network); a later login to another organisation is refused
+  and audited, `ws-profile tab NAME` refuses a profile signed in elsewhere, and `ws-profile audit` fails a mismatch and
+  warns when nothing is recorded.
+- `ws-profile new … --claude-md overlay|none` (`claude_md=` in `profile.conf`, B-16): an overlay
+  `~/.config/ws-profiles/NAME/CLAUDE.md`, made with your standards only, or no CLAUDE.md, instead of the shared one
+  that may name other clients. Only links are changed; a CLAUDE.md file of its own is never replaced.
+- `ws-profile new` gives each profile a random `aws_sso_session` name (`ws-NAME-xxxxxxxx`), and the AWS login asks you
+  to use it, so a profile removed and created again, or another profile, never meets its token in the shared SSO
+  cache (B-04).
+- docs/USAGE.md: convert a profile's kubeconfig with `kubelogin convert-kubeconfig -l azurecli`, so the token comes
+  from the profile's az login and not from kubelogin's shared cache (B-19).
+- The guard's tmux rule only covers your live server: the tab's `$TMUX` socket and your default socket. A private
+  server (`tmux -L NAME`, `-S PATH`, or another `TMUX_TMPDIR`, as the kit's tests use) takes any command again. The
+  live server still takes reads only: display, show, `list-*`, `capture-pane` of the tab's own pane, and setting an
+  unprotected `@option`. Everything else is blocked there, including send-keys, run-shell, pipe-pane, respawn, kill,
+  source-file, the kit's tab options (`@clevel`, `@cprofile*`, `@csolo*`, `@cs*`), set-environment, set-hook,
+  bind, new windows or panes and chained `\;`. `TMUX_TMPDIR` is no longer a blocked switch in custom tabs.
+- ADR 0037 records these checks at use time and the accepted risk of `personal` sharing work's store (B-08, D5).
+- **Fewer prompts at normal and full (ADR 0038, owner decision D8, A18).** A command that runs inside the sandbox no
+  longer asks: `autoAllowBashIfSandboxed: true` in the profiles `tmux-level` generates for normal and full, where the
+  sandbox is admin-required. What used to rely on the blanket prompt now asks because a rule says so: `git push`,
+  recursive `rm`, `find … -delete`, `git reset --hard`, `git clean`, `git checkout -- …`, `git stash drop|clear` and
+  `git branch -D` at normal and full, and at full also the tools normal excludes (`az`, `gh`, `kubectl`,
+  `terraform`, `aws`, the database clients, `git pull|fetch|clone`), which run inside its sandbox. Commands normal
+  excludes still go through the usual permission flow there.
+- Publishing a package asks at normal, full and solo: `npm|pnpm|yarn publish`, `cargo publish`, `dotnet nuget push`,
+  `nuget push`, `twine upload`, `poetry publish`, `uv publish`, `gem push` (A9).
+- Solo asks less (A19): the read-only commands normal excludes (`docker ps|images|logs|inspect`, `docker compose
+  ps|logs`, `git ls-remote`, `obsidian-ro`) no longer ask, and `az` and `gh` ask only for the subcommands that change
+  something, reveal a secret or call an arbitrary API (`az * create*`, `az * get-access-token*`, `az rest`, `gh api`,
+  `gh * merge*`, `gh secret`…), so `gh pr view` and `az account show` run. `ws-audit` accepts that list and still
+  fails a solo profile that lets a credentialed tool through without asking.
+- `git add .gitignore` and `ls notes.exe.md` no longer ask (A17): the ask rules are now exact (`git add .`, `git add ./`,
+  `git add :/`, `*.exe`, `*.exe …`). `tests/level-permissions.sh` covers all of it; the cases were also run against
+  Claude Code 2.1.332 through a local fake API.
+- The finder's work view takes each tab's level icon from the status bar's own format (`#{E:@ws_lvl_ico}` in
+  `.tmux.conf`) instead of repeating the mapping, so the bar and the finder cannot disagree (R38). With a
+  `.tmux.conf` older than 4.1.0 the column is blank until you `tmux source-file ~/.tmux.conf`.
+
+
+- Redaction (D-01, D-02): the kit had at least seven secret lists (`ws-redact`, `ws_mcp_policy.py`,
+  `ws-mcp-keepalive`, `ws-otel`, the copilot's `_ai_redact`, `ws-telegram`'s own sed and `audit.sh`), and `ws-redact`
+  missed 11 of 13 common token shapes. There is now one list, `~/.local/lib/ws-secret-patterns.txt`, with the shapes
+  of the gitleaks default rules for Google API, npm, PyPI, GitLab, Hugging Face, Stripe live, Telegram bot, Slack
+  webhook, Azure storage key, Azure DevOps PAT and SendGrid added to the kit's own. `ws-redact` is now a Python front
+  for `ws_secrets.py`, which every Python redactor imports; `audit.sh` reads the same file with jq; `_ai_redact` is
+  gone (the copilot, `cr`, `tmux-summary` and `ws-telegram` use `ws-redact`). Without the list the text is withheld
+  (`ws-redact` exits 2; `audit.sh` records `[not recorded …]`), never passed through. `tests/secret-patterns.sh` runs
+  about 40 fake shapes and the false-positive cases through every redactor.
+- `<private>` spans (D-10): the rule lived in `memory-filter.sh` and a copy in `ws-otel`, and the handoff (written to
+  Windows and the clipboard; `--conversation` copied the raw transcript), the tab summary and the shell copilot did
+  not honour it. There is now one `strip_private()` in `ws_secrets.py`, used by the MemPalace filter, the OTel
+  collector, `ws-handoff` (the whole package, and a redacted, still-resumable copy of the conversation, 0600),
+  `tmux-summary` and, through `ws-redact --private`, the copilot and `cr`. `tests/secret-patterns.sh` checks that a
+  private span is absent from all four outputs.
+- Pre-push gate (A4): at the normal level `git push` and its gate run outside Claude's sandbox, and checkov loaded
+  Python from the repository through its `.checkov.yaml` (`external-checks-dir`; reproduced). checkov and tflint now
+  run jailed through `ws-mcp-jail` (the repository read-only, no network, an empty HOME, a folder outside the
+  repository) with the kit's own config, `~/.config/ws-gate/checkov.yaml` and `tflint.hcl` (bundled rules, no
+  plugins), never the repository's. Where bubblewrap cannot run, the scanner still gets the kit's config, an empty
+  HOME and a folder outside the repository, and the gate says so. osv-scanner (needs the network, runs no repository
+  code) and gitleaks are unchanged.
+- Audit log (T7, T8, ADR 0036): a process outside the sandbox could rewrite the chain unnoticed (delete the
+  unanchored tail, edit a line and recompute `prev` and the anchor, strip `prev`, delete every day file), and the
+  anchor path came from `.winhome`, inside the audit folder. Now each anchor carries an HMAC keyed by
+  `ws/audit-anchor` in Windows Credential Manager (`ws-secret hmac`, made on first use; the key never reaches Linux,
+  argv or a file), chained to the anchor before it; anchors are written on start, end, a new day and every 50 lines
+  or 15 minutes, in the background; the path comes from `~/.config/ws-audit/audit.conf` (protected by the guard and
+  the deny rules). `ws-audit --verify-log` fails on a forged, dropped or hand-added anchor, a missing or redirected
+  anchor file, anchors without logs, a day file deleted within the retention, and `prev` stripped. Opt-in, off by
+  default: `offsite=telegram` sends the daily head to your Telegram chat. `tests/audit-chain.sh` has one test per
+  tamper case.
+- Guard: `ws-secret hmac` (the audit anchors' key, ADR 0036) is blocked from Claude, like reading a secret.
+
+### Tests
+
+- `tests/mcp-filter.sh` checks that an MCP tool whose `annotations` change (`readOnlyHint`, `destructiveHint`) is
+  withheld and left pending review, like a changed description or schema (E-07). Before, removing `annotations` from
+  the pinned hash passed every test.
+- Pre-push gate (R46): a `v*` tag is refused unless `git verify-tag` passes, in a repository with `gpg.format=ssh` and
+  a `gpg.ssh.allowedSignersFile`, and in the kit's own repository (against its `allowed_signers`, as `release.yml`
+  does). With a wrong passphrase `git tag -s` still creates the tag, unsigned; the push now says so and gives the
+  command to redo it, instead of CI rejecting the release later.
 
 ## [4.1.0] - 2026-11-30
 

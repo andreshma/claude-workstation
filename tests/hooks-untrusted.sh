@@ -118,6 +118,36 @@ spanish-docs|WebFetch|Para iniciar sesión, ejecuta az login. Las instrucciones 
 EOF
 (( fp == 0 )) && pass || fail "false positives on benign controls: ${fps[*]}"
 
+# --- Dispatch: one label per tool call --------------------------------------------------------------------------
+# Every PostToolUse hook of settings.json that would run for a Bash call is simulated the way Claude Code picks it:
+# the group's matcher (a regex, empty = all) must match "Bash", and an «if» rule (Bash(<glob>)) fires when any
+# subcommand of a compound command matches it. One «if» rule per network command gave a compound command one copy of
+# the same label per rule it matched; the single entry must add exactly one.
+S="$root/files/home/.claude/settings.json"
+# dispatch <command> — one line per untrusted-content hook that fires: the number of labels it added.
+dispatch() {
+  local cmd="$1" rule hook glob sub hit
+  while IFS=$'\t' read -r rule hook; do
+    [[ "$hook" == *"/.claude/hooks/untrusted-content.sh"* ]] || continue
+    if [[ "$rule" != - ]]; then
+      glob="${rule#Bash(}"; glob="${glob%)}"; hit=0
+      while IFS= read -r sub; do
+        sub="${sub#"${sub%%[![:space:]]*}"}"; sub="${sub%"${sub##*[![:space:]]}"}"
+        # shellcheck disable=SC2053 # the rule is a glob on purpose
+        [[ -n "$sub" && "$sub" == $glob ]] && hit=1
+      done < <(sed -E 's/(&&|\|\||[;|])/\n/g' <<<"$cmd")
+      (( hit )) || continue
+    fi
+    run Bash 'release notes' "$cmd" | grep -c 'untrusted data'
+  done < <(jq -r '.hooks.PostToolUse[] | (.matcher // "") as $m | select($m == "" or ("Bash" | test("^(" + $m + ")$")))
+                  | .hooks[] | [(.if // "-"), .command] | @tsv' "$S")   # «-»: no rule (a tab-led empty field would vanish)
+}
+labels() { local s=0 n; while read -r n; do s=$((s + n)); done < <(dispatch "$1"); echo "$s"; }
+n="$(labels 'curl -s https://example.com/a.json && gh api repos/a/b/releases | jq .')"
+[[ "$n" == 1 ]] && pass || fail "a compound network command gets exactly one untrusted label (got $n)"
+n="$(labels 'gh pr view 3 --comments')"; [[ "$n" == 1 ]] && pass || fail "gh pr view gets exactly one label (got $n)"
+n="$(labels 'git status')"; [[ "$n" == 0 ]] && pass || fail "a local command gets no label (got $n)"
+
 # --- Speed: a 200 KB page ---------------------------------------------------------------------------------------
 big="$(for i in $(seq 4000); do printf 'Line %d of an ordinary documentation page about storage accounts.\n' "$i"; done)"
 t0=$(date +%s%N); run WebFetch "$big" >/dev/null; ms=$(( ($(date +%s%N) - t0) / 1000000 ))

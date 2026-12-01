@@ -12,12 +12,16 @@
 #   · base64 blocks over 2 KB (a hidden payload)
 #   · chat-template tokens (<|im_start|>, [INST], <<SYS>>)
 # Observing only: it never blocks, exits 0 on any error (missing jq, bad input), and settings.json gives it 5 s.
-# Registered for WebFetch|WebSearch|mcp__.* and, through «if» rules, for Bash commands that read the network (curl,
-# wget, gh api, gh issue/pr/run/release view, gh pr diff, gh search); the first argument names the rule (unused).
+# Registered for WebFetch|WebSearch|mcp__.* and once for Bash: the hook itself picks the commands that read the network
+# (curl, wget, gh api, gh issue/pr/run/release view, gh pr diff, gh search) and stays silent for the rest. One entry,
+# not one «if» rule per command: a compound command matched several rules and got the same label once per rule.
 # Usage: PostToolUse hook (hook JSON on stdin; JSON with additionalContext on stdout). Tests: bash tests/hooks-untrusted.sh
 set -uo pipefail
 export LC_ALL=C.UTF-8
 input="$(cat)"
+# It runs after every Bash call: without any of these words anywhere in the input there is nothing to label (the cases
+# below need one of them), so most local commands end here without starting jq.
+[[ "$input" =~ (curl|wget|gh|WebFetch|WebSearch|mcp__) ]] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 {
   IFS= read -r tool; IFS= read -r cmd; IFS= read -r url; IFS= read -r query
@@ -32,7 +36,7 @@ case "$tool" in
   WebSearch) src="the web search for «${query:0:80}»" ;;
   mcp__*)    s="${tool#mcp__}"; src="the MCP server ${s%%__*}" ;;
   Bash)
-    # Only commands that bring text from the network (the «if» rules are best effort: checked again here).
+    # Only commands that bring text from the network; any other Bash call gets no label.
     grep -Eq '(^|[^[:alnum:]_.-])(curl|wget|gh[[:space:]]+(api|search|(issue|pr|run|release)[[:space:]]+view|pr[[:space:]]+diff))([[:space:]]|$)' <<<"$cmd" || exit 0
     src="the network command «${cmd:0:80}»" ;;
   *) exit 0 ;;

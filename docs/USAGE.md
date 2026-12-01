@@ -286,6 +286,7 @@ when a tab or pane is created, closed or renamed, and each restored tab resumes 
 | Add a folder as a pane of the current tab | `tp <folder>` |
 | Open with a pane layout (Claude + tests + git) | Menu → "Open a folder with a template (Claude + tests + git)". Templates: `node-api`, `dotnet`, `python`, `terraform`, `qa` |
 | Get back to a project you work on | `Ctrl+b f` or `Alt+s` (the finder on its work view): one row per project with its state, branch, CI and age. Enter goes to its tab or opens it and continues its conversation; `Alt+Enter` lists its actions (tests, lazygit, PR checks, another profile…) |
+| See only what you worked on lately | `Alt+r`: the work view of the last 24 hours, outside the menu. `Alt+d` in the finder widens it to 7 days, then 30, then back to 24 hours; Enter goes back to the project or resumes it |
 | Open a favorite folder | `Ctrl+b F` (the finder on its favorites view). Enter goes to the tab or opens the folder with Claude in its group; `Ctrl+X` removes it from the list |
 | Resume a recent conversation of any project | `Ctrl+b j` (the finder on its recent view). Enter goes to its tab, or opens one in its group and resumes that conversation |
 | Bring many recent conversations that have no tab, in one go | Menu → "Tabs and session" → "Bring many conversations at once…" (`tmux-bring`) |
@@ -316,6 +317,7 @@ Favorites belong to the folder, not to the tab: `Ctrl+b *` adds or removes the c
 | `Alt+←` / `Alt+→` | Previous / next tab |
 | `Alt+0` | Last used tab |
 | `Alt+s` | Finder: work (projects), tabs, active, favorites, recent |
+| `Alt+r` | Finder: recent work, the projects you touched in the last 24 h (`Alt+d`: 7 d, 30 d) |
 | `Alt+Shift+←` / `Alt+Shift+→` | Move the tab left / right |
 | `Alt+↑` / `Alt+↓` | Previous / next group |
 | Click on `≡ menu` in the bar | Open the menu |
@@ -686,6 +688,7 @@ last answer, redacted. You can answer a tab from the list without going to it.
 | `Ctrl+R` | Refresh |
 | `Ctrl+X` | Favorites view: remove the folder from the favorites |
 | `Ctrl+Y` | Recent view: copy the command that resumes the conversation |
+| `Alt+D` | Recent work: the work view of the last 24 h, then 7 d, then 30 d, then 24 h again. The prompt, the header and (tmux 3.6 and later) the popup title show the window |
 
 "Open here" shows the tab through a temporary tmux session linked to the tab's group, removed when you leave. While
 it is open, the tab takes the size of the finder window.
@@ -694,7 +697,9 @@ it is open, the tab takes the size of the finder window.
 
 One row per project: a git repository (its worktrees, such as `<repo>.wt/<branch>`, are grouped under it) or a folder
 that is no repository. It gathers the open tabs, the Claude conversations of the last 14 days (`tmux-find
---work-days N`), your favorites and the projects with a pinned profile (`ws-profile project`). The ones waiting for
+--work-days N`), your favorites and the projects with a pinned profile (`ws-profile project`). **Recent work** (`Alt+r`,
+`tmux-find --within 24h|7d|30d`) keeps only the projects with activity inside that window: a tab's output or Claude
+state, a conversation, or, for a favorite or a pin, its last checkout. The ones waiting for
 you come first (✋ ❓ 👉 ✖), then the ones running (🧠 🔧 📦 ⏳), then the most recently touched. The columns keep
 their width between refreshes:
 
@@ -827,7 +832,7 @@ ws-profile status                                 # each profile's Claude organi
 
 | Task | Command | Menu |
 |---|---|---|
-| Create a profile and log in | `ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE] [--memory off\|on\|wing:W] [--label TEXT] [--colour C] [--claude-dir work\|personal]` | Profile › New profile… (`N`) |
+| Create a profile and log in | `ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE] [--memory off\|on\|wing:W] [--label TEXT] [--colour C] [--claude-dir work\|personal] [--git-ado az] [--claude-md shared\|overlay\|none]` | Profile › New profile… (`N`) |
 | Log in again to one tool | `ws-profile login NAME [claude\|azure\|gh\|kube\|aws]` | Profile › Log in to Claude (`L`) |
 | Switch this tab | `ws-profile tab NAME [PANE]` | Profile › the profile's line |
 | Profile for new tabs | `ws-profile use NAME` | Profile › New tabs use (`u`) |
@@ -881,6 +886,28 @@ Rules:
   [console credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html).
 - After `ws-profile new`, check that each login landed where it should: `ws-profile status` shows the Claude
   organisation and the default subscription; in the tab, `/mcp` and an Azure MCP read show the tenant.
+- Checks at use time ([ADR 0037](adr/0037-per-tab-isolation-at-use-time.md)):
+  - **Pins hold after a `cd`.** In a project pinned to another profile, `claude`, `az`, `gh` and `aws` refuse and
+    say how to get the pinned profile, and the prompt warns once. `command az …` runs the real one anyway.
+  - **git per profile.** A custom profile's tabs clear your git credential helpers (Git Credential Manager is one
+    store for every profile) and use only `gh auth git-credential`. Add Azure DevOps through the profile's az login
+    with `--git-ado az`. gh logins stay in the profile's folder (`--insecure-storage`).
+  - **The organisation is recorded.** The first Claude login of a custom profile saves `claude_org`; a later login to
+    another organisation, a tab switch to it and `ws-audit` say so.
+  - **Its own CLAUDE.md.** `--claude-md overlay` gives the profile `~/.config/ws-profiles/NAME/CLAUDE.md` (your
+    standards only, until you edit it), because the shared one may name other clients; `--claude-md none` gives it
+    none. You can change `claude_md=` in `profile.conf`, then run `ws-profile setup NAME`.
+  - **Its own SSO session name.** `ws-profile new` picks a random `aws_sso_session` (`ws-NAME-xxxxxxxx`), and the
+    AWS login asks you to use it.
+  - **No Anthropic telemetry from client tabs.** They set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: no usage
+    metrics, error reports, `/feedback` or auto-update there. Your OTel export keeps working.
+  - **Unix sockets.** Install the sandbox's seccomp helper with `ws-tools install sandbox-seccomp`, then check it
+    with `ws-sandbox-probe`. Without it, a sandboxed command can reach the tmux server and WSL interop.
+  - **AKS.** Convert a profile's kubeconfig with `kubelogin convert-kubeconfig -l azurecli`, so its token comes from
+    the profile's az login and not from kubelogin's cache, which every profile shares (`~/.kube/cache`). In a custom
+    profile's tab, Claude cannot run `kubectl config set-*`.
+  - **Accepted risk B-08.** `personal` (a consumer account) still shares work's conversations and memory (owner
+    decision D5). Keep it out of client repositories.
 
 ## 11. Protection levels
 
@@ -915,6 +942,18 @@ The rules are in `~/.config/claude-levels/network.json`; they reach Claude with 
 settings cannot lift them. `strictAllowlist` needs Claude Code 2.1.219 or later (`ws-audit` checks). Every start also
 carries `WS_LEVEL=<level>`, which the MCP filter uses. New tabs start at `normal` unless you choose `full` in Menu →
 Settings (`tmux-level default full`).
+
+**Extra settings for every level (a plugin's sandbox profile).** A plugin that needs more sandbox restrictions for its
+runs can drop a JSON file in `~/.config/claude-levels/extra/` (yours, mode 0600; the kit ships none). `tmux-level`
+merges every `*.json` there into the profile of each level, full included, the next time a tab starts or changes
+level. It can only tighten: `sandbox.filesystem.denyRead`, `sandbox.network.deniedDomains` and `permissions.deny` are
+appended and `sandbox.enabled: true` is kept; any other key is ignored, and a file that is not JSON or that others can
+write is skipped, each with a warning in the audit log. `ws-audit` lists the active files. Claude cannot write that
+folder.
+
+```json
+{"sandbox": {"filesystem": {"denyRead": ["~/work/confidential"]}, "network": {"deniedDomains": ["smtp.example.com"]}}}
+```
 
 In every level, including `bare` and solo mode, the floor stays on: the `deny` rules (credential files, printing
 secrets, bypassing the git gate, the agent's own configuration), `disableBypassPermissionsMode` and the `guard.sh`
@@ -1126,8 +1165,8 @@ ws-telegram notify approvals   # default: only what needs you at once, the rest 
 ws-telegram notify digest|all|off   # only digests · everything at once · only security alerts
 ws-telegram digest 1h      # digest period: 30m | 1h (default) | 2h | 4h | off; «digest now» sends one now
 ws-telegram quiet 22:00-07:00  # quiet hours (24 h, may cross midnight) · quiet off
-ws-telegram text on        # free-text replies, protected by a 4–6 digit PIN (off by default)
-ws-telegram text pin       # sets or changes the PIN (also needed to approve risky dialogs from the phone)
+ws-telegram text on        # free-text replies, protected by your 6-digit PIN (off by default)
+ws-telegram text pin       # sets or changes the PIN: 6 digits (also needed to approve risky dialogs from the phone)
 ws-telegram approve risky  # default: the PIN only for risky approvals · approve pin: for every approval
 ws-telegram forget         # deletes token, chat and state
 ```
@@ -1155,15 +1194,20 @@ minutes.
 | From the phone | How |
 |---|---|
 | Answer a permission or question dialog | Tap one of the buttons (the dialog's options, or "⎋ Cancel"). Codes are single-use and expire in 10 minutes. Approving a risky dialog (an MCP tool, an ask rule, a command that runs outside the sandbox; marked 🔐) asks for your PIN, and the key is sent only if the same dialog is still on screen. "Don't ask again" and other persistent allows are never offered |
-| Send the PIN (🔐) | Send only the digits (`1234`, or `pin 1234`). With one PIN request pending, any way works: a Reply to the 🔐 message, a Reply to the dialog's notification, or a new message. With several pending, Reply to the 🔐 message you mean (the bot says so). The message is deleted at once; the 🔐 message then shows the outcome. 5 minutes, single use; 3 wrong PINs in 1 h cancel every request |
-| Reply with text to an open question | Reply to the notification starting with your PIN, then a space and the answer (`1234 use the opaque cursor`). Requires `ws-telegram text on` |
-| Run a command Claude proposed | Tap "▶ Run" under the command, then send your PIN. Only read-only commands of an allow list (`git status`, `git log`, `ls`, `kubectl get`, `az account show`…, without shell syntax or `.exe`) get the button; everything else arrives as text only, to be run at the PC |
+| Send the PIN (🔐) | Send only the digits (`123456`, or `pin 123456`). With one PIN request pending, any way works: a Reply to the 🔐 message, a Reply to the dialog's notification, or a new message. With several pending, Reply to the 🔐 message you mean (the bot says so). The message is deleted at once; the 🔐 message then shows the outcome. 5 minutes, single use; 3 wrong PINs in 1 h cancel every request, and **5 wrong PINs in 24 h turn Telegram off** until you run `ws-telegram on` on the PC (a right PIN in between does not reset the count; ADR 0040) |
+| Reply with text to an open question | Reply to the notification starting with your PIN, then a space and the answer (`123456 use the opaque cursor`). Requires `ws-telegram text on`. Accepted for 10 minutes, and only if the tab is the same one, Claude still runs in it and is not working again; otherwise nothing is pasted and the bot says why |
+| Run a command Claude proposed | Tap "▶ Run" under the command, then send your PIN. Only read-only commands of an allow list (`git status`, `git log`, `ls`, `kubectl get`, `az account show`…, without shell syntax, control characters or `.exe`) get the button; `cat`, `head` and `tail` only for files inside the tab's folder; never `ps`, `tree`, credential files (`.env`, keys, `*.tfstate`…), Kubernetes secrets, `git diff --ext-diff`/`--textconv` or `tail -f`. Everything else arrives as text only, to be run at the PC |
 | Stop a tab that an anomaly alert names | Tap "⛔ Stop this tab" (runs `ws-stop-all --pane` for it) |
 | Anything else | The bot always answers why it did nothing and what to do (`/help` lists the formats) |
 
 While the emergency stop is on, buttons, ▶ Run, PINs and text replies do nothing. Without a PIN set, risky approvals
 from the phone are refused and the answer says why. Other switches in `~/.config/ws-telegram/settings`: `anomaly`,
 `anomaly_n`, `anomaly_min`, `prompts`, `prompts_rate`, `context_pct`, `limit_pct`, `dedup_hours`, `remind_min`.
+
+**Client tabs (ADR 0040).** In a tab with a custom profile (anything but `work` and `personal`, see
+[Accounts and profiles](#10-accounts-and-profiles)), Telegram gets only the tab's name and the kind of tool
+("🔒 Approval needed: Bash", "an MCP tool"): no screen text, no answer, no proposed command, and the buttons say only
+"Yes" or "No". Approving works as in other tabs, with the PIN for risky dialogs. Work and personal tabs are unchanged.
 
 See the [threat model](THREAT_MODEL.md#telegram-remote-control) for what this channel does and does not protect.
 
@@ -1602,7 +1646,7 @@ The other `WS_*` variables follow the same pattern: the Spanish word became its 
 | A command prints "was renamed to …" or is not found after upgrading to 3.0 | Use the new name and the new subcommand or option: [Upgrading from 2.x names](#18-upgrading-from-2x-names) |
 | Prompts typed in Spanish are no longer routed or detected | `ws-lang es` ([Language](#15-language)) |
 | `export.sh` refuses because of "possible secrets" | Move the secret to a vault; a detection pattern goes in `secrets-allow.txt` after review |
-| The gate blocks a commit | Fix what is marked; per repository, from your own shell: `git config ws.gate.skip …` (`lint,size,osv,checkov,tflint,clippy,msg,yaml`; `yaml` skips only yamllint, for a repository whose YAML is a dialect its own CI validates) |
+| The gate blocks a commit | Fix what is marked; per repository, from your own shell: `git config ws.gate.skip …` (`lint,size,osv,checkov,tflint,msg,yaml`; `yaml` skips only yamllint, for a repository whose YAML is a dialect its own CI validates) |
 | Claude reports a read-only file system | That is the sandbox; run the command yourself or add a justified exclusion |
 | Open tabs do not send OpenTelemetry data | Export starts when Claude starts: restart the tab (`tmux-claude-restart --all`) |
 | WSL is damaged | New Ubuntu → `install.sh` → `ws-restore-lite --restore` → logins |

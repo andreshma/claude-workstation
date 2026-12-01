@@ -146,7 +146,8 @@
       "Bash(git commit --no-verify*)",
       "Bash(git push * --no-verify*)",
       "Bash(git push --no-verify*)",
-      "Bash(git config *core.hooksPath*)",
+      "Bash(git config *core.hooksPath *)",
+      "Bash(git config *unset*core.hooksPath*)",
       "Bash(git -c core.hooksPath*)",
       "Bash(git config *ws.gate*)",
       "Read(~/.ssh/**)",
@@ -201,6 +202,8 @@
       "Edit(~/.local/state/ws-gate/**)",
       "Edit(/@WINHOME@/ws-telemetry/audit-anchors.txt)",
       "Edit(~/.config/ws-kit/**)",
+      "Edit(~/.config/ws-gate/**)",
+      "Edit(~/.config/ws-audit/**)",
       "Edit(~/.local/share/ws-kit/**)",
       "Edit(~/.local/lib/ws-npm/**)",
       "Edit(~/.config/agent-browser/**)",
@@ -228,7 +231,12 @@
       "Bash(docker volume rm*)",
       "Bash(git add --all*)",
       "Bash(git add -A*)",
-      "Bash(git add .*)",
+      "Bash(git add .)",
+      "Bash(git add . *)",
+      "Bash(git add ./)",
+      "Bash(git add ./ *)",
+      "Bash(git add :/)",
+      "Bash(git add :/ *)",
       "Bash(helm install*)",
       "Bash(helm rollback*)",
       "Bash(helm uninstall*)",
@@ -318,7 +326,25 @@
       "mcp__mempalace__*hook_settings*",
       "Bash(mempalace.exe *)",
       "Bash(mempalace *)",
-      "Bash(*.exe*)",
+      "Bash(*.exe)",
+      "Bash(*.exe *)",
+      "Bash(*.exe\"*)",
+      "Bash(*.exe'*)",
+      "Bash(npm publish*)",
+      "Bash(npm * publish*)",
+      "Bash(pnpm publish*)",
+      "Bash(yarn publish*)",
+      "Bash(yarn npm publish*)",
+      "Bash(cargo publish*)",
+      "Bash(cargo * publish*)",
+      "Bash(dotnet nuget push*)",
+      "Bash(nuget push*)",
+      "Bash(twine upload*)",
+      "Bash(python -m twine upload*)",
+      "Bash(python3 -m twine upload*)",
+      "Bash(poetry publish*)",
+      "Bash(uv publish*)",
+      "Bash(gem push*)",
       "Bash(ws-kit-update*--allow-unsigned*)",
       "Bash(ws-telegram approve*)",
       "Bash(ws-telegram run no-pin*)",
@@ -424,56 +450,7 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(curl *)",
-            "command": "~/.claude/hooks/untrusted-content.sh curl",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(wget *)",
-            "command": "~/.claude/hooks/untrusted-content.sh wget",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh api *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-api",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh issue view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-issue-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh pr view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-pr-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh pr diff *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-pr-diff",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh run view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-run-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh release view *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-release-view",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "if": "Bash(gh search *)",
-            "command": "~/.claude/hooks/untrusted-content.sh gh-search",
+            "command": "~/.claude/hooks/untrusted-content.sh",
             "timeout": 5
           }
         ]

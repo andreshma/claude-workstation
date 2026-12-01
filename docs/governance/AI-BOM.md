@@ -66,7 +66,7 @@ conversation: prompts, files read, tool output and the instruction files.
 | `claude-fable-5-2` | Default session model; `architect` subagent; routing level `fable` | Conversation | Medium (WS-AI-022) |
 | `claude-opus-5-5` | First fallback, effort `high`; `debugger` subagent; routing level `opus` | Conversation | Medium (WS-AI-022) |
 | `claude-sonnet-5-5` | Second fallback; `sql-quick` subagent; routing level `sonnet` | Conversation | Medium (WS-AI-022) |
-| `claude-haiku-5-5` | `explorer` subagent; routing level `haiku`; `ws-audit --ai` escape tests; copilot API default (`ai-shell.sh`); `ws-copilot test` | Fixed test prompts; the command line, redacted by `_ai_redact` | Low |
+| `claude-haiku-5-5` | `explorer` subagent; routing level `haiku`; `ws-audit --ai` escape tests; copilot API default (`ai-shell.sh`); `ws-copilot test` | Fixed test prompts; the command line, redacted by `ws-redact` | Low |
 | `sonnet` (alias, resolved by Claude Code) | `ws-learn` fact and command proposals; `ws-memory` approved saves and reviews; `ws-handoff` summaries | Recent sessions and diary through MemPalace read tools; the approved facts; a redacted handoff of the tab | Medium (WS-AI-017) |
 | `opus` (alias) | `tmux-swarm` task split; `two` (open a tab with Opus, `functions.sh`) | Up to 400 file names of the repository and the goal; a full session | Low |
 | `haiku` (alias) | `tmux-ask` default (`WS_ASK_MODEL`); copilot fallback through `claude -p` (`AI_SHELL_MODEL`) | The question, plus 60 redacted pane lines with `+p`; the command line | Low |
@@ -83,9 +83,9 @@ inherits the session's tools minus `disallowedTools`.
 <!-- ai-bom:begin agents -->
 | Agent | Model | Effort | Tool limits |
 |---|---|---|---|
-| `architect` | `claude-fable-5-2` | high | `disallowedTools: Edit, Write, NotebookEdit` |
+| `architect` | `claude-fable-5-2` | high | `tools: Read, Grep, Glob, Bash, WebFetch, WebSearch, Write`; `disallowedTools: Edit, NotebookEdit, mcp__*` |
 | `debugger` | `claude-opus-5-5` | medium | `disallowedTools: WebFetch, WebSearch` |
-| `explorer` | `claude-haiku-5-5` | low | `disallowedTools: Edit, Write, NotebookEdit` |
+| `explorer` | `claude-haiku-5-5` | low | `tools: Read, Grep, Glob, Bash`; `disallowedTools: Edit, Write, NotebookEdit, mcp__*` |
 | `sql-quick` | `claude-sonnet-5-5` | low | `tools: Read, Grep, Glob, Edit, Write, Bash` |
 <!-- ai-bom:end agents -->
 
@@ -153,7 +153,7 @@ NIST-600-1:Value Chain and Component Integration, CIS-v8:2.1, CAF:secure.protect
 ## Agent tools
 
 npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent-browser`,
-`ws-tools install chrome-devtools-mcp`, and `install.sh` for the MCP servers).
+`ws-tools install chrome-devtools-mcp`, `ws-tools install sandbox-seccomp`, and `install.sh` for the MCP servers).
 
 <!-- ai-bom:begin tools -->
 | Package folder | Package and version | Lock | Used as |
@@ -161,6 +161,7 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 | `agent-browser` | `agent-browser@0.44.0` | `files/home/.local/lib/ws-npm/agent-browser/package-lock.json` | CLI tool |
 | `azure-mcp` | `@azure/mcp@4.0.0-beta.9` | `files/home/.local/lib/ws-npm/azure-mcp/package-lock.json` | MCP server `azure` |
 | `chrome-devtools-mcp` | `chrome-devtools-mcp@1.14.0` | `files/home/.local/lib/ws-npm/chrome-devtools-mcp/package-lock.json` | MCP server `chrome-devtools` |
+| `sandbox-runtime` | `@anthropic-ai/sandbox-runtime@0.0.83` | `files/home/.local/lib/ws-npm/sandbox-runtime/package-lock.json` | CLI tool |
 <!-- ai-bom:end tools -->
 
 | Package folder | Upstream | Data | Risk |
@@ -168,6 +169,7 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 | `agent-browser` | Vercel Labs (Apache-2.0) | Pages opened by the agent through the kit's wrapper `~/.local/bin/agent-browser`: localhost-only domain allow list plus `allowed-domains.local.txt`, eval, download and upload denied, output wrapped as untrusted and capped. No usage telemetry found in 0.44.0; it checks for outdated Chrome. These are defaults, not a boundary: the binary can be called directly | Medium (WS-AI-011) |
 | `azure-mcp` | Microsoft | The `azure` MCP server above | High (WS-AI-009) |
 | `chrome-devtools-mcp` | Google | The `chrome-devtools` MCP server above (opt-in) | Medium (WS-AI-011) |
+| `sandbox-runtime` | Anthropic (Apache-2.0) | None: only its `apply-seccomp` helper is used, which Claude Code runs around each sandboxed command to refuse Unix sockets (tmux, WSL interop); `ws-tools install sandbox-seccomp` links it where Claude Code looks and `ws-sandbox-probe` proves it blocks AF_UNIX (B-10, ADR 0037) | Low |
 
 Maps to: WS-GOV-002, WS-AI-009 (OWASP-ASI:ASI04, CIS-v8:2.1, NIST-600-1:Value Chain and Component Integration).
 
@@ -193,7 +195,7 @@ pipeline order is in [architecture.md](../architecture.md).
 | `read-convert.sh` | PreToolUse (`Read`) | 180 |
 | `read-screen.sh` | PreToolUse (`Read`) | 10 |
 | `tmux-state.sh` | Notification; PostToolUse; PostToolUseFailure; PreCompact; PreToolUse; SessionEnd; SessionStart; Stop; StopFailure; SubagentStart; SubagentStop; UserPromptSubmit | - |
-| `untrusted-content.sh` | PostToolUse (`^(WebFetch\|WebSearch\|mcp__.*)$`); PostToolUse (`Bash`) if the command starts with `curl`, `wget`, `gh api`, `gh issue view`, `gh pr view`, `gh pr diff`, `gh run view`, `gh release view`, `gh search` | 5 |
+| `untrusted-content.sh` | PostToolUse (`^(WebFetch\|WebSearch\|mcp__.*)$`); PostToolUse (`Bash`) | 5 |
 | `win-notify.sh` | Notification; Stop; UserPromptSubmit | - |
 | `ws-cache` → `pwsh.exe` → `mempalace-health.ps1` | SessionStart | 25 |
 | `ws-cache` → `pwsh.exe` → `start-recall.ps1` | SessionStart | 10 |
@@ -256,6 +258,9 @@ example zero data retention on an Enterprise plan) may differ, and the owner con
 | Service | Used by | Endpoint (source) | Data sent | Credential | Retention, terms | Risk |
 |---|---|---|---|---|---|---|
 | Anthropic, Claude Code | Every session, subagents, `claude -p` in scripts | Managed by Claude Code | The conversation | Claude login per account (`~/.claude/.credentials.json`, denied to agents) | Team, Enterprise and API: 30 days, no training on the data ([Commercial Terms](https://www.anthropic.com/legal/commercial-terms)); Free, Pro and Max: 30 days, or 5 years with model improvement on ([Consumer Terms](https://www.anthropic.com/legal/consumer-terms)); `/feedback` transcripts 5 years; locally, transcripts per `cleanupPeriodDays` ([data usage](https://code.claude.com/docs/en/data-usage)) | Medium (WS-AI-022) |
+| Anthropic, Claude Code telemetry (usage metrics) | Claude Code itself, in every tab | Managed by Claude Code (Anthropic and third-party logging) | Latency, reliability and usage metrics; never code, prompts or file paths | The tab's Claude login | On in work and personal tabs; **off in custom-profile (client) tabs** (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, owner decision D18, ADR 0037). Your own OTel export to `ws-otel` is a separate path and stays on ([data usage](https://code.claude.com/docs/en/data-usage#telemetry-services)) | Low |
+| Anthropic, Claude Code error reporting | Claude Code itself, in every tab | Managed by Claude Code (a third-party error tracker) | Claude Code's own error messages and stack traces, with secrets, paths and emails redacted | The tab's Claude login | On for Pro, Max and Ultra sign-ins (v2.1.198+) in work and personal tabs; **off in custom-profile tabs** (D18) ([data usage](https://code.claude.com/docs/en/data-usage#telemetry-services)) | Low |
+| Anthropic, Claude Code `/feedback` (also `/bug`, `/share`, Claude-drafted feedback) | Only when you send one | Managed by Claude Code (Google Cloud Storage; optionally a public GitHub issue) | A copy of the conversation, code included | The tab's Claude login | Transcripts kept **5 years**. Available in work and personal tabs; **off in custom-profile tabs** (D18), so a client's code never leaves through it ([data usage](https://code.claude.com/docs/en/data-usage#feedback-using-the-feedback-command)) | Medium |
 | Anthropic API, `ant` CLI 2.10.0 (`ws-copilot`, SHA-256 verified) | Terminal copilot | Managed by `ant` | The command line, redacted | Console login in `~/.config/anthropic-copilot` (denied to agents) | API: 30 days, no training ([Commercial Terms](https://www.anthropic.com/legal/commercial-terms), [Privacy Center](https://privacy.anthropic.com/)) | Low |
 | Telegram Bot API | `ws-telegram` | `api.telegram.org` (`ws-telegram`) | Redacted notifications, command output, summaries | `ws/telegram-bot-token`, PIN `ws/telegram-pin` | Cloud chats, bot chats included, are kept on Telegram's servers «for as long as it is necessary» (no period), until deleted; an account inactive for 18 months is deleted ([Privacy Policy](https://telegram.org/privacy), §3.3.1, §4.3, §10.4, last changed 2026-08-21); the bot's side is the kit, which keeps no message text ([THREAT_MODEL.md](../THREAT_MODEL.md#telegram-remote-control)) | Medium (WS-AI-007) |
 | Microsoft Learn MCP | `microsoft-learn` | `learn.microsoft.com/api/mcp` (`mcp-servers.json`) | Agent queries | None | Public documentation, no authentication; use is under the [Microsoft Learn Terms of Use](https://learn.microsoft.com/en-us/legal/termsofuse) ([overview](https://learn.microsoft.com/en-us/training/support/mcp)); no retention period for queries is published | Low |

@@ -37,22 +37,22 @@ controls:
   - OWASP-RTM:4.3.3
   status: implemented
   evidence:
-  - 'files/home/.claude/hooks/untrusted-content.sh:30-39 (source named per tool: web host, search query, MCP server,
+  - 'files/home/.claude/hooks/untrusted-content.sh:34-43 (source named per tool: web host, search query, MCP server,
     network command)'
-  - 'files/home/.claude/hooks/untrusted-content.sh:41-68 (markers: instruction phrases in English and Spanish,
+  - 'files/home/.claude/hooks/untrusted-content.sh:45-72 (markers: instruction phrases in English and Spanish,
     chat-template tokens, Unicode tag, bidirectional and zero-width characters, base64 blocks over 2 KB)'
-  - files/home/.claude/hooks/untrusted-content.sh:70-76 (additionalContext label; on a hit, a warning and an audit
+  - files/home/.claude/hooks/untrusted-content.sh:74-80 (additionalContext label; on a hit, a warning and an audit
     injection-suspect line)
-  - files/home/.claude/settings.json:403-471 (PostToolUse on WebFetch, WebSearch and mcp__.*; Bash only through if rules
-    for curl, wget and gh)
+  - files/home/.claude/settings.json:392-411 (PostToolUse on WebFetch, WebSearch and mcp__.*, and one entry for Bash,
+    where the hook labels curl, wget and the gh commands that read the network, once per call)
   - files/home/.claude/hooks/read-convert.sh:22-23 (converted documents are announced as 'document data, not
     instructions')
-  - files/home/.local/bin/ws-telegram:362 (remote replies are prefixed '[Reply from Telegram]')
+  - files/home/.local/bin/ws-telegram:438 (remote replies are prefixed '[Reply from Telegram]')
   check:
   - bash tests/hooks-untrusted.sh
   gap: 'Screening is heuristic: plain-language social engineering with no marker (measured: 2 of 20 real samples) is labelled
-    untrusted but not flagged; Bash output is labelled only for the network commands in the if rules, and files the agent
-    reads are not labelled.'
+    untrusted but not flagged; Bash output is labelled only for the network commands the hook recognises, and files the
+    agent reads are not labelled.'
   risk: 'high: likelihood high (the agent reads web pages, issues, READMEs and two remote MCP servers daily); impact high
     (a hijacked agent acts with the user''s tools).'
   remediation: Extend the phrase list from incidents; consider labelling Read results of files outside the working directory.
@@ -85,8 +85,8 @@ controls:
   - files/home/.local/bin/tmux-level:107-138 (full keeps permissions and hooks; bare keeps deny,
     disableBypassPermissionsMode and hooks; solo is generated from the solo profile with normal's exclusions as ask rules, ADR-022)
   - files/home/.claude/settings.json:325 (bypassPermissions mode disabled at every level)
-  - 'files/home/.claude/settings.json:512-522 (guard hook with onFailure block: a missing or crashing guard blocks)'
-  - 'files/home/.claude/settings.json:555-584,904-912 (the runtime gate and the MCP pin gate also fail closed: onFailure
+  - 'files/home/.claude/settings.json:463-473 (guard hook with onFailure block: a missing or crashing guard blocks)'
+  - 'files/home/.claude/settings.json:506-535,855-863 (the runtime gate and the MCP pin gate also fail closed: onFailure
     block on PreToolUse and UserPromptSubmit)'
   - 'files/home/.local/bin/tmux-level:110-121 (every generated profile, each level, solo, agent identities and swarms, carries
     disableAllHooks false: --settings outranks a repository that sets it true)'
@@ -132,7 +132,7 @@ controls:
   - OWASP-AITM:T3
   status: implemented
   evidence:
-  - 'files/home/.claude/settings.json:987-1062 (the user settings carry the sandbox with no excludedCommands: a
+  - 'files/home/.claude/settings.json:938-1013 (the user settings carry the sandbox with no excludedCommands: a
     hand-typed claude runs strict)'
   - files/home/.config/claude-levels/normal-adds.json:1-38 (the commands the normal level excludes from the sandbox, and
     the sandbox on, admin-required and failing closed, so a repository cannot turn it off or exclude more)
@@ -184,24 +184,32 @@ controls:
     --with-network-tools and --unsandboxed as audited exceptions; expiry; worktree by default)
   - 'files/home/.config/claude-solo/settings.json:1-7 (sandbox enabled, autoAllowBashIfSandboxed,
     allowUnsandboxedCommands false: the unsandboxed retry is ignored)'
-  - 'files/home/.local/bin/tmux-level:131-147 (every solo variant from one generator: normal''s excluded commands become
+  - 'files/home/.local/bin/tmux-level:272-291 (every solo variant from one generator: normal''s excluded commands become
     ask rules; solo excludes nothing; solo-net brings them back, asking)'
+  - 'files/home/.local/bin/tmux-level:93-132 (ADR-038, A19: the read-only exclusions do not ask, az and gh ask by their
+    changing subcommands; normal and full get auto-allow inside the sandbox with asks for push and destructive commands)'
   - 'files/home/.local/bin/tmux-solo:44-55 (network tools: 1 h by default, 4 h at most, never with --unsandboxed)'
   - files/home/.local/bin/tmux-solo:60-67 (marks @csolo_until and @csolo_net; audit events solo-on, solo-network-tools,
     solo-unsandboxed)
-  - files/home/.local/bin/tmux-watch:15,69-75 (returns an expired solo tab to normal)
-  - files/home/.local/bin/ws-audit:527-544 (fails when solo.json excludes a command or solo-net.json excludes one
+  - files/home/.local/bin/tmux-watch:15-16,70-80 (returns an expired solo tab to normal, again every minute until the
+    restart works; the expiry is not cleared before)
+  - 'files/home/.claude/hooks/ws-runtime-gate.sh:25-48 (A10: after WS_SOLO_UNTIL, read from the tab''s level state, every
+    prompt and tool is held except /exit, even without tmux-watch)'
+  - files/home/.local/bin/ws-audit:609-632 (fails when solo.json excludes a command or solo-net.json excludes one
     without its ask rule)
-  - files/home/.local/bin/ws-telegram:610-618 (nothing is offered or run from Telegram in a solo or bare tab)
+  - files/home/.local/bin/ws-telegram:808-816 (nothing is offered or run from Telegram in a solo or bare tab)
   - docs/adr/0016-solo-mode-inside-the-sandbox.md
   - docs/adr/0022-solo-mode-without-excluded-commands.md
+  - docs/adr/0038-auto-allow-inside-the-sandbox-with-explicit-asks.md
   check:
   - bash tests/solo-sandbox.sh
+  - bash tests/level-permissions.sh
+  - bash tests/level-state.sh
   - 'live: ws-test'
   gap: 'Residual: WebFetch to the five documentation domains and MCP servers (the jailed ones with --net) keep their own
     egress in solo; --unsandboxed and --with-network-tools remain as audited, time-boxed exceptions; a repository''s
-    .claude settings can add excluded commands (reported by ws-audit, not blocked); the expiry needs tmux-watch
-    running.'
+    .claude settings can add excluded commands (reported by ws-audit, not blocked); after the expiry the session is
+    held, but returning the tab to normal still needs tmux-watch or the owner.'
   risk: 'medium: likelihood low (no credentialed network tool runs without a human in solo; an injection must get past
     the sandbox or an ask prompt); impact high (solo works unattended).'
   remediation: Keep the residual under the quarterly review; block repository-added excluded commands in solo if
@@ -234,9 +242,14 @@ controls:
   evidence:
   - 'files/home/.claude/settings.json:208-324 (ask list: aws, azd, terraform, kubectl, helm, docker, databases, PowerShell,
     cmd.exe, wsl.exe, every .exe, Azure, Microsoft 365 and MemPalace writes)'
+  - 'files/home/.claude/settings.json:310-324 (A9: publishing a package, npm, cargo, NuGet, PyPI, gem, asks at every level
+    but bare)'
+  - 'files/home/.local/bin/tmux-level:93-101 (ADR-038: with auto-allow inside the sandbox, push and the commands that
+    destroy local work still ask at normal and full)'
   - '''ws-test: the MCP tools that send, delete or touch secrets, and PowerShell, always ask for confirmation'''
   check:
   - jq -e '.permissions.ask | index("Bash(terraform apply*)") and index("mcp__azure__*delete*")' files/home/.claude/settings.json
+  - bash tests/level-permissions.sh
   - 'live: ws-test'
   gap: Rules are prefix and glob patterns; an equivalent command written differently can miss them (documented residual).
   risk: 'low: the residual is documented in docs/THREAT_MODEL.md and partly covered by the guard.'
@@ -262,11 +275,11 @@ controls:
   - 'files/home/.local/bin/ws-telemetry:1489-1521 (prompts_summary: approvals per hour, time to answer, answers under 2
     s, persistent and broad allow rules)'
   - files/home/.local/bin/ws-telemetry:1522-1536 (prompts_alerts)
-  - files/home/.local/bin/ws-telegram:1223-1229 (hourly approval-fatigue alert to the phone)
-  - 'files/home/.local/bin/ws-telegram:900-933 (notification policy, ADR 0026: by default only approvals, PIN requests,
+  - files/home/.local/bin/ws-telegram:1441-1446 (hourly approval-fatigue alert to the phone)
+  - 'files/home/.local/bin/ws-telegram:1114-1146 (notification policy, ADR 0026: by default only approvals, PIN requests,
     blocked tabs and security alerts interrupt; the rest goes to a digest; quiet hours)'
-  - files/home/.local/bin/ws-telegram:957-1006 (digest once per period, only on change)
-  - files/home/.local/bin/ws-telegram:1087-1097,1099-1234 (alerts deduplicated; one per threshold crossing)
+  - files/home/.local/bin/ws-telegram:1170-1221 (digest once per period, only on change)
+  - files/home/.local/bin/ws-telegram:1309-1314,1316-1452 (alerts deduplicated; one per threshold crossing)
   - files/home/.local/bin/ws-otel:11 (every permission decision and who made it is stored)
   - 'files/home/.config/ws-telemetry/dashboard.template.html:346 (the dashboard renders the prompts block: answered, approved,
     rejected, permanent grants, per hour, wait, share under 2 s, allow rules)'
@@ -297,16 +310,25 @@ controls:
   - OWASP-RTM:5.2.2
   status: implemented
   evidence:
-  - files/home/.local/bin/ws-telegram:573-577 (persistent-allow options recognised)
-  - 'files/home/.local/bin/ws-telegram:581-608 (dialog_risky: MCP tools, ask rules, excluded commands, block lists)'
-  - files/home/.local/bin/ws-telegram:845-852 (persistent allows never become buttons; risky approvals marked 🔐)
-  - files/home/.local/bin/ws-telegram:1345-1351 (a forged persistent press is refused; a risky approval asks for the PIN)
-  - 'files/home/.local/bin/ws-telegram:1367-1417 (ask_pin and approve_now: the screen is re-read after the PIN)'
-  - 'files/home/.local/bin/ws-telegram:236-293 (handle_pin, ADR 0026: a bare PIN for the live request only, deleted
+  - files/home/.local/bin/ws-telegram:771-775 (persistent-allow options recognised)
+  - 'files/home/.local/bin/ws-telegram:779-806 (dialog_risky: MCP tools, ask rules, excluded commands, block lists)'
+  - files/home/.local/bin/ws-telegram:1056-1064 (persistent allows never become buttons; risky approvals marked 🔐)
+  - files/home/.local/bin/ws-telegram:1563-1568 (a forged persistent press is refused; a risky approval asks for the PIN)
+  - 'files/home/.local/bin/ws-telegram:1585-1641 (ask_pin and approve_now: the screen is re-read after the PIN)'
+  - 'files/home/.local/bin/ws-telegram:540-585 (T1: a button code is bound to the whole redacted dialog, command, file
+    and diff included; a new dialog drops the tab''s earlier codes and approval PIN requests)'
+  - 'files/home/.local/bin/ws-telegram:295-353 (handle_pin, ADR 0026: a bare PIN for the live request only, deleted
     from the chat, 5 min, single use, three failures cancel; never counted as a wrong text reply)'
-  - files/home/.local/bin/ws-telegram:110-139 (the PIN read lazily from the Credential Manager, with the reason)
-  - files/home/.local/bin/ws-telegram:295-368 (text replies with the PIN, three failures)
+  - files/home/.local/bin/ws-telegram:117-147 (the PIN read lazily from the Credential Manager, with the reason)
+  - 'files/home/.local/bin/ws-telegram:149-177 (T2, ADR 0040: 5 wrong PINs in 24 h, not reset by a right PIN, turn
+    Telegram off until ws-telegram on at the PC; new PINs have 6 digits)'
+  - 'files/home/.local/bin/ws-telegram:355-444 (text replies with the PIN, three failures; T3: only within 10 min, into
+    the same tab, with Claude still running and idle in it; control characters stripped before the paste)'
+  - files/home/.local/bin/ws-telegram:254 (T6, every message that starts like a PIN is deleted before anything else)
+  - 'files/home/.local/bin/ws-telegram:285,1717-1744 (T9: forwarded and via_bot messages never count; setup confirms
+    the numeric id and stops on /start from two accounts)'
   - docs/adr/0010-telegram-remote-control.md
+  - docs/adr/0040-telegram-pin-lockout-reply-window-and-client-tabs.md
   check:
   - bash tests/telegram-approvals.sh
   - bash tests/telegram-quiet.sh
@@ -370,6 +392,7 @@ controls:
   - OWASP-AITM:T17
   - OWASP-MCP10:MCP04
   - ATLAS:AML.T0110
+  - ISO27001:A.5.21
   status: partial
   evidence:
   - files/mcp-servers.lock.json (exact versions and the npm sha512 of each npm server; local servers pinned on first use;
@@ -475,7 +498,7 @@ controls:
   status: partial
   evidence:
   - files/home/.claude/settings.json:264-302 (always-ask rules for mutating and data-reading Azure and Microsoft 365 tools)
-  - files/home/.claude/hooks/untrusted-content.sh:33 (MCP output labelled untrusted, WS-AI-001)
+  - files/home/.claude/hooks/untrusted-content.sh:37 (MCP output labelled untrusted, WS-AI-001)
   - files/mcp-servers.json:52-68 (chrome-devtools opt-in, isolated profile, no usage statistics, redacted headers)
   - 'files/mcp-servers.json:36-53 (the Azure MCP''s telemetry off, Microsoft''s included, G-1; ws-mcp-jail passes the
     variables through)'
@@ -486,13 +509,15 @@ controls:
   - 'files/home/.local/bin/agent-browser:5-10,33-35 (agent-browser wrapper: localhost allow list, action policy, refuses
     flags that replace them)'
   - docs/THREAT_MODEL.md#sandbox
-  - 'files/home/.local/bin/ws-mcp-jail:1-29 (ws-mcp-jail: bubblewrap view built from nothing, writable only the state dir,
+  - 'files/home/.local/bin/ws-mcp-jail:1-36 (ws-mcp-jail: bubblewrap view built from nothing, writable only the state dir,
     credential stores, Claude''s folders, the audit log, other profiles and the Windows drives never bound; tokens removed;
     network only with --net; a Windows executable refused; fail closed)'
+  - 'files/home/.local/bin/ws-mcp-jail:40-45,116-118,187-189 (no nested user namespaces inside the jail: --unshare-user
+    --disable-userns, so a server cannot unshare -U to regain capabilities; a bubblewrap older than 0.8 is refused)'
   - 'files/mcp-servers.json (jail policy per server: azure and chrome-devtools jailed, mempalace and recall opted out with
     the reason)'
   - lib.sh:111-123 (install.sh registers the jailed form)
-  - files/home/.local/bin/ws-audit:353-379 (warns about a local server neither jailed nor opted out, names the Windows ones,
+  - files/home/.local/bin/ws-audit:359-386 (warns about a local server neither jailed nor opted out, names the Windows ones,
     probes bubblewrap)
   - docs/adr/0024-mcp-server-confinement-and-allow-list.md
   - 'files/home/.local/bin/ws-mcp-filter:231-272 (every local server, the Windows ones included: tools per level and profile,
@@ -502,7 +527,7 @@ controls:
     solo)'
   - files/home/.local/bin/ws-egress-proxy:75-85,160-211 (egress allow list per jailed server through a proxy; enforce or
     audit)
-  - files/home/.local/bin/ws-mcp-jail:98,167,179 (with --egress the server has no network of its own, only the proxy)
+  - files/home/.local/bin/ws-mcp-jail:107,181,195 (with --egress the server has no network of its own, only the proxy)
   - 'files/home/.config/ws-mcp/egress.json (azure: its Azure hosts, audit mode)'
   check:
   - jq -e '.permissions.ask | index("mcp__azure__keyvault") and index("mcp__claude_ai_Microsoft_365__*send*")' files/home/.claude/settings.json
@@ -551,7 +576,7 @@ controls:
   - files/home/.claude/hooks/memory-gate.sh:84-93 (asks on every write, also in auto mode and after 'don't ask again'; only
     keys approved in ws-memory pass)
   - files/home/.claude/settings.json:303-319 (ask rules for every MemPalace write tool and the mempalace CLI)
-  - files/home/.claude/settings.json:557-566,908 (memory gate on PreToolUse for MemPalace tools and on UserPromptSubmit)
+  - files/home/.claude/settings.json:508-517,859 (memory gate on PreToolUse for MemPalace tools and on UserPromptSubmit)
   - files/home/.claude/hooks/memory-filter.sh:3-17 (private spans removed from what the MemPalace and recall hooks receive)
   - 'files/home/.claude/hooks/memory-filter.sh:25-37,69-83 (per-tab profile: memory=off hands nothing to MemPalace; memory=wing:W
     hands a copy whose cwd files it into wing W only)'
@@ -632,6 +657,7 @@ controls:
   - OWASP-RTM:4.5.2
   - OWASP-RTM:5.2.1
   - ATLAS:AML.T0081
+  - ISO27001:A.8.9
   status: implemented
   evidence:
   - 'files/home/.claude/hooks/guard.sh:68-100 (protected locations: hard for settings, hooks, ~/.claude.json, plugins,
@@ -645,7 +671,7 @@ controls:
     dd, tar, unzip, rsync, curl -o)'
   - files/home/.claude/hooks/guard.sh:406-413 (file tools)
   - files/home/.claude/settings.json:163-206 (Edit deny rules for the same paths)
-  - files/home/.claude/settings.json:971-979 and files/home/.claude/hooks/config-change.sh:1-14 (every configuration
+  - files/home/.claude/settings.json:922-930 and files/home/.claude/hooks/config-change.sh:1-14 (every configuration
     change is audited)
   - files/home/.local/bin/ws-learn:128-150,181,194 (generated commands checked, previewed, description quoted; refuses
     inside Claude)
@@ -705,8 +731,12 @@ controls:
   - MCSB:PA-7
   status: implemented
   evidence:
-  - files/home/.claude/agents/architect.md:5 (disallowedTools Edit, Write, NotebookEdit)
-  - files/home/.claude/agents/explorer.md:5 (same)
+  - 'files/home/.claude/agents/explorer.md:5-13 (D7, AG-11: an explicit tool list Read, Grep, Glob, Bash; every MCP tool
+    withheld; no Agent, so it cannot nest; a frontmatter PreToolUse hook narrows Bash to reads)'
+  - 'files/home/.claude/agents/architect.md:5-13 (the same plus WebFetch and WebSearch, and Write only for an ADR draft
+    under docs/adr/drafts)'
+  - 'files/home/.claude/hooks/agent-readonly.sh:29-98 (the hook: a list of read commands, no redirection to a file, no
+    substitution, no assignment in front, no writing options; the drafts folder resolved before the check; fails closed)'
   - 'files/home/.claude/agents/debugger.md:5 (disallowedTools WebFetch, WebSearch: it reads logs that can carry injected
     text)'
   - 'files/home/.claude/agents/sql-quick.md:5 (an explicit tool list: no MCP, no web)'
@@ -714,9 +744,13 @@ controls:
     not prompt-only)
   check:
   - bash tests/agents-identity.sh
-  gap: 'None in the kit: a subagent never has more than its parent session, which the protection level bounds.'
-  risk: 'low: subagents inherit the parent''s permission rules and sandbox, so the gap adds little beyond the parent.'
-  remediation: Keep; give any new agent file a tools or disallowedTools line (tests/agents-identity.sh fails without one).
+  gap: 'The read-only hook is a list of commands, not a parser: a read command whose repository configuration runs a program
+    (a git textconv or fsmonitor set by the repository) still runs, bounded by the session''s sandbox. debugger and
+    sql-quick keep Bash and Agent.'
+  risk: 'low: subagents inherit the parent''s permission rules, guard and sandbox; the hook removes the writes and the prompts
+    a read-only agent never needed.'
+  remediation: Keep; give any new agent file a tools or disallowedTools line (tests/agents-identity.sh fails without one), and
+    a read-only one the agent-readonly.sh hook.
   effort: S
 - id: WS-AI-017
   title: Validation of model output consumed by kit scripts
@@ -738,7 +772,7 @@ controls:
     the guard blocks)'
   - files/home/.local/bin/ws-learn:76-95 (the full prompt is previewed before it is chosen)
   - files/home/.local/bin/ws-learn:181 (the description is written as a JSON-quoted scalar)
-  - files/home/.local/bin/ws-telegram:543-571 (▶ Run allow list; the block lists are a second check)
+  - files/home/.local/bin/ws-telegram:679-718 (▶ Run allow list; the block lists are a second check)
   - files/home/.local/bin/tmux-swarm:32-49,113 (subtasks with shell, frontmatter, guard-forbidden actions, injection phrases,
     invisible Unicode or <private> text are refused before any agent starts; the editor reopens)
   check:
@@ -766,10 +800,14 @@ controls:
   - OWASP-LLM26:LLM03
   status: implemented
   evidence:
-  - 'files/home/.local/bin/ws-telegram:543-571 (RUN_ALLOW: read-only command globs; shell syntax, --output and .exe refused)'
-  - files/home/.local/bin/ws-telegram:711,760 (checked when the button is offered and again before running)
-  - files/home/.local/bin/ws-telegram:1317 (▶ Run asks for the PIN)
-  - files/home/.local/bin/ws-telegram:610-618 (never offered in solo or bare tabs)
+  - 'files/home/.local/bin/ws-telegram:679-718 (RUN_ALLOW: read-only command globs; shell syntax, control characters,
+    --output and .exe refused; no ps or tree)'
+  - 'files/home/.local/bin/ws-telegram:672-677 (T4: process environments, credential files, Kubernetes secrets, git
+    ext-diff and textconv, --files0-from and tail -f refused)'
+  - files/home/.local/bin/ws-telegram:720-737 (T4, cat, head and tail read only inside the tab's folder, links resolved)
+  - files/home/.local/bin/ws-telegram:917,966 (checked when the button is offered and again before running)
+  - files/home/.local/bin/ws-telegram:1536 (▶ Run asks for the PIN)
+  - files/home/.local/bin/ws-telegram:808-816 (never offered in solo or bare tabs)
   check:
   - bash tests/telegram-approvals.sh
   gap: Read-only commands can still run code configured by a hostile repository (git honours the repository's core.fsmonitor
@@ -900,14 +938,17 @@ controls:
   - 'files/home/.claude/hooks/prompt-screen.sh:3-12 (typed prompts are screened with ws-redact; #allow-secret overrides
     and is audited)'
   - files/home/.claude/hooks/prompt-screen.sh:38-53 (block with the redacted line; the prompt is suppressed)
-  - files/home/.claude/settings.json:820-828 (first UserPromptSubmit hook)
+  - files/home/.claude/settings.json:771-779 (first UserPromptSubmit hook)
   - files/home/.local/bin/ws-redact:13-24
+  - files/home/.claude/settings.json:820-828 (first UserPromptSubmit hook)
+  - files/home/.local/lib/ws-secret-patterns.txt (the one list of secret shapes, D-01/D-02, read through ws_secrets.py and by audit.sh)
   - 'files/home/.claude/hooks/read-screen.sh (files Claude reads: a secret outside the project asks first, inside it passes
     with a note; audited)'
-  - files/home/.claude/settings.json:541 (read-screen.sh on PreToolUse Read)
+  - files/home/.claude/settings.json:492 (read-screen.sh on PreToolUse Read)
   check:
   - bash tests/hooks-prompt-screen.sh
   - bash tests/hooks-read-screen.sh
+  - bash tests/secret-patterns.sh
   gap: Detection is pattern-based (secrets, not personal data); whether exit 2 and suppressOriginalPrompt on UserPromptSubmit
     block a typed prompt has not been verified in a live session. Pane text is already redacted by tmux-pane and tmux-ask.
   risk: 'medium: likelihood medium (pasting a connection string or a customer record is a common slip); impact medium (data
@@ -969,7 +1010,7 @@ controls:
   - OWASP-LLM26:LLM05
   status: partial
   evidence:
-  - files/home/.claude/settings.json:854-868 (recall hook on every prompt, wrapped by memory-filter.sh)
+  - files/home/.claude/settings.json:805-819 (recall hook on every prompt, wrapped by memory-filter.sh)
   - 'files/mcp-servers.json:7,23 (HF_HUB_OFFLINE=1: no model download at run time)'
   - docs/governance/AI-BOM.md#hooks
   - 'files/home/.config/ws-mcp/filter.json (recall: results capped at 512 KiB and redacted; its tool definitions pinned,
@@ -1002,7 +1043,7 @@ controls:
   - files/home/.local/bin/ws-stop-all:1-24 (marker, Telegram off, audit event, Escape and /exit in every Claude pane,
     --pane, --session, --clear)
   - files/home/.claude/hooks/ws-runtime-gate.sh:5-6,26-35 (every prompt and tool is held while the marker exists)
-  - 'files/home/.local/bin/ws-telegram:50,205,757,1293,1408 (Telegram runs and answers nothing while the marker exists:
+  - 'files/home/.local/bin/ws-telegram:53,260,963,1512,1632 (Telegram runs and answers nothing while the marker exists:
     buttons, ▶ Run, PINs and text replies)'
   - files/home/.claude/settings.json:187-192 (deny clearing the stop and editing the marker from Claude)
   - files/home/.config/tmux-claude/menu-claude.tmux (Menu → Claude → Emergency stop)
@@ -1069,7 +1110,7 @@ controls:
   - files/home/.claude/hooks/guard.sh:211-213,336-341 (WS_PROFILE and WS_MEMORY, and ws-profile or claude-account commands
     that switch accounts, are blocked from Claude in any tab)
   - docs/adr/0030-aws-credentials-per-profile.md
-  - files/home/.claude/settings.json:185,1059 (~/.config/ws-agent denied to Read and to sandboxed reads)
+  - files/home/.claude/settings.json:185,1010 (~/.config/ws-agent denied to Read and to sandboxed reads)
   - docs/adr/0020-agent-scoped-identities.md
   - docs/adr/0021-per-tab-profiles.md
   - 'files/home/.local/bin/ws-gate:92-123 (commits from a Claude Code session get Agent-Session: <profile>/<session> and
@@ -1078,7 +1119,36 @@ controls:
   - 'files/home/.local/bin/tmux-level:175 and files/home/.local/lib/ws-profile.sh:182 (an identity or profile with ssh/id_ed25519
     pushes with only that key: IdentitiesOnly, no agent)'
   - files/home/.claude/hooks/guard.sh:269 (in such a tab Claude cannot switch GIT_SSH_COMMAND, GIT_SSH or SSH_AUTH_SOCK)
+  - 'files/home/.local/lib/ws-profile.sh:48-55,168-220 (B-05, B-06: a custom profile''s command-scope git config clears
+    every credential helper and leaves gh''s, and Azure DevOps through its az login with git_ado=az; a profile''s
+    GIT_SSH_COMMAND is unset when the next profile has no key)'
+  - 'files/home/.local/bin/ws-profile:261-263,752-758 (gh login with --insecure-storage in the profile''s folder, B-18;
+    the audit warns about a global git credential helper every profile shares)'
+  - 'files/home/.claude/hooks/guard.sh:339-490,625-629 (per-tab isolation block: switches hidden in quotes, env --unset=,
+    bash -c and eval; ws-profile --export and claude-as; tmux beyond reading on the live server, while private -L, -S
+    and TMUX_TMPDIR servers take any command; in a custom profile''s tab GIT_CONFIG_*, git -c credential.*,
+    kubectl config set-*, aws configure set|import, and an ask before a Windows program)'
+  - 'files/home/.config/tmux-claude/accounts.sh:35-62, files/home/.local/bin/claude-resume:15-33 and
+    files/home/.claude/hooks/guard.sh:478-489 (project pins at use time, B-07: claude, az, gh, aws, claude-resume and
+    Claude''s cloud and git commands refuse in a folder pinned to another profile)'
+  - 'files/home/.local/bin/ws-profile:605-650 (the fence, B-09: other Claude dirs'' .claude.json, snapshots, debug logs,
+    session env and backups; with a custom profile, the MemPalace copies, audit log, resurrect pane contents and ~/logs
+    for every tab; work and personal count as one, D5)'
+  - 'files/home/.local/bin/ws-profile:77-124,437-442,743-751 (B-14: claude_org recorded at the first login, checked at
+    every login, tab switch and audit; B-16: a CLAUDE.md overlay or none per profile)'
+  - 'files/home/.local/bin/tmux-find:561-585, files/home/.local/bin/tmux-az-name:1-30 and
+    files/home/.local/bin/ws-mcp-jail:96-102 (B-13, B-15, B-21: popups, the bar''s subscription and the MCP jail''s
+    state dir follow the pane''s profile)'
+  - docs/adr/0037-per-tab-isolation-at-use-time.md
+  - 'files/home/.local/bin/tmux-level:371-410 (A8: claude-resume records the tab''s level, profile, identity and solo expiry
+    under its own pid before Claude starts, 0600; refused from inside Claude or from any other caller)'
+  - 'files/home/.local/lib/ws-level-state.sh:29-58 (the hooks find that state by walking up their process tree, the start
+    time guarding against a reused pid)'
+  - 'files/home/.claude/hooks/guard.sh:64-69 (WS_AGENT and WS_PROFILE from that state, so a repository''s env block
+    cannot drop the identity checks)'
+  - files/home/.local/lib/ws_mcp_policy.py:236-283 (the MCP filter takes the level and the profile from it too)
   check:
+  - bash tests/level-state.sh
   - bash tests/guard.sh
   - bash tests/profiles.sh
   - 'live: ws-test'
@@ -1151,8 +1221,8 @@ controls:
   status: implemented
   evidence:
   - files/home/.claude/hooks/guard.sh:37-42,48 (fails closed)
-  - files/home/.claude/settings.json:512-522 (onFailure block on the guard)
-  - files/home/.claude/settings.json:624-716 (slow SessionStart hooks through ws-cache with caps)
+  - files/home/.claude/settings.json:463-473 (onFailure block on the guard)
+  - files/home/.claude/settings.json:575-667 (slow SessionStart hooks through ws-cache with caps)
   - files/home/.local/bin/ws-kit-update:104-115 (rollback on failed install or tests)
   - files/home/.local/bin/tmux-swarm:18-19 (integration stops on conflict)
   check:
@@ -1173,9 +1243,9 @@ controls:
   - OWASP-AITM:T16
   status: implemented
   evidence:
-  - files/home/.local/bin/ws-telegram:362 ('[Reply from Telegram]' prefix)
+  - files/home/.local/bin/ws-telegram:438 ('[Reply from Telegram]' prefix)
   - files/home/.local/bin/tmux-swarm:94-116 (task text from a user-approved split)
-  - 'files/home/.claude/settings.json:1066 (teammateMode in-process: Claude Code''s own agent teams)'
+  - 'files/home/.claude/settings.json:1017 (teammateMode in-process: Claude Code''s own agent teams)'
   - files/home/.local/bin/tmux-swarm:32-49 (the task file, the only channel the kit adds between agents, is validated before
     agents start, WS-AI-017)
   check:
@@ -1206,12 +1276,13 @@ controls:
   - MCSB:IR-2
   - OWASP-AITM:T7
   - CAF:manage.monitor
+  - ISO27001:A.8.16
   status: implemented
   evidence:
   - files/home/.local/bin/ws-anomaly:4-12,52-80 (guard blocks, denials and sandbox hits per session in a window; threshold)
   - files/home/.local/bin/tmux-watch:8,77-90,126 (🚨 in the status bar and a Windows alert with the pane)
-  - files/home/.local/bin/ws-telegram:1214-1221 (phone alert with a 'Stop this tab' button; a security alert, sent in every mode)
-  - 'files/home/.local/bin/ws-telegram:1059-1076 (h: ws-stop-all --pane)'
+  - files/home/.local/bin/ws-telegram:1432-1439 (phone alert with a 'Stop this tab' button; a security alert, sent in every mode)
+  - 'files/home/.local/bin/ws-telegram:1276-1293 (h: ws-stop-all --pane)'
   - files/home/.claude/hooks/ws-sandbox-notice.sh:2-13 (sandbox hits recorded)
   check:
   - bash tests/audit-anomaly.sh
@@ -1238,8 +1309,9 @@ controls:
   - 'files/home/.local/bin/ws-mcp-filter:329-358 (end of the listing: first use pinned, a new kit lock identity re-pinned,
     a change stored as pending, audited mcp_tools_changed and notified once)'
   - files/home/.local/bin/ws-mcp-filter:231-272 (a call to a withheld tool is refused here, never forwarded)
-  - files/home/.local/lib/ws_mcp_policy.py:112-119 (the pinned hash covers name, title, description, input and output schema
+  - files/home/.local/lib/ws_mcp_policy.py:120-134 (the pinned hash covers name, title, description, input and output schema
     and annotations)
+  - tests/mcp-filter.sh:203-210 (E-07, a tool whose readOnlyHint or destructiveHint flips is withheld and pending review)
   - 'files/home/.local/lib/ws_mcp_policy.py:266-290 (code identity: the npm package-lock of the pin, the local trust sha256,
     else the command)'
   - files/home/.local/lib/ws_mcp_policy.py:306-342 (pins in ~/.local/share/ws-kit/mcp-tools.lock.json and pending changes,
@@ -1250,7 +1322,7 @@ controls:
     with their pins)'
   - files/home/.claude/hooks/mcp-pin-gate.sh:15,36 (SessionStart runs check-remote in the background; PreToolUse denies
     a changed tool of any server until approved)
-  - files/home/.claude/settings.json:579,644 (the pin gate on mcp__.* and at session start)
+  - files/home/.claude/settings.json:530,595 (the pin gate on mcp__.* and at session start)
   - files/home/.claude/hooks/guard.sh:340 (ws-mcp-tools approve and forget blocked from Claude)
   - 'files/home/.local/bin/ws-audit:400-438 (ws-audit: servers without the filter, pending changes, remote definitions)'
   - docs/adr/0027-mcp-stdio-policy-filter-and-tool-pinning.md
@@ -1288,11 +1360,16 @@ controls:
   - ISO25010:Security
   status: implemented
   evidence:
-  - files/home/.claude/settings.json:987-990
+  - files/home/.claude/settings.json:938-941
   - files/home/.local/bin/ws-audit:475-484 (enabled, no unsandboxed retry, failIfUnavailable, bwrap works)
+  - 'files/home/.local/bin/ws-sandbox-probe:1-113 and files/home/.local/bin/ws-audit:567-580 (B-10: the seccomp helper
+    that blocks Unix sockets is where Claude Code looks and refuses AF_UNIX; fails closed; pinned in
+    files/home/.local/lib/ws-npm/sandbox-runtime and installed by ws-tools install sandbox-seccomp)'
   check:
   - jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and (.sandbox.allowUnsandboxedCommands == false)' files/home/.claude/settings.json
-  gap: None for sandboxed commands; levels without a sandbox are WS-AI-004 and WS-SEC-003.
+  - bash tests/sandbox-probe.sh
+  gap: None for sandboxed commands once the seccomp helper is installed (ws-verify fails without it); levels without a
+    sandbox are WS-AI-004 and WS-SEC-003.
   risk: 'low: verified by ws-audit.'
   remediation: Keep.
   effort: S
@@ -1315,6 +1392,7 @@ controls:
   - OWASP-MCP10:MCP01
   - ATLAS:AML.T0083
   - ISO25010:Security
+  - ISO27001:A.8.3
   status: implemented
   evidence:
   - files/home/.local/lib/ws-credential-paths.txt (one list, the same entries as sandbox.filesystem.denyRead; a glob
@@ -1330,7 +1408,7 @@ controls:
   - files/home/.claude/hooks/guard.sh:272-405 ($HOME, ~, '..', links, globs, $(…), @file and --opt=value forms in
     commands)
   - files/home/.claude/hooks/guard.sh:414-417 (Read, Grep and Glob through a link or '..')
-  - files/home/.claude/settings.json:1012-1060 (sandbox denyRead on both sides of WSL)
+  - files/home/.claude/settings.json:963-1011 (sandbox denyRead on both sides of WSL)
   - files/home/.claude/settings.json:98-153,185 (Read deny rules)
   check:
   - bash tests/guard.sh
@@ -1357,22 +1435,30 @@ controls:
   - ATLAS:AML.T0086
   status: partial
   evidence:
-  - files/home/.claude/settings.json:991-1010 (allowedDomains for sandboxed commands)
+  - files/home/.claude/settings.json:942-961 (allowedDomains for sandboxed commands)
   - files/home/.claude/settings.json:64-68 (WebFetch allowed without a prompt only for five documentation domains; others
     ask)
   - files/home/.local/bin/ws-audit:494-496 (fails on overly broad domains)
   - files/home/.config/claude-solo/settings.json:1-7 (solo keeps the sandbox, its allow list and no unsandboxed retry)
   - files/home/.local/bin/tmux-level:131-147 (in solo no command leaves the sandbox without asking; ADR-022)
+  - 'files/home/.local/bin/ws-mcp-jail:118-119 (jailed MCP servers: no network unless the registration says --net)'
+  - 'files/home/.claude/settings.json:969 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
+  - files/home/.local/bin/tmux-level:221-240 (in solo no command leaves the sandbox without asking; ADR-022)
+  - files/home/.local/bin/tmux-level:272-291 (in solo no command leaves the sandbox without asking; ADR-022)
   - 'files/home/.local/bin/ws-mcp-jail:107-108 (jailed MCP servers: no network unless the registration says --net)'
   - 'files/home/.claude/settings.json:1018 (deniedDomains at every level: gist.github.com, gist.githubusercontent.com, uploads.github.com)'
   - 'files/home/.config/claude-levels/network.json (full and solo: strictAllowlist, the GitHub API and github.com denied)'
   - files/home/.local/bin/tmux-level:67-71,115,142 (the level profiles carry them; passed with --settings, a repository
     cannot lift them)
   - files/home/.local/bin/ws-egress-proxy:160-211 (jailed MCP servers with egress reach only their listed hosts)
-  - files/home/.local/bin/ws-mcp-jail:98,167,179
+  - files/home/.local/bin/ws-mcp-jail:107,181,195
   - 'files/home/.local/bin/ws-audit:920-944 (ws-audit: base denies, the full profile, Claude Code 2.1.219 or later)'
+  - 'files/home/.local/bin/tmux-level:166-215 (extra settings, a plugin''s sandbox profile in ~/.config/claude-levels/extra:
+    denyRead, deniedDomains and deny appended to every level, sandbox on kept, anything else ignored with an audited warning)'
+  - files/home/.local/bin/ws-audit:633-652 (lists the active extras and the skipped ones)
   check:
   - jq -e '.sandbox.network.allowedDomains | all(test("^[*][.]?(com|net|org|io)$") | not)' files/home/.claude/settings.json
+  - bash tests/level-permissions.sh
   - bash tests/solo-sandbox.sh
   - bash tests/level-network.sh
   - bash tests/mcp-egress.sh
@@ -1416,7 +1502,7 @@ controls:
     mandatory only when the push has files they apply to)'
   - files/home/.local/bin/ws-gate:14-15,156-182 (ws-gate bypasses lists local core.hooksPath, ws.gate.skip and every
     ws.gate.allowNo* opt-out)
-  - 'files/home/.local/bin/ws-tools:288 (ws-tools install gate: gitleaks, osv-scanner and checkov, pinned)'
+  - 'files/home/.local/bin/ws-tools:472 (ws-tools install gate: gitleaks, osv-scanner and checkov, pinned)'
   - files/home/.local/bin/ws-audit:715-729 (global gate present; a local core.hooksPath or allowNoGitleaks fails,
     ws.gate.skip warns)
   - files/home/.config/git/hooks/_chain:13-18
@@ -1425,6 +1511,8 @@ controls:
   - files/home/.local/bin/ws-gate:28-72 (throwaway repositories, under the temp dir and without any remote, skip only
     Conventional Commits and lint, saying so once; never for a repository with a remote or outside the temp dir)
   - files/home/.local/bin/ws-gate:261-272 (a push from a repository under the temp dir re-checks every pushed message)
+  - 'files/home/.local/bin/ws-gate:326-361 (A4: checkov and tflint run jailed through ws-mcp-jail, with the kit''s config
+    in files/home/.config/ws-gate; clippy is no longer run on pre-push)'
   check:
   - bash tests/gate-secret-scan.sh
   - bash tests/gate-scanners.sh
@@ -1506,6 +1594,7 @@ controls:
   - MCSB:IM-8
   - MCSB:DP-6
   - MCSB:DP-8
+  - ISO27001:A.5.17
   status: implemented
   evidence:
   - files/home/.local/bin/ws-secret:1-44
@@ -1534,6 +1623,7 @@ controls:
   - OWASP-LLM26:LLM08
   - OWASP-LLM26:LLM02
   - MCSB:IM-8
+  - ISO27001:A.8.12
   status: implemented
   evidence:
   - files/home/.claude/hooks/guard.sh:406-413 (writes with a secret are blocked)
@@ -1558,16 +1648,22 @@ controls:
   - CIS-v8:3.13
   - WAF-SEC:SE:03
   - OWASP-LLM26:LLM02
+  - ISO27001:A.8.12
   status: implemented
   evidence:
-  - files/home/.local/bin/ws-redact:13-24
-  - files/home/.local/bin/ws-handoff:40
+  - files/home/.local/lib/ws-secret-patterns.txt (the one list of secret shapes, D-01/D-02, read through ws_secrets.py and by audit.sh)
+  - files/home/.local/bin/ws-handoff:45-47,158-167 (the package, the clipboard and the --conversation copy without private spans or secrets, D-10)
+  - 'files/home/.local/lib/ws_secrets.py (strip_private, the one <private> rule: ws-otel, memory-filter.sh, ws-handoff,
+    tmux-summary, ws-redact --private for the copilot)'
   - docs/THREAT_MODEL.md#secrets
   - files/home/.claude/hooks/win-notify.sh:94 (the toast title and text go through ws-redact)
+  - 'files/home/.local/bin/ws-telegram:740-769 (D6, ADR 0040: a tab with a custom (client) profile sends Telegram only
+    the tab''s name and the tool kind, never screen, answer, command or option text)'
   - files/home/.local/bin/tmux-record:36-67,78 (a recording is redacted in place when it stops; the raw copy only with WS_RECORD_KEEP_RAW=1)
   check:
   - 'live: ws-test'
   - bash tests/redaction-out.sh
+  - bash tests/secret-patterns.sh
   gap: A secret split across two output events of a recording can slip through; detection is pattern-based.
   risk: 'low: both stay on the local machine.'
   remediation: Keep; do not record panes with secrets in view.
@@ -1593,12 +1689,13 @@ controls:
   - MCSB:LT-3
   - OWASP-AITM:T8
   - OWASP-MCP10:MCP08
+  - ISO27001:A.8.15
   status: implemented
   evidence:
   - files/home/.claude/hooks/audit.sh:30-46 (command redacted, file path, WebFetch URL without query string, search query,
     500 redacted characters of MCP input, input hash for MemPalace)
-  - files/home/.claude/hooks/untrusted-content.sh:74 (injection-suspect lines with source and URL)
-  - files/home/.claude/settings.json:502-522,588-592,634-647,820-843,914-921 (hooked on PreToolUse, UserPromptSubmit,
+  - files/home/.claude/hooks/untrusted-content.sh:78 (injection-suspect lines with source and URL)
+  - files/home/.claude/settings.json:453-473,539-543,585-598,771-794,865-872 (hooked on PreToolUse, UserPromptSubmit,
     PermissionDenied and session events)
   check:
   - bash tests/audit-chain.sh
@@ -1627,14 +1724,20 @@ controls:
   - OWASP-AITM:T8
   - CIS-v8:8.1
   - ISO25010:Security
+  - ISO27001:A.8.15
+  - CSA-AICM:LOG-02
   status: partial
   evidence:
-  - files/home/.claude/hooks/audit.sh:8-12,51-62 (each entry carries prev, the sha256 of the line before it; first line
-    of a day links to the previous day; writers take a lock)
-  - files/home/.claude/hooks/audit.sh:63-75 (on session end the head hash goes to an anchor file on the Windows side)
+  - 'files/home/.claude/hooks/audit.sh:8-22,31-87,135-145 (T7, ADR 0036: the head is anchored on start, end, a new day
+    and every 50 lines or 15 minutes, each anchor with an HMAC keyed in Windows Credential Manager through
+    ws-secret hmac, chained to the anchor before; T8: the path comes from ~/.config/ws-audit/audit.conf, never the
+    audit folder; offsite=telegram sends the daily head off the machine, off by default)'
+  - 'files/home/.local/bin/ws-secret (hmac NAME [--create]: the key never leaves Windows; the lines come on stdin)'
   - files/home/.claude/hooks/audit.sh:13,23 (395-day retention)
-  - 'files/home/.local/bin/ws-audit:623-697 (ws-audit --verify-log: chain and anchors, reports and never repairs)'
-  - files/home/.local/bin/ws-audit:711-714 (the Security pillar fails on a broken chain)
+  - 'files/home/.local/bin/ws-audit:716-875 (ws-audit --verify-log: chain, anchors and their MACs; fails on a forged,
+    dropped or hand-added anchor, a missing or redirected anchor file, anchors without logs, stripped prev; reports and
+    never repairs)'
+  - files/home/.local/bin/ws-audit:889-892 (the Security pillar fails on a broken chain)
   - 'files/home/.local/bin/ws-telegram:60-83 (approvals, denials, PIN checks, refusals and ▶ Run commands go to the same
     chain through audit.sh as «telegram» events: metadata only, the command redacted by audit.sh, never message text)'
   - files/home/.local/bin/ws-backup-lite:128-135 (a copy of the anchors travels with the light backup, and so off the machine
@@ -1697,6 +1800,8 @@ controls:
   - MCSB:DP-4
   - CIS-v8:11.4
   - CAF:manage.protect
+  - ISO27001:A.8.13
+  - CSA-AICM:BCR-08
   status: implemented
   evidence:
   - files/home/.local/bin/ws-backup-lite:13-15,168-183 (encrypted to the age recipients and the cloud key; otherwise a
@@ -1735,6 +1840,7 @@ controls:
   - MCSB:BR-4
   - WAF-REL:RE:09
   - ISO25010:Reliability
+  - ISO27001:A.8.13
   status: implemented
   evidence:
   - files/home/.local/bin/ws-backup-lite:192 (sha256 of each backup)
@@ -1769,6 +1875,8 @@ controls:
   - MCSB:DS-6
   - WAF-OE:OE:06
   - WAF-OE:OE:11
+  - ISO27001:A.5.21
+  - ISO27001:A.8.19
   status: implemented
   evidence:
   - 'files/home/.local/bin/ws-kit-update:44-55 (verify_release: annotated tag, tag name matches, git verify-tag against
@@ -1778,8 +1886,10 @@ controls:
   - files/home/.local/bin/ws-kit-update:91-102 (merge --ff-only to the verified tag)
   - files/home/.local/bin/ws-kit-update:95-98 (--allow-unsigned is logged and sent to Telegram)
   - files/home/.config/ws-kit/allowed_signers (shipped public keys)
-  - files/home/.local/bin/ws-telegram:1191-1199 (hourly check; never applies)
+  - files/home/.local/bin/ws-telegram:1409-1415 (hourly check; never applies)
   - .github/workflows/release.yml:27-37 (CI verifies the tag signature)
+  - files/home/.local/bin/ws-telegram:1191-1199 (hourly check; never applies)
+  - .github/workflows/release.yml:30-40 (CI verifies the tag signature)
   - docs/adr/0018-supply-chain-pinning-and-signed-releases.md
   check:
   - bash tests/supply-kit-update.sh
@@ -1807,28 +1917,51 @@ controls:
   - MCSB:DS-2
   - MCSB:AM-5
   - OWASP-AITM:T17
+  - ISO27001:A.5.21
+  - ISO27001:A.8.19
   status: partial
   evidence:
   - .github/workflows/ci.yml:25,76,101 (actions pinned by commit SHA with the version as a comment)
-  - .github/dependabot.yml (actions and the pinned npm packages, 7-day cooldown)
+  - .github/dependabot.yml (actions, the pinned npm packages and the hash-pinned Python requirements, 7-day cooldown)
+  - .github/workflows/pin-staleness.yml (monthly, a pin without a Dependabot path more than 90 days behind its newest
+    upstream release opens or updates one issue; .github/scripts/pin_staleness.py)
   - files/home/.local/lib/ws-npm/agent-browser/package-lock.json (npm tools pinned with ws-pinned)
-  - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, checkov by version)
-  - files/home/.local/bin/ws-tools:121-203 (pinned download, sha256 against the kit's pin, cosign keyless verification where
-    upstream signs (tflint), the pinned cosign installed first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
+  - files/home/.local/lib/ws-tools.lock (GitHub binaries pinned by version and sha256, gitleaks and azd included; the
+    Python tools by version, each with its requirements file)
+  - files/home/.local/lib/ws-py/checkov/requirements.txt (pre-commit, markitdown, uv, ruff and checkov with every
+    dependency pinned by sha256; ws-tools py_pinned installs each with --require-hashes --no-deps into its own venv)
+  - .github/requirements/bandit/requirements.txt (CI's bandit, hash-pinned the same way)
+  - .github/workflows/ci.yml:73-92 (CI gitleaks checked against the same pinned sha256, not the release checksum file)
+  - files/home/.local/bin/ws-tools:205-296 (pinned download, sha256 against the kit's pin, cosign keyless verification where
+    upstream signs (tflint, exact release-workflow identity at the tag) and SLSA provenance (osv-scanner), with the pinned
+    cosign and slsa-verifier checked by sha256 first; fail closed, WS_TOOLS_ALLOW_UNVERIFIED audited)
+  - files/home/.local/bin/ws-tools:115-204 (nothing downloaded runs as root from a path the user can write; root's own
+    copy is verified again before use; vendor apt keys pinned by fingerprint; no fixed /tmp names, linted by
+    tests/supply-tools.sh)
+  - files/home/.local/bin/ws-tools:386-408 (AWS CLI zip verified with gpg against the AWS CLI key the kit ships,
+    files/home/.local/lib/ws-keys/aws-cli.asc, fingerprint pinned)
   - files/home/.config/tmux-claude/plugins.lock (TPM and every plugin pinned by commit)
   - files/home/.local/bin/ws-plugins:29-103 (apply puts each plugin at its commit and moves out a changed one; verify)
   - install.sh:298-309 (plugins installed with ws-plugins, not TPM's install_plugins)
   - files/home/.local/bin/ws-audit:147-153 (fails when a plugin is off its pin or not in the lock)
+  - files/etc/claude-code/managed-settings.json (Claude Code updates from the stable channel, never below minimumVersion;
+    ADR-039)
+  - files/home/.local/bin/ws-audit:260-367 (the installed Claude Code binary against Anthropic's GPG-signed release
+    manifest, key fingerprint pinned in the kit, files/home/.local/lib/ws-keys/claude-code.asc)
   check:
   - bash tests/supply-chain.sh
   - bash tests/supply-tools.sh
-  gap: 'Upstream: osv-scanner, k9s, hadolint, starship and agg publish no signature the kit checks (pinned by sha256; osv-scanner''s
-    SLSA provenance needs slsa-verifier, which the kit does not ship); the az, azd, fnm and rustup install scripts and the
-    apt and pipx packages come from their vendors without a kit pin; TPM''s Ctrl+b I and U can still move a plugin (ws-audit
-    reports it).'
+  - bash tests/supply-claude-release.sh
+  - bash tests/pin-staleness.sh
+  gap: 'Upstream: k9s, hadolint, starship, agg and azd publish no signature or provenance the kit checks (pinned by
+    sha256 only); the fnm and rustup install scripts run (as the user, never as root) without a kit pin; apt packages come
+    from vendor repositories whose keys are pinned but whose package versions are not; TPM''s Ctrl+b I and U can still
+    move a plugin (ws-audit reports it). osv-scanner''s SLSA provenance is verified with the pinned slsa-verifier, tflint''s
+    cosign signature with the pinned cosign against its release workflow at the tag, the Python tools from hash-pinned
+    requirements, and Claude Code against its GPG-signed release manifest.'
   risk: 'medium: likelihood low; impact high (plugins run inside tmux with the user''s privileges).'
-  remediation: 'Upstream: signatures from those projects; kit: verify osv-scanner''s provenance once slsa-verifier is pinned
-    in ws-tools.lock, and pin the vendor install scripts by sha256.'
+  remediation: 'Upstream: signatures or provenance from k9s, hadolint, starship, agg and azd. Kit: pin the fnm and
+    rustup installers (or their release binaries) by sha256; the monthly pin-staleness job keeps the pins moving.'
   effort: M
 - id: WS-SEC-017
   title: CI security pipeline
@@ -1851,6 +1984,7 @@ controls:
   - WAF-OE:OE:04
   - ISO25010:Maintainability
   - ISO25010:Functional suitability
+  - ISO27001:A.8.25
   status: implemented
   evidence:
   - .github/workflows/ci.yml:19-194 (lint, SAST and secrets, zizmor, SBOM, kit tests, every security suite, clean
@@ -1859,6 +1993,7 @@ controls:
   - '.github/workflows/ci.yml:171-194 (clean install and ws-test in an empty HOME, blocking: no continue-on-error)'
   - '.github/workflows/ci.yml:12-13 (contents: read)'
   - .github/workflows/compliance-monthly.yml (monthly compliance, AI-BOM and framework-currency checks)
+  - .github/workflows/scorecard.yml (OpenSSF Scorecard weekly and on push to main, SARIF to code scanning)
   check:
   - bash tests/compliance.sh
   - 'live: gh api repos/andreshma/claude-workstation/actions/workflows'
@@ -1884,11 +2019,15 @@ controls:
   - .github/scripts/sbom.py (CycloneDX 1.5 from the MCP lock, the npm locks, ws-tools, the tmux plugins, the pinned actions
     and the CI tool versions)
   - '.github/workflows/ci.yml:113-126 (job ''SBOM (CycloneDX)'': generate and validate)'
-  - .github/workflows/release.yml:39-61 (attached to each release)
+  - .github/workflows/release.yml:42-87 (draft release, SBOM attached, attested with actions/attest, then published; a
+    published release is never changed, no --clobber)
+  - docs/runbook.md#signing-a-release (immutable releases and gh attestation verify)
   - docs/governance/AI-BOM.md (the AI components)
   check:
   - bash tests/supply-chain.sh
-  gap: The tmux plugins appear without a version because they are not pinned (WS-SEC-016).
+  gap: 'None open in the SBOM itself: the tmux plugins are listed at their pinned commits (plugins.lock), the ws-tools
+    binaries with their sha256 and the Python tools at their pinned versions. OS packages from apt are listed by name
+    without a version, because apt picks it.'
   risk: 'low: small dependency surface, mostly OS packages.'
   remediation: None beyond WS-SEC-016.
   effort: S
@@ -1906,6 +2045,7 @@ controls:
   - NSA-DAISS:Update and patch regularly
   - MCSB:PV-5
   - MCSB:PV-6
+  - ISO27001:A.8.8
   status: implemented
   evidence:
   - files/home/.local/bin/ws-audit:773-786 (counts the security pocket only; warns when unattended-upgrades is not
@@ -1985,13 +2125,13 @@ controls:
   - files/home/.claude/settings.json:259-263,320 (PowerShell, cmd.exe, wsl.exe and every .exe ask)
   - 'files/home/.local/bin/obsidian-ro (the Obsidian CLI acts on the Windows side: only its read-only verbs run without
     asking; the plain obsidian asks, A5)'
-  - files/home/.claude/settings.json:1040-1058 (Windows credential folders denied to sandboxed reads)
+  - files/home/.claude/settings.json:991-1009 (Windows credential folders denied to sandboxed reads)
   - files/home/.local/bin/tmux-level:96-100 (full denies Documents, Desktop, Downloads, Pictures, Videos and OneDrive)
   - 'files/home/.claude/hooks/guard.sh:249-256 (PowerShell: no encoded commands, no download and run)'
   - tests/interop-adversarial.sh (13 Windows executables, credential folders)
   check:
   - bash tests/interop-adversarial.sh
-  - jq -e '.permissions.ask | index("Bash(*.exe*)")' files/home/.claude/settings.json
+  - jq -e '.permissions.ask | index("Bash(*.exe)") and index("Bash(*.exe *)")' files/home/.claude/settings.json
   gap: 'Owner step: whether interop works from inside bubblewrap has not been probed on a live machine (tests/interop-adversarial.sh
     --live), and at the normal level the Windows profile outside the denied folders is readable.'
   risk: 'medium: likelihood medium (an agent that hits the sandbox is known to try alternatives); impact high (Windows processes
@@ -2085,6 +2225,7 @@ controls:
   - MCSB:PV-1
   - MCSB:PV-2
   - WAF-REL:RE:10
+  - ISO27001:A.8.9
   status: implemented
   evidence:
   - files/home/.local/bin/ws-audit:1-21,1061-1094
@@ -2136,7 +2277,13 @@ controls:
   - files/home/.local/bin/tmux-open:110 (the folder and tab name given to tmux's -c and -n, which tmux expands as formats,
     have every hash doubled; a folder named «#(cmd)» used to start cmd)
   - files/home/.local/bin/tmux-recent:166 (the same for the tab it opens to resume a conversation)
-  - files/home/.local/bin/tmux-find:551-559 (the finder's work view passes paths to its actions only as arguments)
+  - files/home/.local/bin/tmux-open:111-157 (E-03, tmux 3.7 and later refuse control characters in a tab or session
+    name, so they become «?»; nothing is typed unless tmux created the tab, since an empty send-keys target is the pane
+    you are in)
+  - files/home/.local/bin/tmux-template:56-64 (the same, and the folder and names doubled for -c and -n)
+  - files/home/.local/bin/tmux-bring:142-157
+  - files/home/.config/tmux-claude/functions.sh:30-49 (tw, two and tp)
+  - files/home/.local/bin/tmux-find:584-592 (the finder's work view passes paths to its actions only as arguments)
   - 'files/home/.tmux.conf:110-111 (Ctrl+b H hands tmux-logs only the pane id; the log''s name is built from the session
     and tab names in bash, reduced to [A-Za-z0-9._-]; E-01)'
   - files/home/.local/bin/tmux-logs:15-33
@@ -2158,6 +2305,8 @@ controls:
   maps_to:
   - MCSB:LT-7
   - CSF:PR.PS-04
+  - ISO27001:A.8.17
+  - CSA-AICM:LOG-06
   status: implemented
   evidence:
   - files/home/.local/bin/ws-audit:840-959 (skew against the Windows clock over 5 s warns; without interop, NTP state
@@ -2270,6 +2419,7 @@ controls:
   - WAF-OE:OE:08
   - WAF-REL:RE:09
   - CIS-v8:17.3
+  - ISO27001:A.5.24
   status: implemented
   evidence:
   - docs/governance/AI-INCIDENT-RESPONSE.md#common-steps (stop with ws-stop-all, preserve evidence with ws-audit --verify-log,
@@ -2396,6 +2546,7 @@ controls:
   - ISO42001:A.8
   - CIS-v8:7.2
   - CIS-v8:17.2
+  - ISO27001:A.8.8
   status: implemented
   evidence:
   - SECURITY.md#supported-versions
@@ -2424,10 +2575,16 @@ controls:
   - ISO42001:A.10
   - CAF:govern.assess-risks
   - MCSB:AM-2
+  - ISO27001:A.5.19
   status: implemented
   evidence:
   - docs/governance/AI-BOM.md#external-services (retention and terms of every external service, with the source and the
     date read)
+  - 'files/home/.local/lib/ws-profile.sh:195-201 and files/home/.local/bin/tmux-level:250-255 (D18: custom-profile tabs set
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, no telemetry, error reports or /feedback to Anthropic from client work;
+    the OTel export variables untouched)'
+  - 'files/home/.local/bin/ws-audit:1018-1024 (fails a custom profile''s fenced settings without it)'
+  - docs/adr/0037-per-tab-isolation-at-use-time.md
   check:
   - test -f docs/governance/AI-BOM.md
   - grep -q 'anthropic.com/legal/commercial-terms' docs/governance/AI-BOM.md
@@ -2451,12 +2608,13 @@ controls:
   - WAF-OE:OE:05
   - ISO25010:Maintainability
   - ISO25010:Flexibility
+  - ISO27001:A.8.32
   status: implemented
   evidence:
   - GOVERNANCE.md (merging, roles)
   - .github/CODEOWNERS:1-2
   - .github/PULL_REQUEST_TEMPLATE.md
-  - .github/workflows/release.yml:27-37 (release tags must be signed)
+  - .github/workflows/release.yml:30-40 (release tags must be signed)
   check:
   - test -f .github/CODEOWNERS
   - 'live: gh api repos/andreshma/claude-workstation/branches/main/protection'
@@ -2482,6 +2640,7 @@ controls:
   - MCSB:PA-4
   - MCSB:DP-6
   - CIS-v8:3.5
+  - ISO27001:A.5.17
   status: implemented
   evidence:
   - docs/runbook.md#rotating-secrets (rotate or revoke per secret; uninstall and offboarding)

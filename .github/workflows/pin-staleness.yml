@@ -1,0 +1,51 @@
+# Monthly pin staleness (WS-SEC-016): every pin the kit carries without a Dependabot path (the ws-tools.lock binaries
+# and PyPI tools, the tmux plugins' commits, the hash-pinned Python tools, the CI's *_VERSION tools) is compared with
+# its newest upstream final release; a pin more than 90 days behind opens one issue (or updates the open one). Network
+# errors only warn. .github/scripts/pin_staleness.py; offline tests in tests/pin-staleness.sh.
+# GitHub's own actions are pinned by commit SHA with the version as a comment (Dependabot keeps them current).
+name: pin-staleness
+
+on:
+  schedule:
+    - cron: "41 6 2 * *"     # 06:41 UTC on the second of each month
+  workflow_dispatch:
+
+permissions:
+  contents: read            # least privilege: read the repo only
+
+concurrency:
+  group: pin-staleness
+  cancel-in-progress: false
+
+jobs:
+  staleness:
+    name: Pins more than 90 days behind upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write          # open or update the staleness issue; nothing else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare each pin with upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/pin_staleness.py --summary "$GITHUB_STEP_SUMMARY" --issue "$RUNNER_TEMP/stale.md"
+      # One open issue with a fixed title and label: updated in place each month, never one per run.
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ -s "$RUNNER_TEMP/stale.md" ]] || { echo "No pin is stale."; exit 0; }
+          title="Pins more than 90 days behind upstream"
+          gh label create pin-staleness --color FBCA04 --description "A pin behind upstream (pin-staleness.yml)" --force
+          n="$(gh issue list --state open --label pin-staleness --json number,title \
+                 --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [[ -n "$n" ]]; then
+            gh issue edit "$n" --body-file "$RUNNER_TEMP/stale.md"
+          else
+            gh issue create --title "$title" --label pin-staleness --body-file "$RUNNER_TEMP/stale.md"
+          fi

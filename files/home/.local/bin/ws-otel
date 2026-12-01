@@ -45,6 +45,11 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(1, str(Path.home() / ".local/lib"))
+import ws_secrets  # the kit's one list of secret shapes (D-02)
+
+
 def env(new: str, old: str, default: str) -> str:
     """Value of a variable; the name it had before the rename still counts if the new one is not set."""
     return os.environ.get(new) or os.environ.get(old) or default
@@ -58,39 +63,14 @@ RETENTION = int(env("WS_OTEL_RETENTION_DAYS", "WS_OTEL_RETENCION_DIAS", "395"))
 MAX_BODY = 16 * 1024 * 1024
 
 KEEP_ALL = env("WS_OTEL_CONTENT", "WS_OTEL_CONTENIDO", "1") != "0"
-# Secrets by their shape: always redacted, in both modes. One entry per rule of ~/.local/bin/ws-redact, in its order,
-# so the collector masks at least what every other exit of the kit masks (H4); tests/otel-collector.sh feeds both
-# the same sample per rule and fails when ws-redact gains a rule this list lacks. The last three are the collector's
-# own extras. Each pattern keeps what precedes the secret in group 1. (Built in pieces so the kit's secret scanners do
-# not mistake this file for a leak.)
-SECRET_PATTERNS = [
-    r"-----BEGIN [A-Z ]*" + "PRIV" + r"ATE KEY-----[\s\S]*?(?:-----END [A-Z ]*" + "PRIV" + r"ATE KEY-----|\Z)",
-    r"\b((?:ghp|gho|ghu|ghs|ghr|github_pat)_)[A-Za-z0-9_]{20,}",
-    r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
-    r"\b(sk-)[A-Za-z0-9_-]{20,}",
-    r"\b(AKIA|ASIA)[0-9A-Z]{16}\b",
-    r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
-    r"\b[A-Za-z0-9_.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{30,}",
-    r"((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}",
-    r"((?i:[?&]sig=))[^&\s\"]+",
-    r"(://[^/:@\s]+:)[^@\s/]+(?=@)",
-    (r"((?i:password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
-     r"|connectionstring)[\"']?\s*[:=]\s*[\"']?)[^\"'\s;,&]+"),
-    r"AIza[0-9A-Za-z_-]{30,}", r"\b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b", r"(AccountKey=)[A-Za-z0-9+/=]{20,}",
-]
-SECRETS = re.compile("|".join(f"(?:{p})" for p in SECRET_PATTERNS))
-# <private>…</private> spans, the same rule as hooks/memory-filter.sh: case-insensitive, across lines, and an unclosed
-# span runs to the end of the text (H5).
-PRIVATE = re.compile(r"<private>.*?(?:</private>|\Z)|</private>", re.IGNORECASE | re.DOTALL)
+# Secrets by their shape: always redacted, in both modes, with the kit's one list (ws_secrets reads
+# ~/.local/lib/ws-secret-patterns.txt, D-02), so the collector masks what every other exit of the kit masks (H4);
+# tests/secret-patterns.sh runs one corpus through every redactor.
+# <private>…</private> spans: the one rule of the kit, ws_secrets.strip_private (D-10, H5).
+PRIVATE = ws_secrets.PRIVATE
 # A decoded JSON field whose name says it holds a secret: its text value is masked whole.
 SECRET_KEY = re.compile(r"(?i)pass(?:word|wd)?$|pwd|secret|token$|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
                         r"|connection[_-]?string|authorization")
-
-
-def mask(m: re.Match) -> str:
-    """The match with its secret replaced: what precedes the secret (the pattern's group, if any) stays."""
-    kept = next((g for g in m.groups() if g), "")
-    return kept + "[SECRET]"
 
 
 def redact(v):
@@ -103,11 +83,12 @@ def redact(v):
                 return json.dumps(redact(json.loads(v)), ensure_ascii=False)
             except ValueError:
                 pass
-        return SECRETS.sub(mask, PRIVATE.sub("[private]", v))
+        return ws_secrets.redact(ws_secrets.strip_private(v), mask="[SECRET]")[0]
     if isinstance(v, list):
         return [redact(x) for x in v]
     if isinstance(v, dict):
-        return {k: "[SECRET]" if isinstance(x, str) and x and SECRET_KEY.search(str(k)) else redact(x) for k, x in v.items()}
+        return {k: "[SECRET]" if isinstance(x, str) and x and SECRET_KEY.search(str(k)) and not ws_secrets.not_secret(x)
+                else redact(x) for k, x in v.items()}
     return v
 
 

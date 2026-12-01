@@ -60,6 +60,7 @@
 .local/bin/claude-account
 .local/bin/ws-profile
 .local/lib/ws-profile.sh
+.local/lib/ws-level-state.sh
 .config/tmux-claude/accounts.sh
 .local/bin/tmux-recover
 .local/bin/tmux-popup-run
@@ -151,6 +152,7 @@
 .local/bin/ws-anomaly
 .local/bin/ws-memory
 .local/bin/ws-pinned
+.local/bin/ws-sandbox-probe
 .local/bin/ws-mcp-jail
 .local/bin/ws-mcp-keepalive
 .local/bin/ws-mcp-filter
@@ -158,6 +160,8 @@
 .local/bin/ws-egress-proxy
 .local/bin/ws-settings
 .local/lib/ws_mcp_policy.py
+.local/lib/ws_secrets.py
+.local/lib/ws-secret-patterns.txt
 .config/ws-mcp/filter.json
 .config/ws-mcp/egress.json
 .config/claude-levels/network.json
@@ -167,12 +171,21 @@
 .local/lib/ws-npm/azure-mcp/
 .local/lib/ws-npm/chrome-devtools-mcp/
 .local/lib/ws-npm/agent-browser/
+.local/lib/ws-npm/sandbox-runtime/
 .config/ws-kit/allowed_signers
+.config/ws-gate/checkov.yaml
+.config/ws-gate/tflint.hcl
 .config/agent-browser/config.json
 .config/agent-browser/policy.json
 .config/agent-browser/allowed-domains.txt
 .config/claude-levels/normal-adds.json
 .local/lib/ws-mirror.sh
 .local/lib/ws-tools.lock
+.local/lib/ws-keys/
+.local/lib/ws-py/checkov/
+.local/lib/ws-py/markitdown/
+.local/lib/ws-py/pre-commit/
+.local/lib/ws-py/ruff/
+.local/lib/ws-py/uv/
 .local/bin/ws-plugins
 .config/tmux-claude/plugins.lock

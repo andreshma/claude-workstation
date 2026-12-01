@@ -11,7 +11,8 @@
 # `ws-copilot login` (Claude Console OAuth, no API key to store); otherwise `claude -p` with your
 # subscription (Alt+a/e/x only, 2–3 s). The copilot login lives in its own directory
 # (~/.config/anthropic-copilot) so that Claude Code never picks it up as a credential.
-# Before sending, the text goes through _ai_redact (tokens, passwords, keys, JWTs).
+# Before sending, the text goes through «ws-redact --private»: no <private> spans (D-10) and the kit's one list of
+# secret shapes (D-02); without that list nothing is sent (ws-redact withholds the text).
 # Controls: AI_SHELL_GHOST=0 turns off the gray suggestion · AI_SHELL_API_MODEL · AI_SHELL_MODEL.
 # Cost/abuse protection: 1 query in flight, at least 0.8 s between queries, and after 3 failures
 # in a row the API is paused for 5 min (circuit breaker) and the fallback is used.
@@ -20,19 +21,6 @@ _AI_DIR="$HOME/.cache/ai-shell"
 mkdir -p "$_AI_DIR" && chmod 700 "$_AI_DIR"
 _AI_ANT_DIR="${AI_SHELL_ANT_DIR:-$HOME/.config/anthropic-copilot}"
 _ai_key_state=""                     # API engine: "" = not checked · ok · no
-
-# _ai_redact — strips secret patterns from stdin before text is sent to the model.
-_ai_redact() {
-  sed -E \
-    -e 's/(ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{16,}/[REDACTED]/g' \
-    -e 's/sk-ant-[A-Za-z0-9_-]{16,}/[REDACTED]/g' \
-    -e 's/AKIA[0-9A-Z]{16}/[REDACTED]/g' \
-    -e 's/(AccountKey|SharedAccessSignature|password|passwd|pwd|secret|token|client_secret|api[_-]?key)([=: ]+)[^ ;&"]+/\1\2[REDACTED]/Ig' \
-    -e 's/--(account-key|password|client-secret|sas-token|secret|token)([= ]+)[^ ;&"]+/--\1\2[REDACTED]/Ig' \
-    -e 's/(Bearer|Basic) [A-Za-z0-9._~+\/=-]{12,}/\1 [REDACTED]/g' \
-    -e 's/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/[JWT-REDACTED]/g' \
-    -e 's/-----BEGIN [A-Z ]*PRIVATE KEY-----.*/[KEY-REDACTED]/g'
-}
 
 # _ai_context — environment facts that help suggest well (no variables or files).
 _ai_context() {
@@ -115,7 +103,7 @@ _ai_suggest() {
   local request="$READLINE_LINE" r
   [[ -n "${request// }" ]] || { printf '\n  Type what you want to do and press Alt+a\n' >&2; return; }
   printf '\n  ⏳ thinking…' >&2
-  r="$({ _ai_context; printf '\nRequest: %s\n' "$request"; } | _ai_redact \
+  r="$({ _ai_context; printf '\nRequest: %s\n' "$request"; } | "$HOME/.local/bin/ws-redact" --private \
       | _ai_query "$_AI_RULES
 Return ONLY the bash command, with no explanation or code fences, on ONE line (join steps with && or |)." 200 | _ai_clean | head -1)"
   printf '\r\033[K' >&2
@@ -130,7 +118,7 @@ _ai_explain() {
   local cmd="$READLINE_LINE" out
   [[ -n "${cmd// }" ]] || { printf '\n  Type or paste a command and press Alt+e\n' >&2; return; }
   printf '\n  ⏳ reviewing…' >&2
-  out="$({ _ai_context; printf '\nCommand: %s\n' "$cmd"; } | _ai_redact \
+  out="$({ _ai_context; printf '\nCommand: %s\n' "$cmd"; } | "$HOME/.local/bin/ws-redact" --private \
     | _ai_query "$_AI_RULES
 Explain what the command does, part by part, in short bullets (at most 8). End with a line \"Risk: low|medium|high — reason\"." 500)"
   printf '\r\033[K' >&2
@@ -144,7 +132,7 @@ _ai_fix() {
   [[ -n "$last" ]] || return
   [[ -n "${TMUX_PANE:-}" ]] && screen="$(tmux capture-pane -p -t "$TMUX_PANE" -S -40 2>/dev/null | tail -40)"
   printf '\n  ⏳ fixing…' >&2
-  r="$({ _ai_context; printf '\nLast command: %s\nRecent terminal output:\n%s\n' "$last" "$screen"; } | _ai_redact \
+  r="$({ _ai_context; printf '\nLast command: %s\nRecent terminal output:\n%s\n' "$last" "$screen"; } | "$HOME/.local/bin/ws-redact" --private \
       | _ai_query "$_AI_RULES
 The last command failed. Return ONLY the corrected command on ONE line, with no explanation." 200 | _ai_clean | head -1)"
   printf '\r\033[K' >&2
@@ -198,7 +186,7 @@ _ai_ghost_launch() {
   (
     {
       r="$({ _ai_context; printf 'Recent commands:\n'; HISTTIMEFORMAT='' history 5 | sed 's/^ *[0-9]* *//'
-             printf '\nTyped text: %s\n' "$t"; } | _ai_redact | _ai_api "$_AI_GHOST_RULES" 60 3 | _ai_clean | head -1)"
+             printf '\nTyped text: %s\n' "$t"; } | "$HOME/.local/bin/ws-redact" --private | _ai_api "$_AI_GHOST_RULES" 60 3 | _ai_clean | head -1)"
       printf '%s\n' "$r" > "$_AI_GHOST_FILE.tmp" && mv "$_AI_GHOST_FILE.tmp" "$_AI_GHOST_FILE"
     } >/dev/null 2>&1 &
     echo $! > "$_AI_GHOST_FILE.pid"

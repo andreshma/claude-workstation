@@ -14,6 +14,9 @@
 #                git push, terraform…), loaded with --settings on top of every source (ADR-013: the base is strict
 #                and the levels add). A «claude» typed by hand starts strict; claude-resume and every kit launcher
 #                start normal.
+#             At full and normal a command that runs inside the sandbox does not ask (autoAllowBashIfSandboxed,
+#             ADR-038); push, recursive rm, git reset --hard and git clean still ask, and at full so do the tools
+#             normal excludes (LEVEL_ASKS, excluded_asks below).
 #   bare      🔓  Claude almost as it ships: no sandbox and without the kit's allow/ask permissions (it asks like
 #                Claude without the kit). The FLOOR of ADR-013 stays, which no level turns off: the deny rules
 #                (credentials, secrets, bypassing the git gate) and guard.sh. Also the hooks that do not restrict
@@ -58,6 +61,12 @@
 #      tmux-level --prefix PANE          prints the profile prefix a restart of that pane types
 #      tmux-level --fenced settings.json   prints the copy of that profile with the fence of this process's profile
 #                                     (WS_PROFILE, else the one of CLAUDE_CONFIG_DIR), or the same path if none
+#      tmux-level --mark-state [level]   (claude-resume only) records the tab's level state for the Claude it starts
+# Level state (A8): a repository's .claude/settings.json can set WS_LEVEL, WS_PROFILE, WS_AGENT or WS_SOLO_UNTIL through
+# its «env» block, and Claude Code hands that to its hooks and MCP servers. So claude-resume, before it starts Claude,
+# has --mark-state write what the tab's shell gave it to ~/.local/state/ws-level/<pid of claude-resume> (0600, folder
+# 0700), with the pane and the process start time; guard.sh, ws-runtime-gate.sh and the MCP filter find it by walking up
+# their process tree (~/.local/lib/ws-level-state.sh) and trust it over the environment.
 set -euo pipefail
 PATH="$HOME/.local/bin:$PATH"   # the tmux server that runs this from a menu may not have it
 D="${WS_LEVELS_DIR:-$HOME/.config/claude-levels}"
@@ -80,6 +89,47 @@ MERGE='def m(a; b): reduce (b | keys_unsorted[]) as $k (a;
              elif (a[$k] | type) == "array" and (b[$k] | type) == "array" then (a[$k] + b[$k] | unique)
              else b[$k] end));
   reduce .[] as $o ({}; m(.; $o))'
+
+# Auto-allow inside the sandbox (ADR-038, owner decision D8): at normal and full a command that runs in the sandbox no
+# longer asks. Per the sandboxing docs («Auto-allow mode»), a command outside the sandbox still goes through the
+# permission flow, deny rules still block and content-scoped ask rules still prompt. These asks keep a prompt on what
+# used to rely on the blanket one: pushing, and destroying local work (A18).
+LEVEL_ASKS=('git push*' 'git -C * push*' 'git -c * push*' 'rm -r*' 'rm -R*' 'rm -fr*' 'rm -fR*' 'rm -f -r*'
+  'rm --recursive*' 'find * -delete*' 'git reset --hard*' 'git clean -*' 'git checkout -- *' 'git checkout .'
+  'git stash drop*' 'git stash clear*' 'git branch -D*')
+# Normal's excluded commands become ask rules where nothing excludes them (solo and its variants, full: ADR-022,
+# ADR-038), minus what only reads (A19). az and gh become the subcommands that change something, reveal a secret or
+# call an arbitrary API, so «az account show» or «gh pr view» (in the allow list) do not ask; every other tool asks
+# for everything (kubectl, helm, terraform, aws, the database clients, git push|pull|fetch|clone).
+RO_EXCLUDED=('docker ps *' 'docker images *' 'docker logs *' 'docker inspect *' 'docker version' 'docker info'
+  'docker compose ps *' 'docker compose logs *' 'git ls-remote *' 'obsidian-ro *')
+AZ_ASKS=('login*' 'logout*' 'rest*' 'extension *' 'config *' 'account clear*' 'bicep install*')
+AZ_VERBS=(create delete update set add remove assign start stop restart deploy import export purge rotate regenerate
+  invoke run upgrade scale reset apply lock unlock move swap sync upload download renew approve reject enable disable
+  register unregister attach detach grant revoke failover restore cancel execute connect ssh install tag
+  get-credentials get-access-token generate-sas list-keys keys secret credential show-connection-string
+  connection-string)
+GH_ASKS=('api*' 'auth *' 'secret*' 'variable*' 'gist*' 'ssh-key*' 'gpg-key*' 'extension*' 'codespace*' 'alias*' 'config set*' 'project*'
+  'cache delete*' 'repo clone*' 'repo create*')
+GH_VERBS=(create delete edit close reopen merge comment review ready lock unlock transfer pin unpin develop rerun
+  cancel run enable disable upload rename archive unarchive fork sync set-default deploy-key add remove revert
+  update-branch link unlink clone checkout install)
+# excluded_asks — JSON {"permissions": {"ask": [...]}} from normal's excludedCommands on stdin (the normal profile).
+excluded_asks() {
+  local -a asks=() v
+  for v in "${AZ_ASKS[@]}"; do asks+=("az $v"); done
+  for v in "${AZ_VERBS[@]}"; do asks+=("az * $v*"); done
+  for v in "${GH_ASKS[@]}"; do asks+=("gh $v"); done
+  for v in "${GH_VERBS[@]}"; do asks+=("gh * $v*"); done
+  jq -c --argjson ro "$(jq -nc '$ARGS.positional' --args "${RO_EXCLUDED[@]}")" '($ARGS.positional) as $tool
+    | {permissions: {ask: ([(.sandbox.excludedCommands // [])[]
+      | select(. as $c | any($ro[]; . == $c) | not)
+      | if . == "az *" then ($tool | map(select(startswith("az ")))[])
+        elif . == "gh *" then ($tool | map(select(startswith("gh ")))[]) else . end
+      | "Bash(" + . + ")"] | unique)}}' --args "${asks[@]}"
+}
+# level_asks — JSON array of the ask rules of LEVEL_ASKS.
+level_asks() { jq -nc '$ARGS.positional | map("Bash(" + . + ")")' --args "${LEVEL_ASKS[@]}"; }
 
 # isolate <folder> — JSON {deny: […], allow: […]} so that sandboxed commands read ONLY this project: it denies the
 # folders where your other repos and documents live (those in roots.txt and those of the Windows profile) and allows
@@ -116,7 +166,52 @@ isolate() {
 profile() {
   local out
   out="$(profile_body "$@")" || return $?
-  jq --arg xs "$(inbound "$1")" '. + {disableAllHooks: false} | if $xs == "" then . else .crossSessionInbound = $xs end' <<<"$out"
+  out="$(jq --arg xs "$(inbound "$1")" '. + {disableAllHooks: false} | if $xs == "" then . else .crossSessionInbound = $xs end' <<<"$out")" \
+    || return 1
+  jq --argjson x "$(extras)" '
+      .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + $x.denyRead) | unique)
+    | .sandbox.network.deniedDomains = (((.sandbox.network.deniedDomains // []) + $x.deniedDomains) | unique)
+    | .permissions.deny = (((.permissions.deny // []) + $x.deny) | unique)
+    | if $x.enabled then .sandbox.enabled = true else . end
+    | if (.sandbox.filesystem.denyRead | length) == 0 then del(.sandbox.filesystem.denyRead) else . end
+    | if (.sandbox.filesystem | length) == 0 then del(.sandbox.filesystem) else . end
+    | if (.sandbox.network.deniedDomains | length) == 0 then del(.sandbox.network.deniedDomains) else . end
+    | if (.sandbox.network | length) == 0 then del(.sandbox.network) else . end
+    | if (.permissions.deny | length) == 0 then del(.permissions.deny) else . end
+    | if (.permissions | length) == 0 then del(.permissions) else . end' <<<"$out"
+}
+
+# Extra settings (a plugin's sandbox profile): every *.json in ~/.config/claude-levels/extra/ (owner-local, 0600,
+# never in the kit) is merged into every profile this script generates, full included, so a plugin can require
+# sandbox reads and hosts to be denied for its runs without the kit naming it. It can only tighten: the lists
+# sandbox.filesystem.denyRead, sandbox.network.deniedDomains and permissions.deny are appended, and
+# sandbox.enabled true is kept; any other key is ignored with a warning. A file that is not JSON, is not yours or that
+# others can write is skipped with a warning, never fatal. Warnings go to stderr and to the audit log.
+EXTRA="${WS_LEVEL_EXTRA:-$HOME/.config/claude-levels/extra}"
+extra_warn() {
+  echo "⚠ tmux-level: $1" >&2
+  "$HOME/.claude/hooks/audit.sh" level-extra "$1" <<<'{"cwd":"/"}' >/dev/null 2>&1 || true
+}
+# extras — {"denyRead": [...], "deniedDomains": [...], "deny": [...], "enabled": bool} from every accepted file.
+extras() {
+  local f j ign acc='{"denyRead": [], "deniedDomains": [], "deny": [], "enabled": false}'
+  for f in "$EXTRA"/*.json; do
+    [[ -f "$f" ]] || continue
+    if [[ ! -O "$f" || -n "$(find "$f" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
+      extra_warn "${f##*/}: not yours or writable by others, skipped (chmod 600)"; continue
+    fi
+    if ! j="$(jq -c 'if type == "object" then . else error("not an object") end' "$f" 2>/dev/null)"; then
+      extra_warn "${f##*/}: not a JSON object, skipped"; continue
+    fi
+    ign="$(jq -r '. as $r | [paths(type != "object" and type != "array") | map(tostring) | join(".")
+      | select((test("^(sandbox\\.filesystem\\.denyRead|sandbox\\.network\\.deniedDomains|permissions\\.deny)\\.[0-9]+$")
+                or (. == "sandbox.enabled" and $r.sandbox.enabled == true)) | not)] | unique | join(", ")' <<<"$j")"
+    [[ -z "$ign" ]] || extra_warn "${f##*/}: only tightening keys are taken, ignored: $ign"
+    acc="$(jq -c --argjson j "$j" 'def strs(x): if (x | type) == "array" then [x[] | strings] else [] end;
+      .denyRead += strs($j.sandbox.filesystem.denyRead) | .deniedDomains += strs($j.sandbox.network.deniedDomains)
+      | .deny += strs($j.permissions.deny) | .enabled = (.enabled or ($j.sandbox.enabled == true))' <<<"$acc")"
+  done
+  printf '%s\n' "$acc"
 }
 
 # inbound <level> — crossSessionInbound for that level (code.claude.com/docs/en/cross-session-messaging, «Control
@@ -133,14 +228,26 @@ inbound() {
   case "$v" in hold|accept|refuse) echo "$v" ;; default) echo "" ;; *) [[ "$1" == solo* ]] && echo hold || echo accept ;; esac
 }
 
+# normal_adds — normal-adds.json (its excluded commands) with the sandbox on and admin-required (A2); {} plus those
+# flags when the file is unreadable or not an object, never something half-read.
+normal_adds() {
+  { jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}'; } \
+    | jq -c '.sandbox = ((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true})'
+}
+
 profile_body() {   # level [settings] [project folder] → JSON, without the floor (profile adds it)
   local s="${2:-$USR}" reads='{"deny":[],"allow":[]}'; [[ -f "$s" ]] || s=/dev/null
   case "$1" in
     full)
       # Your whole settings.json (permissions, hooks, bar…) minus the list of commands that leave the sandbox. With
       # the project folder, reads are also limited to that project.
+      # Commands inside the sandbox run without asking (ADR-038); what normal excludes (az, gh, git push, kubectl…)
+      # asks here, because at full it runs inside the sandbox and auto-allow would let it through.
       [[ -n "${3:-}" && "${WS_FULL_READ:-1}" != 0 ]] && reads="$(isolate "$3")"
-      jq --argjson reads "$reads" --argjson net "$(net full)" '(. // {}) | .sandbox = (((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false}) | del(.excludedCommands))
+      local fa; fa="$(normal_adds | excluded_asks | jq -c --argjson l "$(level_asks)" '.permissions.ask + $l')"
+      jq --argjson reads "$reads" --argjson net "$(net full)" --argjson asks "$fa" '(. // {})
+          | .sandbox = (((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true}) | del(.excludedCommands))
+          | .permissions.ask = (((.permissions.ask // []) + $asks) | unique)
           | .sandbox.network.deniedDomains = (((.sandbox.network.deniedDomains // []) + ($net.deniedDomains // [])) | unique)
           | if $net.strictAllowlist == true then .sandbox.network.strictAllowlist = true else . end
           | .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + $reads.deny) | unique)
@@ -158,9 +265,10 @@ profile_body() {   # level [settings] [project folder] → JSON, without the flo
       # is added (strict), never something half-read. Either way the sandbox is on and admin-required (A2):
       # allowUnsandboxedCommands false passed with --settings makes Claude Code ignore what a repository's settings
       # do to loosen it (enabled false, excludedCommands, allowedDomains…; code.claude.com/docs/en/sandboxing,
-      # «Repository settings under an admin-required sandbox»).
-      { jq -e 'if type == "object" then . else error("not an object") end' "$ADDS" 2>/dev/null || echo '{}'; } \
-        | jq '.sandbox = ((.sandbox // {}) + {enabled: true, allowUnsandboxedCommands: false, failIfUnavailable: true})' ;;
+      # «Repository settings under an admin-required sandbox»). Commands inside the sandbox run without asking
+      # (ADR-038); push and the commands that destroy local work keep asking (level_asks).
+      normal_adds | jq --argjson l "$(level_asks)" '.sandbox.autoAllowBashIfSandboxed = true
+        | .permissions.ask = (((.permissions.ask // []) + $l) | unique)' ;;
     solo|solo-net|solo-unsandboxed)
       # Solo mode never self-approves a credentialed network tool (ADR-022, WS-AI-004): every command normal excludes
       # from the sandbox (az, gh, git push, kubectl…) becomes an «ask» rule, which the auto-mode classifier cannot
@@ -169,9 +277,11 @@ profile_body() {   # level [settings] [project folder] → JSON, without the flo
       # come back, each one still asking you. solo-unsandboxed: the sandbox is off; the same ask rules stay.
       [[ -f "$SOLO" ]] || { echo "$SOLO is missing" >&2; return 1; }
       jq -e 'type == "object"' "$SOLO" >/dev/null 2>&1 || { echo "$SOLO is not valid JSON" >&2; return 1; }
+      # The read-only exclusions do not ask (A19), and az and gh ask only for what changes something (excluded_asks).
+      # solo-net takes normal's exclusions without normal's own asks: unattended work deletes its build folders.
       local adds asks sn
-      adds="$(profile normal)"
-      asks="$(jq -c '{permissions: {ask: ((.sandbox.excludedCommands // []) | map("Bash(" + . + ")"))}}' <<<"$adds")"
+      adds="$(normal_adds)"
+      asks="$(excluded_asks <<<"$adds")"
       sn="$(jq -c '{sandbox: {network: .}}' <<<"$(net solo)")"
       case "$1" in
         solo) jq -s "$MERGE" "$SOLO" <(echo "$asks") <(echo "$sn") ;;
@@ -224,7 +334,9 @@ profile_prefix() {
 # sandbox.filesystem.denyRead and Read deny rules for the other profiles' conversations and Claude logins. Lists merge
 # across sources, so the copy only ADDS. In a custom profile's tab (another organisation, ADR-021) the copy also
 # refuses messages from your other sessions and denies SendMessage and ListAgents, so the tab can neither be steered by
-# nor write to a session of another organisation (ADR-033; it also loses messaging its own subagents and teammates).
+# nor write to a session of another organisation (ADR-033; it also loses messaging its own subagents and teammates),
+# and sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: no telemetry, error reports, /feedback or auto-update to Anthropic
+# from client work (owner decision D18); the owner's own OTel export variables are left as they are.
 # No fence and no custom profile, no ws-profile or a file that is not JSON: the same path.
 fenced() {
   local f="$1" n="${WS_PROFILE:-}" fj out tmp custom=false
@@ -249,6 +361,7 @@ fenced() {
       | .sandbox.filesystem.denyRead = (((.sandbox.filesystem.denyRead // []) + (($fe.dirs + $fe.files) | map("/" + .))) | unique)
       | .permissions.deny = (((.permissions.deny // []) + ($fe.dirs | map("Read(/" + . + "/**)")) + ($fe.files | map("Read(/" + . + ")"))) | unique)
       | if $custom then .crossSessionInbound = "refuse" | .permissions.deny = ((.permissions.deny + ["SendMessage", "ListAgents"]) | unique)
+          | .env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
         else . end' \
       "$f" > "$tmp" 2>/dev/null; then
     chmod 600 "$tmp" && mv -f "$tmp" "$out" && printf '%s\n' "$out" && return 0
@@ -256,6 +369,44 @@ fenced() {
   rm -f "$tmp"; echo "tmux-level: could not add the profile fence to $f" >&2
   $custom && return 1   # a custom profile's tab never starts without its refusal
   printf '%s\n' "$f"
+}
+
+# mark_state [level] — the level state of the Claude that claude-resume is about to start (A8, header). It keys the
+# file on the caller's pid, so only the process that becomes Claude, or waits for it, is ever described. It refuses
+# (and still exits 0: a launch never fails on it) from inside Claude (CLAUDECODE) or when the caller is not
+# claude-resume: Claude cannot «exec tmux-level --mark-state bare» from its shell to describe itself. Values that do
+# not look right are left empty, never guessed. Files of processes that are gone are removed on the way.
+NAME_RE='^[a-z0-9][a-z0-9_-]{0,31}$'
+mark_state() {
+  local lv="${1:-}" pp="$PPID" sd f tmp st rest prof="${WS_PROFILE:-}" ag="${WS_AGENT:-}" su="${WS_SOLO_UNTIL:-}"
+  local pane="${TMUX_PANE:-}"; local -a argv=() fl=()
+  [[ -z "${CLAUDECODE:-}" ]] || { echo "tmux-level --mark-state: not from inside Claude" >&2; return 0; }
+  mapfile -d '' -t argv < "/proc/$pp/cmdline" 2>/dev/null || return 0
+  [[ "${argv[0]##*/}" == claude-resume || "${argv[1]:-}" == */claude-resume || "${argv[1]:-}" == claude-resume ]] \
+    || { echo "tmux-level --mark-state: only claude-resume records a level state" >&2; return 0; }
+  [[ "$lv" =~ ^(full|normal|bare|solo)$ ]] || lv=""
+  if ! [[ "$prof" =~ $NAME_RE ]]; then
+    case "${CLAUDE_CONFIG_DIR:-}" in
+      ""|"$HOME/.claude") prof=work ;; "$HOME/.claude-personal") prof=personal ;;
+      "$HOME/.claude-profiles/"*) prof="${CLAUDE_CONFIG_DIR#"$HOME/.claude-profiles/"}" ;; *) prof="" ;;
+    esac
+    [[ "$prof" =~ $NAME_RE ]] || prof=""
+  fi
+  [[ "$ag" =~ $NAME_RE && "$ag" != none ]] || ag=""
+  [[ "$su" =~ ^[0-9]{1,12}$ ]] || su=""
+  [[ "$pane" =~ ^%[0-9]+$ ]] || pane=""
+  { IFS= read -r st < "/proc/$pp/stat"; } 2>/dev/null || return 0
+  rest="${st##*) }"; read -ra fl <<<"$rest"
+  [[ "${fl[19]:-}" =~ ^[0-9]+$ ]] || return 0
+  sd="${WS_LEVEL_STATE_DIR:-$HOME/.local/state/ws-level}"
+  { mkdir -p "$sd" && chmod 700 "$sd"; } 2>/dev/null || return 0
+  for f in "$sd"/[0-9]*; do [[ -f "$f" && ! -d "/proc/${f##*/}" ]] && rm -f -- "$f"; done
+  tmp="$(mktemp "$sd/.state.XXXXXX" 2>/dev/null)" || return 0
+  if printf 'start=%s\nlevel=%s\nprofile=%s\nagent=%s\nsolo_until=%s\npane=%s\n' \
+       "${fl[19]}" "$lv" "$prof" "$ag" "$su" "$pane" > "$tmp" && chmod 600 "$tmp" && mv -f -- "$tmp" "$sd/$pp"; then
+    return 0
+  fi
+  rm -f -- "$tmp"; return 0
 }
 
 # tracked_local <folder> — 0 when the folder's repository tracks .claude/settings.local.json (in the folder or at the
@@ -308,6 +459,7 @@ case "${1:-}" in
   --command) : "${2:?level}"; pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(canon "$2")" "${3:-}")" || exit 1
              echo "$(profile_prefix "$ppane")$pre$c"; exit 0 ;;
   --fenced) fenced "${2:?settings file}"; exit $? ;;
+  --mark-state) mark_state "${2:-}"; exit 0 ;;
   --new-tab-command) pre="$(agent_env "$agent")" || exit 1; c="$(command_for "$(default_level)" "${2:-}")" || exit 1
              echo "$pre$c"; exit 0 ;;
   default)
@@ -358,7 +510,7 @@ case "$level" in
   normal)   tmux set -wu -t "$win" @clevel \; set -wu -t "$win" @clevel_ico ;;
 esac
 # Solo mode is a different start: choosing a level leaves it, with its expiry and unsandboxed marks.
-for o in @csolo @csolo_until @csolo_nosb @csolo_net; do tmux set -wu -t "$win" "$o" 2>/dev/null || true; done
+for o in @csolo @csolo_until @csolo_nosb @csolo_net @csolo_expiring; do tmux set -wu -t "$win" "$o" 2>/dev/null || true; done
 if [[ -n "$agent" && "$agent" != none ]]; then tmux set -w -t "$win" @cagent "$agent"; else tmux set -wu -t "$win" @cagent 2>/dev/null || true; fi
 d="$(mkdir -p "$HOME/.local/share/ws-telemetry/levels" && echo "$HOME/.local/share/ws-telemetry/levels")"
 jq -nc --arg n "$level" --arg p "$(basename "$(tmux display -p -t "$pane" '#{pane_current_path}')")" \

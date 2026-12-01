@@ -13,7 +13,7 @@ _claude_cmd() {
 }
 
 # _claude_mark [window] — marks a new tab with the level it starts at, when that is «full» (🔒), as tmux-level does.
-# shellcheck disable=SC2120  # the window is optional: tw and two mark the current one, tmux-open passes its own
+# shellcheck disable=SC2120  # the window is optional: without one, the current tab is marked
 _claude_mark() {
   [[ "$("$HOME/.local/bin/tmux-level" default 2>/dev/null)" == full ]] || return 0
   tmux set -w ${1:+-t "$1"} @clevel full \; set -w ${1:+-t "$1"} @clevel_ico "🔒" 2>/dev/null
@@ -27,25 +27,33 @@ twt() {
   tw "$w" "$(basename "$r")@${2//\//-}"
 }
 
+# _tw_lit <text> — a literal value for tmux's -c and -n, which are expanded as formats: every # doubled (WS-SEC-028).
+# _tw_name <text> — a tab name tmux accepts: control characters become «?» (tmux 3.7 and later refuse them, E-03).
+_tw_lit() { printf '%s' "${1//#/##}"; }
+_tw_name() { _tw_lit "${1//[[:cntrl:]]/?}"; }
+
 # tp <dir> — adds <dir> as a pane of the current tab with Claude and rearranges as tiled.
 tp() {
-  local d; d="$(realpath -e "${1:-.}")" || return 1
-  tmux split-window -c "$d" \; select-layout tiled \; send-keys "$(_claude_cmd "$d")" Enter
+  local d p; d="$(realpath -e "${1:-.}")" || return 1
+  p="$(tmux split-window -P -F '#{pane_id}' -c "$(_tw_lit "$d")")" && [[ "$p" == %* ]] || { echo "tp: the pane could not be opened" >&2; return 1; }
+  tmux select-layout tiled \; send-keys -t "$p" "$(_claude_cmd "$d")" Enter
+}
+
+# _tw_open <dir> <name> [claude args] — a new tab in <dir> that starts Claude. Nothing is typed unless the tab was
+# created: with an empty target, send-keys would type into the pane you are in (E-03).
+_tw_open() {
+  local d w; d="$(realpath -e "${1:-.}")" || return 1
+  w="$(tmux new-window -P -F '#{window_id}' -n "$(_tw_name "${2:-$(basename "$d")}")" -c "$(_tw_lit "$d")")" \
+    && [[ "$w" == @* ]] || { echo "tw: the tab could not be opened" >&2; return 1; }
+  tmux send-keys -t "$w" "$(_claude_cmd "$d")${3:+ $3}" Enter
+  _claude_mark "$w"
 }
 
 # tw <dir> [name] — project tab with Claude only, full screen (no side shell).
-tw() {
-  local d; d="$(realpath -e "${1:-.}")" || return 1
-  tmux new-window -n "${2:-$(basename "$d")}" -c "$d" \; send-keys "$(_claude_cmd "$d")" Enter
-  _claude_mark
-}
+tw() { _tw_open "${1:-.}" "${2:-}"; }
 
 # two <dir> [name] — like tw, but starts Claude with Opus (Menu → Open a folder with Opus).
-two() {
-  local d; d="$(realpath -e "${1:-.}")" || return 1
-  tmux new-window -n "${2:-$(basename "$d")}" -c "$d" \; send-keys "$(_claude_cmd "$d") --model opus" Enter
-  _claude_mark
-}
+two() { _tw_open "${1:-.}" "${2:-}" "--model opus"; }
 
 # WSL ↔ Windows bridge and prompt with context
 # shellcheck source=/dev/null

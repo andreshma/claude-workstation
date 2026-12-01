@@ -30,7 +30,7 @@ check "project .mcp.json servers are not approved wholesale" jq -e '.enableAllPr
 check "the official claude-security plugin is enabled" jq -e '.enabledPlugins["claude-security@claude-plugins-official"] == true' "$S"
 check "the guard blocks when it fails (onFailure)" jq -e '[.hooks.PreToolUse[].hooks[] | select(.command == "~/.claude/hooks/guard.sh") | .onFailure] == ["block"]' "$S"
 check "untrusted-content on WebFetch, WebSearch and MCP" jq -e '[.hooks.PostToolUse[] | select(.matcher == "^(WebFetch|WebSearch|mcp__.*)$") | .hooks[].command] == ["~/.claude/hooks/untrusted-content.sh"]' "$S"
-check "untrusted-content on network Bash commands (if rules)" jq -e '[.hooks.PostToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | startswith("~/.claude/hooks/untrusted-content.sh")) | .if] | index("Bash(curl *)") != null and index("Bash(gh issue view *)") != null' "$S"
+check "untrusted-content on Bash: one entry, no if rule (the hook picks the network commands)" jq -e '[.hooks.PostToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | startswith("~/.claude/hooks/untrusted-content.sh"))] | length == 1 and (.[0] | has("if") | not)' "$S"
 check "prompt-screen on UserPromptSubmit" jq -e '[.hooks.UserPromptSubmit[].hooks[].command] | index("~/.claude/hooks/prompt-screen.sh") != null' "$S"
 check "config-change on ConfigChange" jq -e '.hooks.ConfigChange[0].hooks[0].command == "~/.claude/hooks/config-change.sh"' "$S"
 for f in guard.sh untrusted-content.sh prompt-screen.sh config-change.sh; do
@@ -46,7 +46,7 @@ for r in 'Bash(ws-memory*)' 'Bash(ws-stop-all --clear*)' 'Bash(ws-telemetry budg
          'Edit(~/.config/agent-browser/**)' 'Edit(~/.config/ws-telegram/**)'; do
   check "deny rule $r" has "$S" "$r"
 done
-for r in 'Bash(*.exe*)' 'mcp__mempalace__*add*' 'Bash(mempalace *)' 'Bash(ws-kit-update*--allow-unsigned*)' 'Bash(ws-telegram approve*)' \
+for r in 'Bash(*.exe)' 'Bash(*.exe *)' 'mcp__mempalace__*add*' 'Bash(mempalace *)' 'Bash(ws-kit-update*--allow-unsigned*)' 'Bash(ws-telegram approve*)' \
          'Bash(ws-telegram notify off*)' 'Bash(ws-telegram quiet*)' 'Bash(ws-telegram off*)'; do
   check "ask rule $r" jq -e --arg r "$r" '.permissions.ask | index($r) != null' "$S"
 done
@@ -200,6 +200,27 @@ check "--managed --dry-run lists the drop-in, the root guard and runtime gate an
 check "--managed --dry-run runs no sudo and installs nothing else" bash -c "[[ ! -e '$H/sudo.log' && ! -e '$H/mh/.claude' ]]"
 HOME="$H/mh" PATH="$H/mh/bin:$PATH" bash "$root/install.sh" --managed --win-user tester </dev/null >/dev/null 2>&1; r=$?
 check "--managed without a terminal refuses and runs no sudo" bash -c "[[ $r != 0 && ! -e '$H/sudo.log' ]]"
+
+# A16: the deny rules block the write forms of core.hooksPath and leave the reads alone. denied <file> <command> —
+# 0 when a Bash(…) deny rule of the file matches the command (Claude Code's wildcard: * is any text).
+denied() {
+  jq -r '.permissions.deny[] | select(startswith("Bash(")) | .[5:-1]' "$1" | python3 -c '
+import re, sys
+cmd = sys.argv[1]
+sys.exit(0 if any(re.fullmatch(".*".join(map(re.escape, r.rstrip("\n").split("*"))), cmd) for r in sys.stdin) else 1)' "$2"
+}
+not_denied() { ! denied "$@"; }
+for f in "$S" "$M"; do
+  for c in 'git config core.hooksPath /dev/null' 'git config --global core.hooksPath /tmp/x' 'git config --unset core.hooksPath' \
+           'git config --global --unset-all core.hooksPath' 'git config unset core.hooksPath' 'git config set core.hooksPath x' \
+           'git config --replace-all core.hooksPath x' 'git -c core.hooksPath=/dev/null commit -m x'; do
+    check "${f##*/} denies: $c" denied "$f" "$c"
+  done
+  for c in 'git config --get core.hooksPath' 'git config --global --get core.hooksPath' 'git config core.hooksPath' \
+           'git config get core.hooksPath'; do
+    check "${f##*/} lets the read through: $c" not_denied "$f" "$c"
+  done
+done
 
 printf 'hooks-settings: %d ok, %d failed\n' "$ok" "$bad"
 (( bad == 0 ))

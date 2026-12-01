@@ -9,11 +9,14 @@
 #
 # Usage:
 #   ws-profile new NAME [--tenant ID] [--subscription ID] [--aws-profile NAME] [--share-with PROFILE]
-#                  [--memory off|on|wing:W] [--label TEXT] [--colour COLOUR] [--claude-dir work|personal] [--no-login]
+#                  [--memory off|on|wing:W] [--label TEXT] [--colour COLOUR] [--claude-dir work|personal] [--git-ado az]
+#                  [--claude-md shared|overlay|none] [--no-login]
 #                                   creates it and guides each login here (Claude, az, gh, kubeconfig, aws); in a
 #                                   terminal, never from Claude. --share-with links its conversations to PROFILE's;
 #                                   --claude-dir reuses that account's Claude login (another Azure tenant, same org);
-#                                   --aws-profile sets AWS_PROFILE in its tabs (a profile of its own AWS config)
+#                                   --aws-profile sets AWS_PROFILE in its tabs (a profile of its own AWS config);
+#                                   --git-ado az: git to Azure DevOps with the profile's az login (B-05)
+#                                   --claude-md overlay|none: its own CLAUDE.md, or none, instead of the shared one
 #   ws-profile login NAME [claude|azure|gh|kube|aws]   one login again (all, asking, without the second argument);
 #                                   aws: aws configure sso, or aws sso login once its config has an sso-session
 #   ws-profile logout NAME            signs out of NAME's Claude session only
@@ -71,6 +74,55 @@ not_in_claude() {   # logins and removals are the owner's: never from inside a C
 ask() { local r; read -rp "$1 " r || return 1; [[ "$r" =~ ^[yY]([eE][sS])?$ ]]; }
 audit() { jq -nc --arg d "${AUDIT_CWD:-$PWD}" '{cwd: $d}' 2>/dev/null | "$HOME/.claude/hooks/audit.sh" "$1" "$2" >/dev/null 2>&1 || true; }
 
+# org_of NAME — «uuid|name» of the Claude organisation NAME is signed in to, read from its .claude.json (oauthAccount:
+# no claude process, no network), or "" when it is not known (B-14).
+org_of() {
+  local d st
+  wsp_get "$1" claude_dir; d="$REPLY"
+  if [[ "$d" == "$HOME/.claude" ]]; then st="$HOME/.claude.json"; else st="$d/.claude.json"; fi
+  jq -r '.oauthAccount // {} | select(.organizationUuid or .organizationName) | "\(.organizationUuid // "")|\(.organizationName // "")"' "$st" 2>/dev/null \
+    | head -1 | tr -cd 'A-Za-z0-9 ._@+()&|-' | cut -c1-128
+}
+# org_same A B — the same organisation: by uuid when both have one, otherwise by name.
+org_same() { local a="${1%%|*}" b="${2%%|*}"; if [[ -n "$a" && -n "$b" ]]; then [[ "$a" == "$b" ]]; else [[ "${1#*|}" == "${2#*|}" ]]; fi; }
+# set_conf NAME KEY VALUE — KEY=VALUE in NAME's profile.conf: replaces its line, or appends one (0600, atomic).
+set_conf() {
+  local f="$WSP_CONF/$1/profile.conf" t
+  [[ -f "$f" ]] || return 1
+  t="$(mktemp "$WSP_CONF/$1/.conf.XXXXXX")" || return 1
+  awk -v k="$2" -v v="$3" 'index($0, k "=") == 1 { if (!d) print k "=" v; d = 1; next } { print } END { if (!d) print k "=" v }' "$f" > "$t" \
+    && chmod 600 "$t" && mv "$t" "$f"
+}
+
+#######################################
+# claude_md NAME DIR — the CLAUDE.md of a profile with its own Claude dir (B-16, claude_md in profile.conf): shared
+# (a link to ~/.claude/CLAUDE.md, the default), overlay (a link to ~/.config/ws-profiles/NAME/CLAUDE.md, created with
+# only your standards: the shared one may name other clients) or none. Only links are made, moved or removed: a
+# CLAUDE.md that is a file of its own is left as it is.
+#######################################
+claude_md() {
+  local n="$1" dir="$2" m want="" o
+  [[ "$dir" == "$WSP_CLAUDE_ROOT"/* ]] || return 0
+  wsp_get "$n" claude_md; m="$REPLY"
+  case "$m" in
+    shared) [[ -e "$HOME/.claude/CLAUDE.md" ]] && want="$HOME/.claude/CLAUDE.md" ;;
+    overlay)
+      o="$WSP_CONF/$n/CLAUDE.md"; want="$o"
+      if [[ ! -e "$o" ]]; then
+        # shellcheck disable=SC2088  # a CLAUDE.md import, expanded by Claude Code
+        ( umask 077; printf '%s\n' "# CLAUDE.md of the profile «$n» (claude_md=overlay, ADR-037): only this file reaches its sessions, not your" \
+            "# shared ~/.claude/CLAUDE.md. Edit it in a plain shell; the guard keeps Claude out of ~/.config/ws-profiles." \
+            "" "@~/.claude/standards.md" > "$o" )
+        echo "  overlay ${o/#"$HOME"/\~} (your standards only: edit it for this client)"
+      fi ;;
+  esac
+  if [[ -e "$dir/CLAUDE.md" && ! -L "$dir/CLAUDE.md" ]]; then echo "  warn    $dir/CLAUDE.md is a file of its own: left as is"; return 0; fi
+  [[ -L "$dir/CLAUDE.md" && "$(readlink "$dir/CLAUDE.md")" == "$want" ]] && return 0
+  [[ -L "$dir/CLAUDE.md" ]] && rm -f "$dir/CLAUDE.md"
+  if [[ -n "$want" ]]; then ln -s "$want" "$dir/CLAUDE.md"; echo "  link    ${dir/#"$HOME"/\~}/CLAUDE.md → ${want/#"$HOME"/\~} ($m)"
+  else echo "  CLAUDE.md: none ($m)"; fi
+}
+
 #######################################
 # setup NAME — the profile's Claude dir: the kit setup linked to ~/.claude, its conversations linked only when it
 # shares them (the others' links removed: removing a link never deletes data), and from ~/.claude.json the start-up
@@ -82,7 +134,9 @@ setup_profile() {
   wsp_get "$n" claude_dir; dir="$REPLY"
   [[ "$dir" == "$HOME/.claude" ]] && return 0
   mkdir -p "$dir" && chmod 700 "$dir"
+  claude_md "$n" "$dir"
   for x in "${WSP_SETUP[@]}"; do
+    [[ "$x" == CLAUDE.md && "$dir" == "$WSP_CLAUDE_ROOT"/* ]] && continue   # claude_md above
     [[ -e "$HOME/.claude/$x" ]] || continue
     if [[ -L "$dir/$x" ]]; then continue
     elif [[ -e "$dir/$x" ]]; then echo "  warn    $dir/$x already exists and is not a link: left as is"
@@ -182,8 +236,18 @@ login_one() {
     claude)
       echo "Claude for «$n»: in the browser, switch claude.ai to the organisation of this profile first."
       echo "If the browser does not open: the c key copies the URL; if it shows a code, paste it here with Ctrl+Shift+V."
-      if [[ "$dir" == "$HOME/.claude" ]]; then env -u CLAUDE_CONFIG_DIR claude auth login
-      else [[ -f "$dir/.claude.json" ]] || setup_profile "$n" >/dev/null; CLAUDE_CONFIG_DIR="$dir" claude auth login; fi ;;
+      if [[ "$dir" == "$HOME/.claude" ]]; then env -u CLAUDE_CONFIG_DIR claude auth login || return 1
+      else [[ -f "$dir/.claude.json" ]] || setup_profile "$n" >/dev/null; CLAUDE_CONFIG_DIR="$dir" claude auth login || return 1; fi
+      # The organisation of the first login is saved (claude_org); a later login to another one is refused (B-14).
+      if ! wsp_builtin "$n"; then
+        t="$(org_of "$n")"; wsp_get "$n" claude_org; s="$REPLY"
+        if [[ -z "$t" ]]; then echo "  warn    the organisation of this login is not known yet: ws-profile audit checks it later"
+        elif [[ -z "$s" ]]; then set_conf "$n" claude_org "$t" && echo "  saved   organisation «${t#*|}» (claude_org): later logins and tab switches are checked against it"
+        elif ! org_same "$t" "$s"; then
+          echo "✖ «$n» is now signed in to «${t#*|}», but it was set up for «${s#*|}»: ws-profile logout $n, then log in to the right organisation (or remove claude_org from its profile.conf if the change is intended)"
+          audit profile-org-mismatch "$n: ${t#*|} instead of ${s#*|}"; return 1
+        else echo "  ok      organisation «${t#*|}», as set up"; fi
+      fi ;;
     azure)
       wsp_builtin "$n" && die "$n uses your usual az login (az login in a plain shell)"
       command -v az >/dev/null || { echo "  skipped az: the Azure CLI is not installed"; return 0; }
@@ -194,7 +258,9 @@ login_one() {
     gh)
       wsp_builtin "$n" && die "$n uses your usual gh login (gh auth login in a plain shell)"
       command -v gh >/dev/null || { echo "  skipped gh: the GitHub CLI is not installed"; return 0; }
-      GH_CONFIG_DIR="$c/gh" gh auth login ;;
+      # In the profile's own folder (0700, denied to the sandbox), never the system keyring: the keyring is one per
+      # user, shared by every GH_CONFIG_DIR, so a token there would be every profile's (B-18).
+      GH_CONFIG_DIR="$c/gh" gh auth login --insecure-storage ;;
     kube)
       wsp_builtin "$n" && die "$n uses your usual kubeconfig"
       read -rp "Kubeconfig to copy for «$n» (a path; empty skips): " p || p=""
@@ -220,7 +286,8 @@ login_one() {
       else
         # The token cache (~/.aws/sso/cache) is shared and named after the session: a name of this profile's own
         # keeps another profile's login from overwriting it (ADR-030).
-        echo "AWS for «$n»: name the SSO session «ws-$n» (unique per profile: the token cache is shared, keyed by that name)."
+        wsp_get "$n" aws_sso_session; s="${REPLY:-ws-$n}"
+        echo "AWS for «$n»: name the SSO session «$s» (unique to this profile: the token cache is shared, keyed by that name, B-04)."
         "${e[@]}" aws configure sso || return 1
       fi
       echo "  aws: $(aws_of "$n")" ;;
@@ -240,7 +307,7 @@ login() {
 }
 
 new_profile() {
-  local n="${1:-}" tenant="" sub="" awsp="" share=no mem=off label="" colour="" cdir="" nologin=0 f c
+  local n="${1:-}" tenant="" sub="" awsp="" share=no mem=off label="" colour="" cdir="" nologin=0 f c ado="" cmd=""
   need "$n"; shift; not_in_claude new
   wsp_builtin "$n" && die "$n is built in: ws-profile login $n"
   [[ -e "$WSP_CONF/$n/profile.conf" ]] && die "«$n» already exists: ws-profile show $n · ws-profile login $n"
@@ -254,6 +321,8 @@ new_profile() {
       --label) label="${2:-}"; shift ;;
       --colour|--color) colour="${2:-}"; shift ;;
       --claude-dir) cdir="${2:-}"; shift ;;
+      --git-ado) ado="${2:-}"; shift ;;
+      --claude-md) cmd="${2:-}"; shift ;;
       --no-login) nologin=1 ;;
       *) die "unknown option: $1 (ws-profile --help)" 2 ;;
     esac
@@ -264,6 +333,8 @@ new_profile() {
   [[ -z "$tenant" || "$tenant" =~ ^[A-Za-z0-9.-]{1,64}$ ]] || die "--tenant: a tenant id or domain" 2
   [[ -z "$sub" || "$sub" =~ ^[A-Za-z0-9\ ._()-]{1,64}$ ]] || die "--subscription: an id or a name" 2
   [[ -z "$awsp" || "$awsp" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "--aws-profile: a profile name of its AWS config (A-Z a-z 0-9 . _ -)" 2
+  [[ -z "$ado" || "$ado" == az ]] || die "--git-ado: az (git to Azure DevOps with the profile's az login)" 2
+  [[ -z "$cmd" || "$cmd" =~ ^(shared|overlay|none)$ ]] || die "--claude-md: shared, overlay or none" 2
   # shellcheck disable=SC2088  # written to profile.conf as is: ~ is expanded when it is read
   case "$cdir" in
     "") cdir="~/.claude-profiles/$n" ;;
@@ -275,9 +346,12 @@ new_profile() {
   f="$WSP_CONF/$n/profile.conf"
   ( umask 077
     printf '# profile.conf — ws-profile %s, created %s (see ~/.local/lib/ws-profile.sh)\n' "$n" "$(date +%F)"
-    printf 'claude_dir=%s\ntenant=%s\nsubscription=%s\naws_profile=%s\nshare_conversations=%s\nmemory=%s\nlabel=%s\ncolour=%s\n' \
-      "$cdir" "$tenant" "$sub" "$awsp" "$share" "$mem" "${label:-$n}" "${colour:-colour214}" ) > "$f"; chmod 600 "$f"
+    printf 'claude_dir=%s\ntenant=%s\nsubscription=%s\naws_profile=%s\nshare_conversations=%s\nmemory=%s\nlabel=%s\ncolour=%s\ngit_ado=%s\nclaude_md=%s\n' \
+      "$cdir" "$tenant" "$sub" "$awsp" "$share" "$mem" "${label:-$n}" "${colour:-colour214}" "$ado" "${cmd:-shared}" ) > "$f"; chmod 600 "$f"
   c="$WSP_CREDS/$n"; mkdir -p "$c/azure" "$c/gh" "$c/kube"; chmod 700 "$WSP_CREDS" "$c" "$c/azure" "$c/gh" "$c/kube"
+  # A session name nobody else has (B-04): the SSO token cache is shared and keyed by it, so a profile removed and made
+  # again, or another profile, never meets this one's token.
+  set_conf "$n" aws_sso_session "ws-$n-$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')"
   aws_files "$n"
   echo "Profile «$n»: settings ${f/#"$HOME"/\~} · credentials ${c/#"$HOME"/\~} · Claude ${cdir}"
   setup_profile "$n"
@@ -347,7 +421,7 @@ mark_tab() {
 }
 
 tab() {
-  local n="" pane="" quiet=0 win path cur dir lvl cmd sp resume=1 a b pin
+  local n="" pane="" quiet=0 win path cur dir lvl cmd sp su resume=1 a b pin
   while (( $# )); do case "$1" in --quiet) quiet=1 ;; *) if [[ -z "$n" ]]; then n="$1"; else pane="$1"; fi ;; esac; shift; done
   need "$n"; wsp_exists "$n" || die "no profile «$n»: ws-profile list"
   pane="${pane:-$(tmux display -p '#{pane_id}')}"
@@ -360,6 +434,12 @@ tab() {
     # Without the start-up state, Claude would show the login screen.
     jq -e '.hasCompletedOnboarding' "$dir/.claude.json" >/dev/null 2>&1 || setup_profile "$n" >/dev/null
   fi
+  # Its login is still the organisation it was set up for (B-14): another one would get this client's work.
+  if ! wsp_builtin "$n"; then
+    wsp_get "$n" claude_org; a="$REPLY"; b="$(org_of "$n")"
+    [[ -n "$a" && -n "$b" ]] && ! org_same "$b" "$a" \
+      && die "«$n» is signed in to «${b#*|}», not to its organisation «${a#*|}»: ws-profile login $n claude"
+  fi
   wsp_store "$cur"; a="$REPLY"; wsp_store "$n"; b="$REPLY"
   [[ "$a" == "$b" ]] || resume=0
   # The tab keeps its level: solo (as claude-account did), full or bare (tmux-level), otherwise normal.
@@ -369,16 +449,20 @@ tab() {
     [[ -n "$(tmux show -wqv -t "$win" @csolo_nosb)" ]] && sv=solo-unsandboxed
     sp="$(tmux-level --settings-file "$sv" 2>/dev/null)" || sp="$HOME/.config/claude-solo/settings.json"
     cmd="WS_LEVEL=solo claude-resume --permission-mode auto --settings '$sp'"
+    # The same expiry, enforced inside the session by ws-runtime-gate.sh (A10).
+    su="$(tmux show -wqv -t "$win" @csolo_until)"; [[ "$su" =~ ^[0-9]+$ ]] && cmd="WS_SOLO_UNTIL=$su $cmd"
   else
     lvl="$(tmux show -wqv -t "$win" @clevel)"; [[ "$lvl" == full || "$lvl" == bare ]] || lvl=normal
     cmd="$(tmux-level --command "$lvl" "$path" 2>/dev/null)" || cmd="claude-resume"
   fi
   # Another conversation store: a new conversation, never a resume of what the other profile cannot see.
   (( resume )) || cmd="${cmd/claude-resume/claude-resume --new}"   # after the WS_LEVEL=… prefix
+  wsp_pin "$path"; pin="$REPLY"; [[ "$pin" == "$n" ]] && pin=""   # only a pin to ANOTHER profile is worth saying
+  # You chose NAME for this tab over the project's pin: claude-resume would refuse it otherwise (B-07).
+  [[ -n "$pin" ]] && cmd="${cmd/claude-resume/claude-resume --pin-override}"
   restart_pane "$pane" "eval \"\$(ws-profile --export $n)\" && $cmd"
   mark_tab "$win" "$n"
-  AUDIT_CWD="$path" audit profile-tab "$cur → $n ($([[ $resume == 1 ]] && echo same conversation || echo new conversation))"
-  wsp_pin "$path"; pin="$REPLY"; [[ "$pin" == "$n" ]] && pin=""   # only a pin to ANOTHER profile is worth saying
+  AUDIT_CWD="$path" audit profile-tab "$cur → $n ($([[ $resume == 1 ]] && echo same conversation || echo new conversation))${pin:+, over the pin to $pin}"
   (( quiet )) && return 0
   if (( resume )); then msg "$(tmux display -p -t "$win" '#W'): profile $n, same conversation${pin:+ · project pinned to $pin}"
   else msg "$(tmux display -p -t "$win" '#W'): profile $n, NEW conversation ($n does not share conversations with $cur; its earlier ones: claude-resume -r)${pin:+ · project pinned to $pin}"; fi
@@ -456,7 +540,7 @@ show_profile() {
   printf '%-22s %s\n' profile "$n$(wsp_builtin "$n" && echo ' (built in)')"
   printf '%-22s %s%s\n' "claude dir" "${dir/#"$HOME"/\~}" "$([[ -f "$dir/.credentials.json" || "$dir" == "$HOME/.claude" ]] || echo ' (not signed in)')"
   printf '%-22s %s\n' conversations "$([[ "$store" == "$dir" ]] && echo own || echo "shared: ${store/#"$HOME"/\~}")"
-  for k in memory tenant subscription aws_profile label colour; do wsp_get "$n" "$k"; [[ -n "$REPLY" ]] && printf '%-22s %s\n' "$k" "$REPLY"; done
+  for k in memory tenant subscription aws_profile git_ado claude_org claude_md label colour; do wsp_get "$n" "$k"; [[ -n "$REPLY" ]] && printf '%-22s %s\n' "$k" "$REPLY"; done
   if wsp_builtin "$n"; then printf '%-22s %s\n' credentials "your usual ones (~/.azure, ~/.config/gh, ~/.kube, ~/.aws)"
   else printf '%-22s %s\n' credentials "${WSP_CREDS/#"$HOME"/\~}/$n/{azure,gh,kube/config,aws/{config,credentials}}"; fi
   printf '%-22s %s\n' "az default" "$(az_of "$n")"
@@ -523,23 +607,46 @@ remove() {
 #######################################
 # fence NAME — JSON {dirs, files}: what a tab with NAME must not read with a sandboxed command or the Read tool:
 # the conversations of every other conversation store, every profile's Claude login (literal paths, whatever
-# glob support the sandbox has) and, for a profile with its own store, the MemPalace hand-off copies and the
-# audit log (which hold other tabs' commands and transcripts). tmux-level --fenced merges it into the level profile.
+# glob support the sandbox has), and of every other Claude dir its state (.claude.json: MCP servers with their
+# tokens, the account, project paths; ~/.claude.json for ~/.claude), shell snapshots, debug logs, session
+# environments and backups (B-09). work and personal count as one (owner decision D5: personal stays shared). Once a
+# custom profile exists, also what every tab writes to one place, whatever its profile: the MemPalace hand-off
+# copies, the audit log, tmux-resurrect's pane contents and the pane logs (~/logs). tmux-level --fenced merges it
+# into the level profile.
 #######################################
 fence() {
-  local n="$1" mine s x q d
-  local -a dirs=() files=() stores=()
-  wsp_store "$n"; mine="$REPLY"
+  local n="$1" mine mydir s x q d c st custom=0
+  local -a dirs=() files=() stores=() cdirs=()
+  local -A seen=()
+  wsp_store "$n"; mine="$REPLY"; wsp_get "$n" claude_dir; mydir="$REPLY"
   wsp_names
-  for q in "${WSP_NAMES[@]}"; do wsp_store "$q"; stores+=("$REPLY"); done
-  for d in "$WSP_CLAUDE_ROOT"/*/; do [[ -d "$d" ]] && stores+=("${d%/}") && files+=("${d%/}/.credentials.json"); done
+  for q in "${WSP_NAMES[@]}"; do
+    wsp_builtin "$q" || custom=1
+    wsp_store "$q"; stores+=("$REPLY"); wsp_get "$q" claude_dir; cdirs+=("$REPLY")
+  done
+  for d in "$WSP_CLAUDE_ROOT"/*/; do
+    [[ -d "$d" ]] || continue
+    stores+=("${d%/}"); cdirs+=("${d%/}"); files+=("${d%/}/.credentials.json"); custom=1
+  done
   for s in "${stores[@]}"; do
     [[ "$s" == "$mine" || -L "$s" ]] && continue
     for x in "${WSP_CONVO[@]}"; do
       if [[ -d "$s/$x" && ! -L "$s/$x" ]]; then dirs+=("$s/$x"); elif [[ -f "$s/$x" && ! -L "$s/$x" ]]; then files+=("$s/$x"); fi
     done
   done
-  [[ "$mine" != "$HOME/.claude" ]] && dirs+=("${XDG_CACHE_HOME:-$HOME/.cache}/ws-memory" "$HOME/.claude/audit")
+  for c in "${cdirs[@]}"; do
+    [[ "$c" == "$mydir" || -L "$c" || -n "${seen[$c]:-}" ]] && continue
+    seen[$c]=1
+    [[ ( "$c" == "$HOME/.claude" || "$c" == "$HOME/.claude-personal" ) \
+       && ( "$mydir" == "$HOME/.claude" || "$mydir" == "$HOME/.claude-personal" ) ]] && continue   # D5
+    if [[ "$c" == "$HOME/.claude" ]]; then st="$HOME/.claude.json"; else st="$c/.claude.json"; fi
+    [[ -f "$st" ]] && files+=("$st")
+    for x in shell-snapshots debug session-env backups; do [[ -d "$c/$x" && ! -L "$c/$x" ]] && dirs+=("$c/$x"); done
+  done
+  if (( custom )); then
+    dirs+=("${XDG_CACHE_HOME:-$HOME/.cache}/ws-memory" "$HOME/.claude/audit")
+    for d in "$HOME/.local/share/tmux/resurrect" "$HOME/.tmux/resurrect" "$HOME/logs"; do [[ -d "$d" ]] && dirs+=("$d"); done
+  fi
   jq -nc '{dirs: ($ARGS.positional[:($n | tonumber)] | unique), files: ($ARGS.positional[($n | tonumber):] | unique)}' \
     --arg n "${#dirs[@]}" --args "${dirs[@]}" "${files[@]}"
 }
@@ -635,7 +742,22 @@ audit_checks() {
       fi
     fi
     [[ -d "$dir" ]] || out warn "profile $n has no Claude dir yet" "$dir" "ws-profile login $n claude"
+    # Its Claude login is the organisation it was set up for (B-14).
+    wsp_get "$n" claude_org; w="$REPLY"; r="$(org_of "$n")"
+    if [[ -n "$w" && -n "$r" ]]; then
+      org_same "$r" "$w" && out ok "profile $n is signed in to its organisation" "${w#*|}" "" \
+        || out fail "profile $n is signed in to another organisation" "«${r#*|}», set up for «${w#*|}»" "ws-profile logout $n, then ws-profile login $n claude to the right one"
+    elif [[ -n "$r" ]]; then
+      out warn "profile $n: its organisation is not recorded" "signed in to «${r#*|}»" "ws-profile login $n claude saves it (claude_org), or add claude_org=<uuid>|<name> to its profile.conf"
+    fi
   done
+  # A credential helper of your global git config that is not gh's (Git Credential Manager, wincred, store): one store
+  # for every profile. Custom tabs clear it (B-05); a git run outside them saves each token there for all of them.
+  if (( ${#custom[@]} )) && command -v git >/dev/null; then
+    line="$(git config --global --get-regexp '^credential\..*helper$' 2>/dev/null | awk '$2 != "" && $0 !~ /gh(\.exe)? auth git-credential/ { sub(/^[^ ]+ /, ""); print }' | sort -u | paste -sd, -)"
+    [[ -n "$line" ]] && out warn "your global git config has a credential helper shared by every profile" "$line" \
+      "Custom tabs clear it (GIT_CONFIG_*), but a git run in a plain shell or a work tab stores each client's token there: prefer gh auth setup-git per profile, and git_ado=az for Azure DevOps"
+  fi
   if [[ -f "$WSP_CONF/projects.conf" ]]; then
     while read -r n p; do
       [[ -n "$n" && "$n" != \#* ]] || continue

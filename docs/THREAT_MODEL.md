@@ -314,7 +314,7 @@ hook.
 |---|---|
 | `pre-commit` | gitleaks on staged changes (mandatory: a missing gitleaks blocks the commit), forbidden or large files, lint of what is staged |
 | `commit-msg` | Conventional Commits; no `Co-authored-by` |
-| `pre-push` | Direct push to `main`/`master` (unless `ws.gate.allowMain`), dependency scan (osv-scanner), IaC (checkov), tflint, clippy on what changed |
+| `pre-push` | Direct push to `main`/`master` (unless `ws.gate.allowMain`), secrets in every pushed commit (gitleaks), dependency scan (osv-scanner), IaC (checkov) and tflint on what changed, jailed with the kit's config (A4); an unsigned `v*` tag (R46) |
 
 Residual:
 
@@ -354,25 +354,27 @@ Optional (`ws-telegram setup`). A local service polls the Bot API, sends notific
 
 | Threat | Mitigation in the code |
 |---|---|
-| Someone else talks to the bot | Buttons and messages are accepted only from the chat id fixed at setup; anything else is answered "Not authorized", logged, and the owner is alerted (rate-limited). |
+| Someone else talks to the bot | Buttons and messages are accepted only from the chat id fixed at setup; anything else is answered "Not authorized", logged, and the owner is alerted (rate-limited). Setup fixes that id by its number, which the owner types on the PC after the bot sends it to the chat, and stops if two accounts send `/start`. A forwarded message or one sent through an inline bot is never taken as a PIN, an answer or a `/start`. |
 | Replay or late tap | Each notification carries a random one-time code that expires in 10 minutes and is deleted on first use. |
 | The dialog changed since the notification | Before sending a key, the pane is read again; if the dialog is different, nothing is sent. After a PIN the screen is checked again. |
 | An approval given from a stolen or unlocked phone | Approving a risky dialog (an MCP tool, a dialog matching an ask rule or an excluded command, also after `&&`, `;` or `\|`, or a match of the block lists) needs the PIN in a reply; `ws-telegram approve pin` asks it for every approval. "Yes, and don't ask again" and other persistent allows are never offered as buttons, and a forged press for one is refused. |
-| Arbitrary text injected into a tab | Buttons carry closed options only (a number, Escape or a fixed action). Free-text replies are off by default; when enabled they require a 4–6 digit PIN at the start of the message, kept in the Credential Manager. The message with the PIN is deleted from the chat. Three wrong PINs in an hour turn free text off. |
+| Arbitrary text injected into a tab | Buttons carry closed options only (a number, Escape or a fixed action). Free-text replies are off by default; when enabled they require the 6-digit PIN at the start of the message, kept in the Credential Manager. The message with the PIN is deleted from the chat. Three wrong PINs in an hour turn free text off. A reply is pasted only within 10 minutes, into the same tab as the notification (pane, shell pid and window unchanged), with Claude still running and idle in it, so it can never reach a shell. |
 | The bot token leaks | The token is read from the Credential Manager and passed to `curl` through a file descriptor, not argv. |
 | Screen text with secrets leaves the machine | Outgoing text and command output pass through the redaction filter. A proposed command that changes when redacted gets no button. |
-| A command proposed by the model is run from the phone | ▶ Run is offered only for read-only commands of an allow list (`RUN_ALLOW` in `ws-telegram`: git read commands, listings, versions, `az account show`, `gh pr view`, `kubectl get`…), with shell syntax, `--output` and `.exe` refused and the block lists as a second check; it asks for the PIN by default. It is never offered or executed in a tab in `bare` or solo mode. |
+| A command proposed by the model is run from the phone | ▶ Run is offered only for read-only commands of an allow list (`RUN_ALLOW` in `ws-telegram`: git read commands, listings, versions, `az account show`, `gh pr view`, `kubectl get`…), with shell syntax, control characters, `--output` and `.exe` refused and the block lists as a second check (including the environment of other processes, credential files by name, Kubernetes secrets, git's external diff and textconv drivers, `--files0-from` and `tail -f`); `cat`, `head` and `tail` read only files inside the tab's folder, links resolved; it asks for the PIN by default. It is never offered or executed in a tab in `bare` or solo mode. |
 | A remote action during an incident | While the emergency stop marker exists, no button answer, PIN or text reply is acted on and nothing is run; `ws-stop-all` also turns the service off. Anomaly alerts carry a "Stop this tab" button (`ws-stop-all --pane`). |
-| A PIN guessed or left in the chat (ADR 0026) | A bare PIN counts only for a live 🔐 request the owner started with a tap (with one pending, any message; with several, only a Reply to its prompt); it is deleted from the chat on every path; 3 wrong PINs in an hour cancel every request; only a PIN for a real request is counted, so a correct PIN is never punished as a wrong text reply. |
+| A PIN guessed or left in the chat (ADR 0026) | A bare PIN counts only for a live 🔐 request the owner started with a tap (with one pending, any message; with several, only a Reply to its prompt); it is deleted from the chat on every path; 3 wrong PINs in an hour cancel every request; 5 wrong PINs in 24 h, whatever came between, turn Telegram off until the owner runs `ws-telegram on` on the PC (ADR 0040; a marker Claude cannot write or delete); new PINs have 6 digits; only a PIN for a real request is counted, so a correct PIN is never punished as a wrong text reply. |
+| Client data sent to a third party (ADR 0040, D6) | A tab with a custom (client) profile sends only the tab's name and the kind of tool: no screen text, answer, proposed command or option text; the digest details, daily summary and stop alerts leave that tab's text out. Work and personal tabs send redacted screen text. |
 | Approval fatigue and alert noise (ADR 0026) | `notify approvals` (default) sends at once only approvals, PIN requests, blocked tabs, explicit requests and security alerts; the rest goes to a digest per period sent only on change; quiet hours; deduplicated alerts. Security alerts go out in every mode. Claude cannot change the policy (protected settings file, ask rules). |
 
 Residual:
 
 - Commands on the allow list run as Claude's `!` input, **outside the sandbox**, with the user's privileges. `cat`,
-  `head` and `tail` take any path that passes the block lists. `git status`, `git log`, `git diff` and the other git
-  read commands honour the repository's own configuration, so a malicious repository with `core.fsmonitor` or a pager
-  set in `.git/config` can run code when one is run from the phone. The PIN and the tab's protection level remain
-  the controls.
+  `head` and `tail` read only inside the tab's folder, but any file there that the credential names do not catch.
+  `git status`, `git log`, `git diff` and the other git read commands honour the repository's own configuration, so
+  a malicious repository with `core.fsmonitor`, a pager or a `diff.external` set in `.git/config` can run code when
+  one is run from the phone (`--ext-diff` and `--textconv` on the command line are refused). The PIN and the tab's
+  protection level remain the controls.
 - `ws-telegram run no-pin` turns the PIN off for ▶ Run.
 - The Bot API is a third party: notification text, after redaction, is stored by Telegram.
 - Events are logged locally without screen text; that log is not part of the audit hash chain.
@@ -387,10 +389,16 @@ Residual:
   audit log also keeps the URL without its query string, the first 200 characters of a search query and the first
   500 of the redacted MCP input; for MemPalace tools only the sha256 of the input.
 - **The audit log is tamper-evident** ([ADR 0017](adr/0017-defence-in-depth-for-agent-configuration.md), WS-SEC-011):
-  every line carries `prev`, the sha256 of the line before it (across day files too); on session end the day's head
-  hash is appended to `%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the Linux home; writers take a lock.
-  `ws-audit --verify-log` recomputes the chain and compares the anchors, and the Security pillar of `ws-audit` fails on
-  a break. Retention is 395 days. A copy of the anchors travels with the light backup.
+  every line carries `prev`, the sha256 of the line before it (across day files too); the day's head hash is
+  anchored in `%UserProfile%\ws-telemetry\audit-anchors.txt`, outside the Linux home, on start, on end, on a new day
+  and every 50 lines or 15 minutes, each anchor with an HMAC keyed in Windows Credential Manager ([ADR
+  0036](adr/0036-keyed-audit-anchors-and-jailed-pre-push-scanners.md)); the anchor path comes from
+  `~/.config/ws-audit/audit.conf`, never from the audit folder; writers take a lock. `ws-audit --verify-log`
+  recomputes the chain and checks the anchors and their MACs, and fails when the anchors or the day files are gone,
+  redirected or stripped of `prev`; the Security pillar of `ws-audit` fails on a break. Residual: a process running as
+  you outside the sandbox can call the same HMAC (it reaches Windows as you) and can truncate the newest unanchored
+  lines; `offsite=telegram` in that config (off by default) sends the daily head off the machine. Retention is 395
+  days. A copy of the anchors travels with the light backup.
 - **The OpenTelemetry collector** ([ADR 0014](adr/0014-local-opentelemetry-collector.md)) is a deliberate exception: it
   stores everything Claude Code emits, including the text of prompts and responses and tool parameters and content.
   Mitigations: it binds `127.0.0.1` only; the directory is 0700 and files 0600; values that match secret patterns are
@@ -536,7 +544,7 @@ conversations, the audit log and captured pane contents.
 |---|---|---|
 | From sandboxed to unsandboxed | `allowUnsandboxedCommands: false` (also in the solo profile); the strict base excludes no command; `full` removes the excluded commands; solo excludes none and makes them ask; every `.exe` asks | In `normal`, excluded commands are an intended way out, limited by rules and the guard; in solo only with `--with-network-tools` and a prompt each |
 | From an MCP server to the user's files | `ws-mcp-jail`: credential stores, `~/.claude*`, the audit log, other profiles and the Windows drives are not in the server's view; fail closed | MemPalace and recall are Windows processes and cannot be jailed; `--net` servers reach any host |
-| Through Windows interop | `Bash(*.exe*)` and the Windows shells in `ask`; the guard blocks encoded and download-and-run PowerShell | Interop from inside bubblewrap is probed, not asserted; `appendWindowsPath=false` is optional |
+| Through Windows interop | `Bash(*.exe)`, `Bash(*.exe *)` and the Windows shells in `ask`; the guard blocks encoded and download-and-run PowerShell | Interop from inside bubblewrap is probed, not asserted; `appendWindowsPath=false` is optional |
 | From the phone to a shell | Allow list, PIN, block lists, sandbox check, one-time codes, stop marker | See [Telegram remote control](#telegram-remote-control) |
 | From an edited file to code execution outside the sandbox | The lint-on-edit hook does not run the repository's own `eslint` or `prettier`; those remain in the pre-commit stage | None stated |
 | An agent widens its own permissions | Bypass-permissions mode disabled; `enableAllProjectMcpServers: false`; settings and profiles protected | A repository's `.claude/settings*.json` still adds rules in every level (`ws-audit` warns) |

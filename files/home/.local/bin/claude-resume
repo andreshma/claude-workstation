@@ -12,13 +12,35 @@
 # --fenced: other profiles' conversations and Claude logins denied to sandboxed reads and the Read tool) when there
 # is one; with a single conversation store and no custom profile, the file is used as it is. In a custom profile's
 # tab the copy also refuses messages from your other sessions (ADR-033); if it cannot be built, Claude is not started.
-# Usage: claude-resume [--new] [claude arguments...]
-new=0 args=()
-for a in "$@"; do [[ "$a" == --new ]] && new=1 || args+=("$a"); done
+# Project pins at use time (B-07): in a project pinned to another profile than this shell's, it does not start Claude
+# (the shell's credentials are another organisation's) unless the caller chose that profile for the tab on purpose
+# (--pin-override: ws-profile tab, which only you run).
+# Level state (A8): before Claude starts, tmux-level --mark-state records the tab's level, profile, identity and solo
+# expiry under this process's pid (~/.local/state/ws-level), for the hooks and the MCP filter.
+# Usage: claude-resume [--new] [--pin-override] [claude arguments...]
+new=0 pin_ok=0 args=()
+for a in "$@"; do
+  case "$a" in --new) new=1 ;; --pin-override) pin_ok=1 ;; *) args+=("$a") ;; esac
+done
 set -- "${args[@]}"
-if [[ " $* " != *" --settings "* && " $* " != *" --setting-sources "* ]] && command -v tmux-level >/dev/null; then
-  f="$(tmux-level --settings-file normal 2>/dev/null)" && [[ -s "$f" ]] && set -- --settings "$f" "$@"
+if (( ! pin_ok )) && [[ -r "$HOME/.local/lib/ws-profile.sh" ]]; then
+  # shellcheck source=../lib/ws-profile.sh
+  . "$HOME/.local/lib/ws-profile.sh"
+  wsp_pin "$PWD"
+  if [[ -n "$REPLY" && "$REPLY" != "${WS_PROFILE:-work}" ]]; then
+    printf '✖ claude-resume: %s is pinned to profile «%s», this shell runs as «%s»: Claude not started.\n  Open it in a new tab (it starts with %s), or switch this tab: ws-profile tab %s\n' \
+      "${PWD/#"$HOME"/\~}" "$REPLY" "${WS_PROFILE:-work}" "$REPLY" "$REPLY" >&2
+    exit 1
+  fi
 fi
+lvl="${WS_LEVEL:-}"
+if [[ " $* " != *" --settings "* && " $* " != *" --setting-sources "* ]] && command -v tmux-level >/dev/null; then
+  f="$(tmux-level --settings-file normal 2>/dev/null)" && [[ -s "$f" ]] && set -- --settings "$f" "$@" && lvl="${lvl:-normal}"
+fi
+# Level state (A8): the level, profile, agent identity and solo expiry this tab's shell gave us, recorded under our own
+# pid before Claude starts, where a repository's «env» block cannot change them (tmux-level --mark-state). This
+# process becomes Claude (exec) or waits for it. It never stops the start.
+command -v tmux-level >/dev/null && tmux-level --mark-state "$lvl" </dev/null >/dev/null 2>&1
 if command -v tmux-level >/dev/null; then
   args=("$@")
   for (( i = 0; i < ${#args[@]} - 1; i++ )); do

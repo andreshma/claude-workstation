@@ -122,6 +122,13 @@ echo '{}' > "$HOME/.config/claude-levels/normal@work.json"
 FN=cross_session run > "$T/out"
 check "a custom profile's fenced copy without the refusal fails; work's is not judged" \
   grep -q $'^fail\tcustom profile tabs refuse other sessions.*\tnormal@beta.json\t' "$T/out"
+# D18: a custom profile's fenced copy carries CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC; work's is not judged.
+check "  and one without CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC fails (acme and beta), work's not judged" \
+  bash -c "grep -q \$'^fail\tcustom profile tabs send Anthropic no telemetry.*\tnormal@acme.json, normal@beta.json\t' '$T/out'"
+echo '{"crossSessionInbound":"refuse","permissions":{"deny":["SendMessage","ListAgents"]},"env":{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}}' \
+  > "$HOME/.config/claude-levels/normal@acme.json"; rm -f "$HOME/.config/claude-levels/normal@beta.json"
+FN=cross_session run > "$T/out"
+check "  with it, ok" grep -q $'^ok\tcustom profile tabs send Anthropic no telemetry' "$T/out"
 
 echo
 echo "Result: $PASS ok · $FAIL failed"

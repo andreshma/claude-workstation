@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ws-runtime-gate.sh — UserPromptSubmit and PreToolUse hook: holds every Claude while an emergency stop or a hard
-# spend limit is in force. Exit 2 blocks the prompt or the tool and tells the reason (to you or to Claude).
+# spend limit is in force, and a solo tab once its time is up. Exit 2 blocks the prompt or the tool and tells the reason (to you or to Claude).
 #   stop-all  ~/.local/state/ws-stop-all exists (written by ws-stop-all, WS-AI-025): nothing runs in any tab until you
 #             run «ws-stop-all --clear» in a terminal.
 #   budget    ~/.local/state/ws-budget-over (written by «ws-telemetry build» when budgets.conf has hard=1, WS-AI-019)
@@ -9,6 +9,7 @@
 #             those projects is held until «ws-telemetry budgets --override <project> [hours]». With
 #             «per-session=USD» in budgets.conf, a single session over that cap is held too (its own row, matched by
 #             session_id), whatever its project; the same override, with the project, lets it go on.
+#   solo      this tab's solo mode ended (WS_SOLO_UNTIL in its level state, A10): held until it is back at normal.
 # Failure mode: the hook is registered with «onFailure: block» (user settings and the managed drop-in), so a gate that
 # times out, crashes or is missing holds the prompt or the tool instead of letting it through. The stop marker blocks
 # with or without jq. The budget gate fails OPEN: a missing, unreadable or stale flag (older than 2 hours: the
@@ -16,14 +17,35 @@
 # The project is the folder name of the session's cwd, the same key ws-telemetry and budgets.conf use.
 # Every hold is recorded as an audit «held» event, not «blocked» or «denied»: ws-anomaly counts guard blocks, denied
 # permissions and sandbox hits as signs of probing, and a hold is your own switch, not something the agent tried.
-# Usage: called by Claude Code with the hook JSON on stdin · WS_STATE_DIR overrides ~/.local/state (tests).
+# Usage: called by Claude Code with the hook JSON on stdin · WS_STATE_DIR overrides ~/.local/state, WS_NOW the clock
+#        (tests).
 set -uo pipefail
 ST="${WS_STATE_DIR:-$HOME/.local/state}"
 STOP="$ST/ws-stop-all" OVER="$ST/ws-budget-over" OVR="$ST/ws-budget-override"
+# Solo expiry (A10): a solo tab carries its end (WS_SOLO_UNTIL, set by tmux-solo and recorded by claude-resume in the
+# tab's level state, ws-level-state.sh). After it, everything is held here until the tab is back at normal, whether or
+# not tmux-watch managed to restart it. The level state wins over the environment, which a repository can set; without
+# a state (a Claude started by hand) the environment counts. Builtins only.
+solo_until=""
+if [[ -r "$HOME/.local/lib/ws-level-state.sh" ]] && . "$HOME/.local/lib/ws-level-state.sh" && ws_level_state; then
+  [[ "$WSL_LEVEL" == solo ]] && solo_until="$WSL_SOLO_UNTIL"
+elif [[ "${WS_SOLO_UNTIL:-}" =~ ^[0-9]{1,12}$ ]]; then
+  solo_until="$WS_SOLO_UNTIL"
+fi
+expired=0; [[ -n "$solo_until" ]] && (( ${WS_NOW:-$EPOCHSECONDS} >= solo_until )) && expired=1
 # Fast path, the usual case: no process is started (stdin is drained with a builtin so the writer gets no EPIPE).
-[[ -e "$STOP" || -e "$OVER" ]] || { IFS= read -r -d '' _ || true; exit 0; }
+[[ -e "$STOP" || -e "$OVER" ]] || (( expired )) || { IFS= read -r -d '' _ || true; exit 0; }
 input="$(cat)"
 audit() { "$HOME/.claude/hooks/audit.sh" held "$1" <<<"$input" >/dev/null 2>&1; }
+
+if (( expired )); then
+  # /exit and /quit still pass: the return to normal closes Claude with them.
+  grep -qE '"prompt"[[:space:]]*:[[:space:]]*"[[:space:]]*/(exit|quit)[[:space:]]*"' <<<"$input" && exit 0
+  audit "solo expired"
+  printf 'BLOCKED: solo mode on this tab ended at %(%H:%M)T. Do nothing else and wait: the tab goes back to the ' "$solo_until" >&2
+  printf 'normal level on its own (tmux-watch), or the user runs «tmux-solo normal» or Menu → Claude → Protection.\n' >&2
+  exit 2
+fi
 
 if [[ -e "$STOP" ]]; then
   # /exit and /quit still pass: ws-stop-all closes the tabs with them.

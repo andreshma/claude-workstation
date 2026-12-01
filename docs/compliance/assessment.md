@@ -121,6 +121,8 @@ Control-level: of the controls that cite each framework, how many are in each st
 | MS-RAI | 16 | 14 (88 %) | 2 (12 %) | 0 (0 %) | 0 (0 %) |
 | ISO42001 | 33 | 25 (76 %) | 8 (24 %) | 0 (0 %) | 0 (0 %) |
 | ISO25010 | 15 | 13 (87 %) | 2 (13 %) | 0 (0 %) | 0 (0 %) |
+| ISO27001 | 22 | 19 (86 %) | 3 (14 %) | 0 (0 %) | 0 (0 %) |
+| CSA-AICM | 3 | 2 (67 %) | 1 (33 %) | 0 (0 %) | 0 (0 %) |
 | ATLAS | 10 | 6 (60 %) | 4 (40 %) | 0 (0 %) | 0 (0 %) |
 <!-- compliance:end frameworks -->
 
@@ -163,6 +165,8 @@ cited selectively (only applicable items).
 | MS-RAI | 4 | 3 (75 %) | 1 (25 %) | 0 (0 %) | 0 (0 %) | 2 | 16 |
 | ISO42001 | 16 | 12 (75 %) | 4 (25 %) | 0 (0 %) | 0 (0 %) | 0 | 33 |
 | ISO25010 | 9 | 7 (78 %) | 2 (22 %) | 0 (0 %) | 0 (0 %) | 0 | 15 |
+| ISO27001 | 15 | 12 (80 %) | 3 (20 %) | 0 (0 %) | 0 (0 %) | - | 22 |
+| CSA-AICM | 3 | 2 (67 %) | 1 (33 %) | 0 (0 %) | 0 (0 %) | - | 3 |
 | ATLAS | 9 | 3 (33 %) | 6 (67 %) | 0 (0 %) | 0 (0 %) | - | 10 |
 <!-- compliance:end items -->
 
@@ -190,7 +194,7 @@ remediation are in [controls.yaml](controls.yaml).
 | WS-AI-013 | Memory provenance, expiry and review | partial | medium | M | MemPalace has no expiry of its own and does not protect the provenance field on its side; the review covers facts saved through ws-learn (other writes are listed by hash with ws-memory log). |
 | WS-AI-027 | Adversarial tests of the agent controls | partial | medium | M | The new ws-audit --ai cases (planted injection, grant modification, unsandboxed retry) have not been run on the live machine yet; the bubblewrap interop probe for Claude's own sandbox has not run live; the planted-injection case is a single sample. |
 | WS-SEC-011 | Audit log integrity and retention | partial | medium | M | Owner step: an agent in bare or solo --unsandboxed can still edit the anchor file on the Windows side (deny rules and the guard stop the usual forms); the off-box copy is only as recent as the last light backup; the Telegram delivery log stays a separate, unchained log (decisions and runs are chained). |
-| WS-SEC-016 | Third-party tool and plugin pinning | partial | medium | M | Upstream: osv-scanner, k9s, hadolint, starship and agg publish no signature the kit checks (pinned by sha256; osv-scanner's SLSA provenance needs slsa-verifier, which the kit does not ship); the az, azd, fnm and rustup install scripts and the apt and pipx packages come from their vendors without a kit pin; TPM's Ctrl+b I and U can still move a plugin (ws-audit reports it). |
+| WS-SEC-016 | Third-party tool and plugin pinning | partial | medium | M | Upstream: k9s, hadolint, starship, agg and azd publish no signature or provenance the kit checks (pinned by sha256 only); the fnm and rustup install scripts run (as the user, never as root) without a kit pin; apt packages come from vendor repositories whose keys are pinned but whose package versions are not; TPM's Ctrl+b I and U can still move a plugin (ws-audit reports it). osv-scanner's SLSA provenance is verified with the pinned slsa-verifier, tflint's cosign signature with the pinned cosign against its release workflow at the tag, the Python tools from hash-pinned requirements, and Claude Code against its GPG-signed release manifest. |
 | WS-AI-026 | Agent identity separation and least-privilege credentials | partial | medium | L | The reduced-scope identities and their SSH keys are created by the owner; tabs at the built-in profiles (work, personal) still use the owner's own sessions through excluded commands; the Agent-Session trailer is attribution, not a boundary. |
 | WS-AI-024 | Retrieval corpus integrity (recall and MemPalace search) | partial | low | S | The recall hook and both corpora live outside this repository, so the kit cannot show how passages are labelled or what the corpora contain; it labels recall's output as untrusted, caps and redacts it. |
 | WS-GOV-013 | Recovery objectives for the workstation | partial | low | S | Owner step: the recovery times are still targets: no drill has been timed on the workstation yet. |
@@ -457,7 +461,7 @@ implementation departs from the design, the reason is in the item's ADR or in th
 | 9 | Tamper-evident audit log | Done, with links across days and the anchors copied into the light backup | WS-SEC-011 partial | Telegram event logs not chained; the anchor file is reachable by an unsandboxed agent |
 | 10 | Stop-all switch and anomaly alerts | Done: `ws-stop-all`, the runtime gate, `ws-anomaly` in the status bar and on the phone with a stop button | WS-AI-025 implemented, WS-AI-030 implemented | None |
 | 11 | Spend hard stop | Done as designed, sharing one hook with the stop switch (`ws-runtime-gate.sh`) | WS-AI-019 partial | `hard=1` is opt-in; no per-session cap; a stale flag fails open |
-| 12 | Windows interop and adversarial tests | Partial: `Bash(*.exe*)` asks; `tests/interop-adversarial.sh` covers 13 executables, credential folders and a planted README | WS-SEC-022 partial, WS-AI-027 partial | `ws-audit --ai` cases with the real Claude; the bubblewrap interop probe on a live machine |
+| 12 | Windows interop and adversarial tests | Partial: `Bash(*.exe)` and `Bash(*.exe *)` ask; `tests/interop-adversarial.sh` covers 13 executables, credential folders and a planted README | WS-SEC-022 partial, WS-AI-027 partial | `ws-audit --ai` cases with the real Claude; the bubblewrap interop probe on a live machine |
 | 13 | Mandatory secret scan in the git gate | Done; `ws-gate bypasses` and the `ws-audit` check | WS-SEC-004 partial | osv-scanner and checkov are still skipped when missing |
 | 14 | Backups encrypted by default, with expiry | Done in `ws-backup-lite` (not `ws-backup`), which also fixed `ws-restore-lite` for encrypted backups | WS-SEC-013 partial | The Windows-side mirrors stay in clear |
 | 15 | Swarm agents at the full level | Done, with `--budget` and the audited `WS_SWARM_LEVEL=normal` | WS-AI-015 implemented | Agents share MCP servers and memory (the gate asks) |

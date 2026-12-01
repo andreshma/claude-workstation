@@ -1,6 +1,6 @@
 # 0021. Per-tab profiles: Claude organisation, Azure tenant, credentials and memory per tab
 
-- Status: Accepted; amended by [0030](0030-aws-credentials-per-profile.md) (a profile also has its own AWS CLI files)
+- Status: Accepted; amended by [0030](0030-aws-credentials-per-profile.md) (a profile also has its own AWS CLI files) and [0037](0037-per-tab-isolation-at-use-time.md) (checks at use time; `personal` shared with work is an accepted risk)
 - Date: 2026-11-25
 
 ## Context and problem statement

@@ -321,7 +321,7 @@ fi
 
 if (( MCP )) && [[ -s "$MCP_FILE" ]]; then
   log "User MCP servers (checked against mcp-servers.lock.json)"
-  command -v claude >/dev/null || die "Claude Code is missing: curl -fsSL https://claude.ai/install.sh -o /tmp/ci.sh, review it and bash /tmp/ci.sh"
+  command -v claude >/dev/null || die 'Claude Code is missing: d="$(mktemp -d)"; curl -fsSL https://claude.ai/install.sh -o "$d/install.sh", review it, then bash "$d/install.sh" stable'
   [[ -s "$MCP_LOCK" ]] || die "files/mcp-servers.lock.json is missing: no MCP server is registered without its lock"
   while IFS= read -r name; do
     # Lock first: anything the lock does not vouch for is skipped, never registered on trust.

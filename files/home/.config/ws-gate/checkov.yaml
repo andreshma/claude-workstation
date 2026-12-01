@@ -1,0 +1,8 @@
+# ~/.config/ws-gate/checkov.yaml — the only checkov configuration the git gate's pre-push uses (A4). The gate runs
+# checkov jailed (ws-mcp-jail: the repository read-only, no network, an empty HOME, a working folder outside the
+# repository) with --config-file pointing here, so a repository's .checkov.yaml is never read: its
+# external-checks-dir would load Python from the repository. No external checks, no downloads.
+compact: true
+quiet: true
+skip-download: true
+download-external-modules: false

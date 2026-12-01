@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+#
+# ws-sandbox-probe — does Claude Code's sandbox block Unix sockets here (B-10, ADR-037)? Without the optional seccomp
+# helper of @anthropic-ai/sandbox-runtime (apply-seccomp), a sandboxed command can open any Unix socket: the tmux
+# server's (send-keys into another tab, run-shell outside the sandbox) and WSL's interop socket (a Windows program as
+# your Windows identity). Claude Code finds the helper in a global npm install of the package
+# (code.claude.com/docs/en/sandboxing: "The seccomp filter is optional and adds Unix domain socket blocking. Install
+# it with npm install -g @anthropic-ai/sandbox-runtime"); the kit installs the version it pins with ws-pinned and
+# links it where Claude Code looks (~/.npm-global/lib/node_modules), so a Node upgrade does not lose it.
+# Fails CLOSED: what it cannot prove (no helper, no python3 to probe with, a helper that lets AF_UNIX through, a
+# setting that opens every socket) is a fail.
+#
+# Usage:
+#   ws-sandbox-probe            one line per check: status<TAB>check<TAB>detail<TAB>advice; exit 1 on any fail
+#   ws-sandbox-probe --brief    one line when the helper blocks AF_UNIX (ws-tools inventory); exit 1 otherwise
+#   ws-sandbox-probe --link     links the pinned install where Claude Code looks (ws-tools install sandbox-seccomp)
+# Environment (tests): WS_SECCOMP_ROOTS (colon-separated package dirs to search instead of Claude Code's list),
+# WS_PINNED_ROOT (ws-pinned's install root).
+set -uo pipefail
+PKG="@anthropic-ai/sandbox-runtime"
+PINNED="${WS_PINNED_ROOT:-$HOME/.local/share/ws-kit/npm}/sandbox-runtime/node_modules/$PKG"
+LINK="$HOME/.npm-global/lib/node_modules/$PKG"
+FAILED=0
+out() { printf '%s\t%s\t%s\t%s\n' "$@"; [[ "$1" == fail ]] && FAILED=1; return 0; }
+
+arch() { case "$(uname -m)" in x86_64|amd64) echo x64 ;; aarch64|arm64) echo arm64 ;; *) return 1 ;; esac; }
+
+# roots — the package dirs Claude Code searches, in its order: npm's global root, then the fixed locations (read from
+# the Claude Code 2.1.x binary: /usr/lib, /usr/local/lib, /opt/homebrew/lib, ~/.npm/lib, ~/.npm-global/lib).
+roots() {
+  local g
+  if [[ -n "${WS_SECCOMP_ROOTS:-}" ]]; then tr ':' '\n' <<<"$WS_SECCOMP_ROOTS"; return 0; fi
+  g="$(timeout 10 npm root -g 2>/dev/null)" && [[ -n "$g" ]] && printf '%s/%s\n' "$g" "$PKG"
+  printf '%s\n' "/usr/lib/node_modules/$PKG" "/usr/local/lib/node_modules/$PKG" "/opt/homebrew/lib/node_modules/$PKG" \
+    "$HOME/.npm/lib/node_modules/$PKG" "$LINK"
+}
+
+# helper — REPLY = the apply-seccomp Claude Code would run here, or "".
+helper() {
+  local a r p
+  REPLY=""
+  a="$(arch)" || return 1
+  p="$(jq -r '.sandbox.seccomp.applyPath // empty' "$HOME/.claude/settings.json" 2>/dev/null)"
+  [[ -n "$p" && -x "$p" ]] && { REPLY="$p"; return 0; }
+  while IFS= read -r r; do
+    [[ -x "$r/vendor/seccomp/$a/apply-seccomp" ]] && { REPLY="$r/vendor/seccomp/$a/apply-seccomp"; return 0; }
+  done < <(roots)
+  return 1
+}
+
+# blocks <helper> — 0 when, under the helper, an AF_UNIX socket is refused and an AF_INET one is not (so the refusal is
+# the filter, not a broken helper).
+blocks() {
+  local py='import socket, sys
+fam = socket.AF_UNIX if sys.argv[1] == "unix" else socket.AF_INET
+try:
+    socket.socket(fam, socket.SOCK_STREAM).close()
+except PermissionError:
+    sys.exit(3)
+sys.exit(0)'
+  command -v python3 >/dev/null || return 2
+  timeout 10 "$1" python3 -I -c "$py" unix >/dev/null 2>&1; [[ $? == 3 ]] || return 1
+  timeout 10 "$1" python3 -I -c "$py" inet >/dev/null 2>&1 || return 1
+}
+
+link() {
+  [[ -d "$PINNED" ]] || { echo "✖ $PKG is not installed by the kit: ws-pinned install sandbox-runtime" >&2; return 1; }
+  if [[ -L "$LINK" ]]; then ln -sfn "$PINNED" "$LINK"
+  elif [[ -e "$LINK" ]]; then echo "  left as is: $LINK is your own install (Claude Code uses it)"; return 0
+  else mkdir -p "${LINK%/*}" && ln -s "$PINNED" "$LINK"; fi
+  echo "  linked  ${LINK/#"$HOME"/\~} → ${PINNED/#"$HOME"/\~}"
+}
+
+probe() {
+  local h rc any
+  if ! arch >/dev/null; then
+    out fail "the sandbox blocks Unix sockets" "no seccomp helper for $(uname -m) (x64 and arm64 only)" "Sandboxed commands can reach the tmux socket and WSL interop on this machine"
+    return
+  fi
+  if helper; then h="$REPLY"
+    blocks "$h"; rc=$?
+    case "$rc" in
+      0) out ok "the sandbox blocks Unix sockets (seccomp helper)" "${h/#"$HOME"/\~}" "" ;;
+      2) out fail "the sandbox blocks Unix sockets" "python3 is missing: the helper cannot be probed" "Install python3 (ws-tools install python)" ;;
+      *) out fail "the sandbox blocks Unix sockets" "${h/#"$HOME"/\~} lets an AF_UNIX socket through" "Reinstall it: ws-tools install sandbox-seccomp" ;;
+    esac
+  else
+    out fail "the sandbox blocks Unix sockets" "no seccomp helper where Claude Code looks: sandboxed commands can reach the tmux socket and WSL interop" \
+      "ws-tools install sandbox-seccomp, then restart Claude (/sandbox lists it under Dependencies)"
+  fi
+  # A setting that opens every socket undoes the helper.
+  any="$(jq -r 'select(.sandbox.network.allowAllUnixSockets == true) | input_filename' "$HOME/.claude/settings.json" \
+    "$HOME"/.config/claude-levels/*.json "$HOME"/.config/claude-solo/settings*.json 2>/dev/null | sed "s#^$HOME#~#" | paste -sd, -)"
+  [[ -z "$any" ]] && out ok "no settings open every Unix socket (allowAllUnixSockets)" "" "" \
+    || out fail "settings open every Unix socket to sandboxed commands" "$any" "Remove sandbox.network.allowAllUnixSockets"
+  # Inside a Claude session this command itself runs in the sandbox: it must not get a Unix socket either.
+  if [[ -n "${CLAUDECODE:-}" ]] && command -v python3 >/dev/null; then
+    if python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).close()' 2>/dev/null; then
+      out fail "this sandboxed command could open a Unix socket" "run from Claude (CLAUDECODE=1)" \
+        "The helper is not in use in this session: install it (ws-tools install sandbox-seccomp) and restart Claude"
+    else out ok "this sandboxed command cannot open a Unix socket" "" ""; fi
+  fi
+}
+
+case "${1:-}" in
+  --link) link ;;
+  --brief)
+    helper && blocks "$REPLY" && { printf 'apply-seccomp blocks AF_UNIX (%s)\n' "${REPLY/#"$HOME"/\~}"; exit 0; }
+    exit 1 ;;
+  ""|--probe) probe; exit "$FAILED" ;;
+  -h|--help) awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0" ;;
+  *) echo "usage: ws-sandbox-probe [--brief|--link]" >&2; exit 2 ;;
+esac

@@ -127,10 +127,14 @@ excl=(--exclude='.claude/.credentials.json' --exclude='.claude/statsig' --exclud
 inv() { local f="$1"; shift; timeout 60 "$@" > "$INV/$f" 2>/dev/null || rm -f "$INV/$f"; }
 # The audit log's anchors live outside ~/.claude, on the Windows side (WS-SEC-011): a copy travels with the backup
 # (and so off the machine with ws-backup-cloud), so a rewritten log can still be checked against them.
+# Where they are: the kit's audit config (T8), never the old .winhome inside the audit folder.
 anchors="${CLAUDE_AUDIT_ANCHORS:-}"
-if [[ -z "$anchors" ]]; then
-  w="${WS_BACKUP_WINHOME:-$(cat "$HOME/.claude/audit/.winhome" 2>/dev/null || true)}"
-  [[ -n "$w" ]] && anchors="$w/ws-telemetry/audit-anchors.txt"
+if [[ -z "$anchors" && -n "${WS_BACKUP_WINHOME:-}" ]]; then anchors="$WS_BACKUP_WINHOME/ws-telemetry/audit-anchors.txt"
+elif [[ -z "$anchors" ]]; then
+  # A HOME where the audit hook never ran has no audit.conf: under set -e and pipefail sed's exit 2 would end the
+  # backup here, so a missing config only means no anchors to copy.
+  aconf="${XDG_CONFIG_HOME:-$HOME/.config}/ws-audit/audit.conf"
+  [[ -r "$aconf" ]] && anchors="$(sed -n 's/^anchors=//p' "$aconf" | tail -1)"
 fi
 if [[ -n "$anchors" && -s "$anchors" ]]; then cp "$anchors" "$INV/audit-anchors.txt"; fi
 inv apt-manual.txt     apt-mark showmanual

@@ -55,6 +55,10 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+sys.path.insert(1, str(Path.home() / ".local/lib"))
+import ws_secrets  # the kit's one list of secret shapes (D-02)
+
 H = Path.home()
 STATE = Path(os.environ.get("XDG_STATE_HOME") or H / ".local/state") / "ws-mcp"
 LOG_MAX = 1024 * 1024
@@ -62,22 +66,9 @@ LINE_MAX = 4000
 WRAPPERS = ("ws-mcp-keepalive", "ws-mcp-filter", "ws-mcp-jail")
 RESET_AFTER = 60.0          # seconds of uptime after which the backoff starts again at its minimum
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
-# The shapes ws-redact masks, for the server's stderr (built in pieces so the kit's secret scanners do not mistake
-# this file for a leak). One pass per line; a key=value keeps its key.
-SECRETS = re.compile("|".join([
-    r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}", r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
-    r"\bsk-[A-Za-z0-9_-]{20,}", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
-    r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}",
-    r"\b[A-Za-z0-9_.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{30,}", r"(?i:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}",
-    r"[?&](?i:sig)=[^&\s\"]+", r"(?<=://)[^/:@\s]+:[^@\s/]+@",
-    r"-----BEGIN [A-Z ]*" + "PRIV" + r"ATE KEY-----.*",
-    r"((?i:password|passwd|pwd|secret|client_secret|token|api[_-]?key|access[_-]?key|accountkey|sharedaccesskey"
-    r"|connectionstring)[\"']?\s*[:=]\s*[\"']?)[^\"'\s;,&]+"]))
-
-
 def redact(text: str) -> str:
-    """Masks the recognisable secrets of one line (same shapes as ws-redact)."""
-    return SECRETS.sub(lambda m: (m.group(1) + "***") if m.group(1) else "***", text)
+    """Masks the recognisable secrets of one line, with the kit's one list (ws_secrets, D-02)."""
+    return ws_secrets.redact(text)[0]
 
 
 def now_iso() -> str:

@@ -16,3 +16,9 @@ paths = [
   '''files/home/\.local/bin/ws-history''',               # secret search patterns
   '''files/home/\.config/tmux-claude/ai-shell\.sh''',    # redaction rules
 ]
+# Public OpenPGP key fingerprints pinned by name (*_FPR = 40 upper-case hex): they identify a vendor's signing key and
+# are published by that vendor; the generic-api-key rule mistakes them for tokens.
+regexTarget = "line"
+regexes = [
+  '''_FPR\s*[=:]\s*["']?[0-9A-F]{40}\b''',
+]

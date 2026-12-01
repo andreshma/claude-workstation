@@ -27,8 +27,9 @@
 #   · Token only in the Windows Credential Manager (ws-secret); never in files or on curl's command line
 #     (it goes through a file descriptor).
 #   · Only buttons from YOUR chat are handled (id fixed at setup). Each notification carries a single-use code
-#     that expires in 10 min. Before sending the key the screen is read again: if the dialog changed, nothing
-#     is sent. There are only closed options (a number or Escape); never free text.
+#     that expires in 10 min and belongs to that one dialog: before sending the key the screen is read again and
+#     the whole dialog (command, file and diff included, redacted) must be the same, or nothing is sent; a new
+#     dialog in the tab drops the codes of its earlier ones. There are only closed options (a number or Escape).
 #   · The screen text is redacted (tokens, keys, passwords) before it leaves the PC.
 #   · ▶ Run asks for your PIN: the button runs nothing, you send the PIN (5 min, single use, deleted from the chat).
 #     With one PIN request pending a bare PIN is enough (a Reply to its messages or a new message); with several,
@@ -37,6 +38,8 @@
 #   · Approving a risky permission dialog (an ask rule, a command that runs outside the sandbox, an MCP tool or a
 #     dangerous command) asks for the PIN the same way; `ws-telegram approve pin` asks it for every approval.
 #     "Yes, and don't ask again" (and other persistent allows) is never offered as a button: only on the PC.
+#   · The PIN has 6 digits (an older 4- or 5-digit one still works, with a warning). 3 wrong PINs in 1 h cancel the
+#     pending requests; 5 in 24 h, whatever came between, turn Telegram off until you turn it on on the PC (ADR 0040).
 #   · Everything is logged in ~/.local/share/ws-telemetry/telegram/ (without the screen text); approvals, denials,
 #     PIN checks and ▶ Run commands (redacted) also go to the audit hash chain (~/.claude/audit, WS-SEC-011).
 set -uo pipefail
@@ -56,14 +59,15 @@ die() { echo "✖ $*" >&2; exit 1; }
 chat_id() { sed -n 's/^chat_id=//p' "$CFG/config" 2>/dev/null; }
 configured() { [[ -n "$(chat_id)" ]]; }
 # Marker files are user settings: the old Spanish names (apagado, texto, ejecutar-sin-pin) still count if they exist.
-is_off() { [[ -f "$CFG/off" || -f "$CFG/apagado" ]]; }
+# locked: turned off by 5 wrong PINs in 24 h (pin_strike); only `ws-telegram on` on the PC clears it.
+is_off() { [[ -f "$CFG/off" || -f "$CFG/apagado" || -f "$CFG/locked" ]]; }
 log_event() {   # event detail [command] — the command (▶ Run) goes only to the audit log, redacted there
   mkdir -p "$LOGD" && chmod 700 "$LOGD"
   jq -nc --arg e "$1" --arg d "${2:-}" '{ts: (now | todate), event: $e, detail: $d}' >> "$LOGD/$(date +%F).jsonl" 2>/dev/null || true
   case "$1" in
     approve_authorized|approve_blocked|approve_asks_pin|command_authorized|command_blocked|command_asks_pin|run|\
     pin_wrong|unauthorized|refused_persistent|text_reply|text_rejected|text_off|action|invalid|command_expired|\
-    pin_ambiguous|pin_unavailable|setting_changed)
+    pin_ambiguous|pin_unavailable|pin_locked|setting_changed)
       audit_tg "$1 ${2:-}" "${3:-}" ;;
   esac
   return 0
@@ -87,11 +91,15 @@ token() {
   # WS_TELEGRAM_TOKEN exists ONLY for the isolated tests (ws-test); in real use the token lives in Windows.
   if [[ -n "${WS_TELEGRAM_TOKEN:-}" ]]; then printf '%s' "$WS_TELEGRAM_TOKEN"; else "$HOME/.local/bin/ws-secret" get telegram-bot-token 2>/dev/null; fi
 }
-remember_message() {   # mid pane → accepts Reply on any notification from that tab for 1 h
-  [[ -n "$2" && "$2" != null ]] || return 0
-  mkdir -p "$ST/messages"; jq -nc --arg p "$2" '{pane: $p}' > "$ST/messages/$1.json"
+# How long a text reply is accepted after the notification it answers (T3): 10 min (it used to be 15 min for an open
+# question and 1 h for any notification of the tab).
+REPLY_WINDOW=600
+remember_message() {   # mid notification-JSON → a text Reply to it goes to that tab (pane and its identity, sig)
+  local p; p="$(jq -r '.pane // ""' <<<"$2")"
+  [[ -n "$p" && "$p" != null ]] || return 0
+  mkdir -p "$ST/messages"; jq -c '{pane, sig: (.sig // "")}' <<<"$2" > "$ST/messages/$1.json"
 }
-# Text replies to Claude's open questions: off by default; they require a PIN (4–6 digits, in Windows).
+# Text replies to Claude's open questions: off by default; they require the PIN (6 digits, in Windows).
 text_enabled() { [[ -f "$CFG/text" || -f "$CFG/texto" ]]; }
 # State files written by the Spanish version (queued notifications, pending codes) carry the old key names:
 # they are read with the new ones. Nothing on disk is rewritten.
@@ -132,11 +140,46 @@ load_pin() {
   unset out
   mkdir -p "$ST"
   if [[ -n "$PIN" ]]; then
-    printf '%s loaded\n' "$(date +%FT%T)" > "$ST/pin-status"; log_event pin_loaded ""; return 0
+    printf '%s loaded%s\n' "$(date +%FT%T)" "$(pin_short && echo ' short')" > "$ST/pin-status"; log_event pin_loaded ""; return 0
   fi
   printf '%s missing: %s\n' "$(date +%FT%T)" "$PIN_REASON" > "$ST/pin-status"
   log_event pin_unavailable "$PIN_REASON"; return 1
 }
+
+#######################################
+# PIN lockout (T2, ADR 0040). Every wrong PIN (an approval, ▶ Run or a text reply) is also written to
+# $ST/pin-fails-24h, which neither a right PIN nor the 3-in-1-h cancel clears: the 5th wrong PIN in 24 h turns
+# Telegram off with the marker $CFG/locked (a file Claude cannot write or delete), drops every pending code and PIN
+# request and tells you so. Only you turn it on again, on the PC: `ws-telegram on` (or the menu), which also clears
+# the count. Globals: CHAT, PIN_DAY (the count in 24 h, for the messages). Returns: 0 if Telegram was locked now.
+#######################################
+PIN_LOCK_N=5 PIN_DAY=0
+pin_strike() {
+  local f="$ST/pin-fails-24h" now; now=$(date +%s)
+  mkdir -p "$ST"
+  { [[ -f "$f" ]] && awk -v t=$(( now - 86400 )) '$1 > t' "$f"; echo "$now"; } > "$f.tmp" && mv "$f.tmp" "$f"
+  PIN_DAY="$(wc -l < "$f")"
+  (( PIN_DAY >= PIN_LOCK_N )) || return 1
+  mkdir -p "$CFG"; date +%FT%T > "$CFG/locked"
+  rm -f "$ST"/to-run/*.json "$ST"/pending/*.json "$ST"/open/*.json "$ST/pin-fails"
+  log_event pin_locked "$PIN_DAY wrong PINs in 24 h"
+  tg sendMessage "$(jq -nc --arg c "$CHAT" --arg t "🚨 $PIN_DAY wrong PINs in 24 h: I turned Telegram off and dropped every pending button and PIN request. Nothing more is sent or answered from the phone until you turn it on, on the PC: ws-telegram on (Menu → Workstation → Telegram). If it was not you, change the PIN there first: ws-telegram text pin" \
+     '{chat_id: $c, text: $t}')" >/dev/null
+  publish_settings
+  return 0
+}
+pin_locked() { [[ -f "$CFG/locked" ]]; }
+unlock_pin() {   # `ws-telegram on` on the PC: clears the lockout and the count of wrong PINs
+  pin_locked || return 0
+  rm -f "$CFG/locked" "$ST/pin-fails-24h" "$ST/pin-fails"; log_event setting_changed "pin lockout cleared"
+  tell "Telegram PIN lockout cleared (the count of wrong PINs starts again)."
+}
+warn_short_pin() {   # on the PC: a stored PIN of 4 or 5 digits still works, but should be replaced
+  [[ "$(pin)" =~ ^[0-9]{4,5}$ ]] && echo "⚠ Your PIN has fewer than 6 digits; change it: ws-telegram text pin"
+  return 0
+}
+# A PIN of fewer than 6 digits (set before 6 were required) still works; status and every digest ask for a new one.
+pin_short() { [[ -n "$PIN" ]] && (( ${#PIN} < 6 )); }
 
 # ▶ Run asks for your PIN (ADR-013): the button runs nothing; it answers with a message you reply to with the PIN.
 # `ws-telegram run no-pin` goes back to the direct button (less safe: whoever holds your unlocked phone can run).
@@ -144,6 +187,9 @@ run_needs_pin() { [[ ! -f "$CFG/run-no-pin" && ! -f "$CFG/ejecutar-sin-pin" ]]; 
 
 # A bare PIN: 4 to 6 digits, optionally after "pin" / "PIN:", and nothing else but spaces or punctuation.
 BARE_PIN_RE='^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?([0-9]{4,6})[[:space:][:punct:]]*$'
+# Anything that starts like a PIN (4 to 6 digits, optionally after "pin"): deleted from the chat before anything else
+# is decided (T6, ADR 0026), so no early return can leave a PIN in the chat.
+PIN_SHAPED_RE='^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?[0-9]{4,6}'
 # A message that starts with a PIN and goes on with words ("1234 ok"); the PIN counts, the words do not.
 PIN_FIRST_RE='^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?([0-9]{4,6})([^0-9]|$)'
 del_msg() { tg deleteMessage "$(jq -nc --arg c "$CHAT" --arg m "$1" '{chat_id: $c, message_id: ($m | tonumber)}')" >/dev/null; }
@@ -184,7 +230,9 @@ pin_request_for() {   # <message id> → the request whose prompt or notificatio
 
 #######################################
 # A message from you. In this order:
-#   1. the emergency stop is on → nothing is done (the message is deleted if it may hold your PIN);
+#   0. a message that starts like a PIN is deleted from the chat, whatever happens next (T6); a forwarded message,
+#      or one sent through a bot (via_bot), is then ignored (T9): only what you type yourself counts;
+#   1. the emergency stop is on → nothing is done (the message is also deleted if it holds 4 digits anywhere);
 #   2. a bare PIN (or a PIN followed by words, as a Reply to a PIN request) → handle_pin: it never goes to the text
 #      path and is never counted as a wrong text reply;
 #   3. anything else as a Reply to a PIN request → the exact format expected;
@@ -202,8 +250,15 @@ handle_message() {
     return
   fi
   log_event message "from=$from reply_to=${a:-none} length=${#txt}"
+  local gone=0
+  if [[ "$txt" =~ $PIN_SHAPED_RE ]]; then del_msg "$mid"; gone=1; fi
+  if is_forwarded "$m"; then
+    log_event message_ignored "forwarded or via a bot"
+    say forwarded "Nothing was done: forwarded messages and messages sent through a bot are ignored. Type it yourself." "$mid"
+    return
+  fi
   if [[ -e "$STOPMARK" ]]; then
-    [[ "$txt" =~ [0-9]{4} ]] && del_msg "$mid"
+    (( gone )) || { [[ "$txt" =~ [0-9]{4} ]] && del_msg "$mid"; }
     log_event command_blocked "stop-all message"
     say stop "⛔ The emergency stop is on: nothing is run or answered from the phone. On the PC: ws-stop-all --clear, then ws-telegram on."
     return
@@ -219,17 +274,21 @@ handle_message() {
   if [[ -n "$a" ]] && pin_request_for "$a" >/dev/null; then
     if [[ "$txt" =~ $PIN_FIRST_RE ]]; then handle_pin "$a" "$mid" "${BASH_REMATCH[2]}"; return; fi
     log_event message_ignored "format pin"
-    say format-pin "Nothing was done. To approve or run, send only your PIN (4 to 6 digits, e.g. 1234) as a Reply to the 🔐 message, or as a new message when it is the only one pending." "$mid"
+    say format-pin "Nothing was done. To approve or run, send only your PIN (only the digits, e.g. 123456) as a Reply to the 🔐 message, or as a new message when it is the only one pending." "$mid"
     return
   fi
   text_reply "$a" "$mid" "$txt"
 }
 
+# A forwarded message (forward_origin, or the older forward_* fields) or one sent through an inline bot (via_bot):
+# never an answer, a PIN or a /start of yours (T9). Input: the message JSON.
+is_forwarded() { jq -e '.forward_origin or .forward_from or .forward_from_chat or .forward_sender_name or .forward_date or .via_bot' <<<"$1" >/dev/null 2>&1; }
+
 help_text() {
   printf '%s\n' "How to answer from Telegram:" \
     "• Dialogs: tap the buttons of the notification." \
-    "• 🔐 (risky approval or ▶ Run): send only your PIN, e.g. 1234, as a Reply to the 🔐 message, or as a new message when it is the only one pending. It is deleted from the chat at once." \
-    "• Open questions (ws-telegram text on): Reply to the notification with your PIN, a space and the answer: 1234 use the opaque cursor." \
+    "• 🔐 (risky approval or ▶ Run): send only your PIN, e.g. 123456, as a Reply to the 🔐 message, or as a new message when it is the only one pending. It is deleted from the chat at once." \
+    "• Open questions (ws-telegram text on): Reply to the notification with your PIN, a space and the answer: 123456 use the opaque cursor." \
     "Settings on the PC: Menu → Workstation → Telegram, or ws-telegram status."
 }
 
@@ -244,7 +303,7 @@ help_text() {
 handle_pin() {
   local a="$1" mid="$2" digits="$3" rf="" kind ch rest pm f fails
   local -a live=()
-  del_msg "$mid"   # removes the PIN from the chat
+  # The message was deleted by handle_message already (it starts like a PIN).
   [[ -n "$a" ]] && rf="$(pin_request_for "$a")"
   if [[ -z "$rf" ]]; then
     mapfile -t live < <(live_pin_requests)
@@ -285,19 +344,22 @@ handle_pin() {
   fi
   f="$ST/pin-fails"; find "$f" -mmin +60 -delete 2>/dev/null; echo x >> "$f"; fails="$(wc -l < "$f")"
   log_event pin_wrong "$fails run"
-  alert "🚨 Wrong PIN while trying to run a command or approve a dialog ($fails of 3 in 1 h)." "" "" sec
+  pin_strike && return
+  alert "🚨 Wrong PIN while trying to run a command or approve a dialog ($fails of 3 in 1 h; $PIN_DAY of $PIN_LOCK_N in 24 h turn Telegram off)." "" "" sec
   if (( fails >= 3 )); then
     rm -f "$ST"/to-run/*.json "$f"; log_event command_blocked "3 wrong PINs"
     say pin-blocked "3 wrong PINs: I cancelled every pending PIN request. Do it on the PC." "$pm"
-  else say pin-wrong "Wrong PIN ($fails of 3 in 1 h); nothing was done. Send only your PIN again." "$pm"; fi
+  else say pin-wrong "Wrong PIN ($fails of 3 in 1 h, $PIN_DAY of $PIN_LOCK_N in 24 h); nothing was done. Send only your PIN again." "$pm"; fi
 }
 
 #######################################
-# A text reply to Claude's open question: only with text replies on (`ws-telegram text on`), as a Reply to a live
-# notification of that tab (or, without Reply, to the only open question), starting with your PIN. It is pasted
-# into that tab as "[Reply from Telegram] …" and sent; your message (with the PIN) is deleted from the chat. Text
-# without the PIN prefix is answered with the format and is not counted; a wrong PIN prefix is counted, and 3 wrong
-# PINs in 1 h turn text replies off. Arguments: id you replied to, your message id, the text.
+# A text reply to Claude's open question: only with text replies on (`ws-telegram text on`), as a Reply to a
+# notification of that tab sent less than 10 min ago (or, without Reply, to the only open question), starting with
+# your PIN. It is pasted into that tab as "[Reply from Telegram] …" and sent; your message (with the PIN) is deleted
+# from the chat. Before the PIN is even checked (T3): the tab must be the same one (pane_sig: not closed, restarted
+# or replaced), Claude must still run in it (otherwise the text would go to the shell) and must not be working or
+# showing a dialog. Text without the PIN prefix is answered with the format and is not counted; a wrong PIN prefix is
+# counted, and 3 wrong PINs in 1 h turn text replies off. Arguments: id you replied to, your message id, the text.
 #######################################
 text_reply() {
   local a="$1" mid="$2" txt="$3" oq="" n_open p rest f fails
@@ -306,24 +368,23 @@ text_reply() {
     say text-off "Nothing was done: text replies are off. Dialogs: use their buttons; 🔐: send only your PIN. To answer questions with text, on the PC: ws-telegram text on" "$mid"
     return
   fi
-  # Target: (1) the open question you replied to; (2) any notification from a tab sent < 60 min ago;
+  # Target: (1) the open question you replied to; (2) any notification from a tab sent < 10 min ago;
   # (3) without Reply: the only live open question. If there is no clear one, nothing is sent.
   if [[ -n "$a" && -f "$ST/open/$a.json" ]]; then oq="$ST/open/$a.json"
-  elif [[ -n "$a" && -f "$ST/messages/$a.json" ]] && (( $(date +%s) - $(stat -c %Y "$ST/messages/$a.json") < 3600 )); then oq="$ST/messages/$a.json"
+  elif [[ -n "$a" && -f "$ST/messages/$a.json" ]] && (( $(date +%s) - $(stat -c %Y "$ST/messages/$a.json") < REPLY_WINDOW )); then oq="$ST/messages/$a.json"
   elif [[ -z "$a" ]]; then
-    n_open="$(find "$ST/open" -name '*.json' -mmin -15 2>/dev/null | wc -l)"
-    (( n_open == 1 )) && oq="$(find "$ST/open" -name '*.json' -mmin -15)"
+    n_open="$(find "$ST/open" -name '*.json' -mmin -$(( REPLY_WINDOW / 60 )) 2>/dev/null | wc -l)"
+    (( n_open == 1 )) && oq="$(find "$ST/open" -name '*.json' -mmin -$(( REPLY_WINDOW / 60 )))"
   fi
   if [[ -z "$oq" ]]; then
     log_event text_no_target "a=${a:-none}"
-    [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
-    if [[ -n "$a" ]]; then say no-target "Nothing was sent: that message is not a live notification of a Claude tab (they last 1 h). Reply to the tab's latest notification: your PIN, a space and the answer." "$mid"
-    else say no-target "Nothing was sent: I do not know which tab it is for. Use Reply (swipe the message to reply) on the tab's notification: your PIN, a space and the answer (e.g. 1234 yes, go ahead)." "$mid"; fi
+    if [[ -n "$a" ]]; then say no-target "Nothing was sent: that message is not a live notification of a Claude tab (they last 10 min). Reply to the tab's latest notification: your PIN, a space and the answer." "$mid"
+    else say no-target "Nothing was sent: I do not know which tab it is for. Use Reply (swipe the message to reply) on the tab's notification: your PIN, a space and the answer (e.g. 123456 yes, go ahead)." "$mid"; fi
     return
   fi
   if (( $(date +%s) > $(load_state "$oq" | jq -r '.expires // 9999999999') )); then
-    rm -f "$oq"; log_event text_rejected "expired"; [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
-    say text-expired "Nothing was sent: that question expired (15 min). Check on the PC." "$mid"; return
+    rm -f "$oq"; log_event text_rejected "expired"
+    say text-expired "Nothing was sent: that question expired (10 min). Check on the PC." "$mid"; return
   fi
   p="$(load_state "$oq" | jq -r .pane)"
   [[ -n "$p" && "$p" != null ]] || { log_event text_rejected "no tab"; say no-tab "Nothing was sent: I do not know which tab it goes to." "$mid"; return; }
@@ -331,33 +392,48 @@ text_reply() {
   # Only a real Claude dialog (with the ❯ cursor on an option); a numbered list in the answer does not count.
   if screen "$p" | tail -n 25 | grep -qE '^[[:space:]│]*❯[[:space:]]*[0-9]+\.'; then
     log_event text_rejected "dialog with options in $p"
-    [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
     say text-dialog "Nothing was sent: in that tab Claude is waiting for you to pick an option. Use the buttons of its notification; a 🔐 button then asks for your PIN (send only the PIN)." "$mid"
     return
   fi
+  # The same tab as the notification, with Claude still in it and idle (T3).
+  local sig; sig="$(load_state "$oq" | jq -r '.sig // ""')"
+  if [[ -z "$sig" || "$sig" != "$(pane_sig "$p")" ]]; then
+    log_event text_rejected "tab changed $p"
+    say text-changed "Nothing was sent: that tab was closed, restarted or replaced since the notification. Check on the PC." "$mid"; return
+  fi
+  if ! claude_in_tab "$p"; then
+    log_event text_rejected "no claude in $p"
+    say text-noclaude "Nothing was sent: Claude no longer runs in that tab (the text would have gone to the shell). Check on the PC." "$mid"; return
+  fi
+  if screen "$p" | grep -q 'esc to interrupt'; then
+    log_event text_rejected "claude working in $p"
+    say text-busy "Nothing was sent: Claude is working in that tab again (answered on the PC?). Wait for its next notification." "$mid"; return
+  fi
   if ! load_pin; then
-    log_event text_rejected "no PIN in the service"; [[ "$txt" =~ $PIN_FIRST_RE ]] && del_msg "$mid"
+    log_event text_rejected "no PIN in the service"
     say pin-unavailable "Nothing was sent: the service has no PIN ($PIN_REASON). On the PC: ws-telegram status." "$mid"; return
   fi
   # PIN first: "4821 use an opaque cursor"
   if [[ ! "$txt" =~ ^[[:space:]]*([Pp][Ii][Nn][[:space:]:]*)?([0-9]{4,6})[[:space:][:punct:]]+(.+)$ ]]; then
     log_event text_rejected "format"
-    say text-format "Nothing was sent. Format of a text reply: your PIN, a space and the answer (e.g. 1234 use the opaque cursor), as a Reply to the tab's notification." "$mid"
+    say text-format "Nothing was sent. Format of a text reply: your PIN, a space and the answer (e.g. 123456 use the opaque cursor), as a Reply to the tab's notification." "$mid"
     return
   fi
   if [[ "${BASH_REMATCH[2]}" != "$PIN" ]]; then
-    del_msg "$mid"
     f="$ST/pin-fails"; find "$f" -mmin +60 -delete 2>/dev/null; echo x >> "$f"; fails="$(wc -l < "$f")"
-    log_event pin_wrong "$fails"; alert "🚨 Wrong PIN in a text reply ($fails of 3 in 1 h)." "" "" sec
+    log_event pin_wrong "$fails"
+    pin_strike && return
+    alert "🚨 Wrong PIN in a text reply ($fails of 3 in 1 h; $PIN_DAY of $PIN_LOCK_N in 24 h turn Telegram off)." "" "" sec
     if (( fails >= 3 )); then
       rm -f "$CFG/text" "$CFG/texto" "$f"; log_event text_off "3 wrong PINs"
       say text-blocked "3 wrong PINs: I turned text replies off. To turn them back on, on the PC: ws-telegram text on"
-    else say text-wrong "Wrong PIN ($fails of 3 in 1 h); nothing was sent. Format: your PIN, a space and the answer."; fi
+    else say text-wrong "Wrong PIN ($fails of 3 in 1 h, $PIN_DAY of $PIN_LOCK_N in 24 h); nothing was sent. Format: your PIN, a space and the answer."; fi
     return
   fi
-  rest="${BASH_REMATCH[3]}"; rest="${rest:0:2000}"
-  rm -f "$oq" "$ST/pin-fails"   # single use
-  del_msg "$mid"   # removes the PIN from the chat
+  # T5: control characters are dropped (ESC, Ctrl-U, C1; a bracketed-paste end \e[201~ cannot close the paste early).
+  rest="$(printf '%s' "${BASH_REMATCH[3]:0:2000}" | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C sed 's/\xc2[\x80-\x9f]//g')"
+  [[ -n "${rest//[[:space:]]/}" ]] || { log_event text_rejected "empty"; say text-format "Nothing was sent: the answer was empty." "$mid"; return; }
+  rm -f "$oq" "$ST/pin-fails"   # single use (the message with the PIN was deleted by handle_message)
   target "$p"
   local tmp; tmp="$(mktemp)"; printf '[Reply from Telegram] %s' "$rest" > "$tmp"
   "${T_CMD[@]}" load-buffer -b ws-tg "$tmp" && "${T_CMD[@]}" paste-buffer -p -d -b ws-tg -t "$T_TGT"; rm -f "$tmp"
@@ -421,13 +497,10 @@ backoff() {
   BACKOFF_S=$s
 }
 
+# redact — the kit's one list of secret shapes (ws-redact, D-02); without it nothing leaves the PC.
 redact() {
-  local f="$HOME/.config/tmux-claude/ai-shell.sh"
-  if [[ -f "$f" ]]; then
-    # shellcheck source=/dev/null
-    (source "$f" >/dev/null 2>&1; _ai_redact)
-  else cat; fi | sed -E 's/((pass(word|wd)?|pwd|secret|token|api[_-]?key)=)[^ &"'"'"']+/\1[REDACTED]/Ig' |
-    if [[ -x "$HOME/.local/bin/ws-redact" ]]; then "$HOME/.local/bin/ws-redact"; else cat; fi
+  if [[ -x "$HOME/.local/bin/ws-redact" ]]; then "$HOME/.local/bin/ws-redact"
+  else cat >/dev/null; echo "[text withheld: ws-redact is missing]"; fi
 }
 
 #######################################
@@ -450,8 +523,63 @@ target() {
   else T_CMD=(tmux); T_TGT="$1"; fi
 }
 screen() { target "$1"; "${T_CMD[@]}" capture-pane -p -J -t "$T_TGT" -S -40 2>/dev/null | sed -e 's/[[:space:]]*$//'; }
+# Does Claude run in that tab now (its process, not a shell)? ▶ Run, text replies and alert buttons check it.
+claude_in_tab() {
+  [[ -n "${WS_TELEGRAM_NO_CLAUDE_CHECK:-}" ]] && return 0
+  target "$1"; "${T_CMD[@]}" display -p -t "$T_TGT" '#{pane_current_command}' 2>/dev/null | grep -qE '^([0-9]+\.){2}[0-9]+$|^claude$'
+}
+# The identity of a tab: pane id, the pid of its shell and its window. A pane closed and opened again, or a new
+# tmux server reusing the id, gives another one. Stored with each notification; a text reply needs the same (T3).
+pane_sig() { target "$1"; "${T_CMD[@]}" display -p -t "$T_TGT" '#{pane_id} #{pane_pid} #{window_id}' 2>/dev/null; }
 send_key() { target "$1"; "${T_CMD[@]}" send-keys -t "$T_TGT" "$2"; }
 fingerprint() { printf '%s|%s' "$1" "$2" | sha256sum | cut -c1-16; }
+
+#######################################
+# The whole permission dialog on screen, as one text for its fingerprint (T1): from the nearest top rule above the
+# last block of options (a line of ─ or ━, optionally opened by ╭ or ┌; a bottom ╰ or └ and a line inside a │ box
+# do not count) down to its last option, so the command, the file and the diff are in it. Without a rule, the 30
+# lines above the options. Box drawing, the ❯ cursor, blank lines and runs of spaces are dropped (moving the
+# cursor or redrawing the box does not change it); what is below the options (hints, the status line) is left out.
+# Input: screen text. Output: the dialog's lines (nothing if there are no options).
+#######################################
+dialog_text() {
+  awk '
+    function opt(s) { gsub(/│|┃/, " ", s); sub(/^[ \t]*(❯|>)?[ \t]*/, "", s); return s ~ /^[1-9]\.[ \t]/ }
+    function rule(s,  t) { t = s; gsub(/─|━|╭|╮|┌|┐|[ \t]/, "", t); return t == "" && index(s, "──────────") + index(s, "━━━━━━━━━━") > 0 }
+    { l[NR] = $0 }
+    END {
+      lo = 0; fo = 0
+      for (i = 1; i <= NR; i++) if (opt(l[i])) { s = l[i]; gsub(/│|┃/, " ", s); sub(/^[ \t]*(❯|>)?[ \t]*/, "", s); if (substr(s, 1, 1) == "1") fo = i; lo = i }
+      if (!fo) exit
+      top = fo - 30; if (top < 1) top = 1
+      for (i = fo - 1; i >= 1; i--) if (rule(l[i])) { top = i + 1; break }
+      for (i = top; i <= lo; i++) {
+        s = l[i]; gsub(/│|┃|❯|╭|╮|╰|╯|┌|┐|└|┘/, " ", s); gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
+        if (s != "") print s
+      }
+    }'
+}
+# dialog_hash <pane> <screen text> — the fingerprint of the redacted dialog (dialog_text): a button code is valid
+# only while that exact dialog, command or file included, is on screen.
+dialog_hash() { fingerprint "$1" "$(dialog_text <<<"$2" | redact)"; }
+
+#######################################
+# A new permission dialog in a tab (notify wait): the button codes and the approval PIN requests of that tab's
+# earlier dialogs are dropped, so a code sent for dialog A can never answer dialog B (T1). The buttons of the old
+# notification then answer "Already answered or expired". Arguments: pane.
+#######################################
+drop_pane_codes() {
+  local p="$1" f n=0
+  for f in "$ST"/pending/*.json; do
+    [[ -f "$f" ]] || continue
+    jq -e --arg p "$p" '.pane == $p and ((.type // "") == "") and ((.file // "") == "")' "$f" >/dev/null 2>&1 && { rm -f "$f"; n=$((n + 1)); }
+  done
+  for f in "$ST"/to-run/*.json; do
+    [[ -f "$f" ]] || continue
+    jq -e --arg p "$p" '.kind == "approve" and .j.pane == $p' "$f" >/dev/null 2>&1 && { rm -f "$f"; n=$((n + 1)); }
+  done
+  (( n == 0 )) || log_event codes_dropped "$p $n"
+}
 
 # Commands Claude asks you to run (max. 8, one line each; no heredoc and no continuation with \):
 #   · inline `! cmd`, "! cmd" lines and lines with ! inside code blocks
@@ -538,18 +666,26 @@ DANGEROUS='(^|[;&|(` ]|\$\()[[:space:]]*(sudo|su|doas|mkfs[^ ]*|dd|shutdown|rebo
 # cluster mutations with options before the verb (kubectl -n x delete), any git push (also git -C), uploading data
 # with curl/wget, running local scripts (bash x.sh, ./x.sh) and deleting or merging on GitHub.
 DANGEROUS2='ws-secret|(^|[[:space:]/~])\.(ssh|aws|azure|kube|gnupg)(/|[[:space:]]|$)|id_(rsa|ed25519|ecdsa)|\.credentials|\.pem([[:space:]]|$)|(^|[;&|[:space:]])(kubectl|helm)[[:space:]](.*[[:space:]])?(delete|apply|uninstall|scale|patch|replace|drain|cordon|rollout|upgrade|install|rollback|exec|cp|edit)([[:space:]]|$)|(^|[;&|[:space:]])az[[:space:]](.*[[:space:]])?(delete|delete-batch|create|update|set|purge|start|stop|restart|deallocate|scale|show-connection-string|list-keys)([[:space:]]|$)|(^|[;&|[:space:]])gh[[:space:]](.*[[:space:]])?(delete|merge|close|create|edit|rerun|cancel)([[:space:]]|$)|(^|[;&|[:space:]])git[[:space:]].*[[:space:]]push([[:space:]]|$)|(curl|wget)[[:space:]](.*[[:space:]])?(-d|--data[a-z-]*|-F|--form|-T|--upload-file|-X|--request|--post-data|--post-file)([[:space:]=]|$)|(^|[;&|][[:space:]]*)((ba|z|da)?sh|source|\.)[[:space:]]+[^-[:space:]]|(^|[;&|][[:space:]]*)\./'
-is_dangerous() { grep -qiE "$DANGEROUS" <<<"$1" || grep -qiE "$DANGEROUS2" <<<"$1"; }
+# Third list (360 review, T4): what reads secrets while looking read-only. The environment of other processes (ps e,
+# auxeww, /proc/*/environ), credential files by name (.env, keys, certificates, Terraform state and variables, .npmrc,
+# .netrc, credentials…), Kubernetes secrets, git's external diff and textconv drivers (they run a program from the
+# repository's configuration), a file list read from a file (--files0-from) and a tail that never ends.
+DANGEROUS3='(^|[;&|[:space:]])ps[[:space:]](.*[[:space:]])?[a-zA-Z]*e[a-zA-Z]*([[:space:]]|$)|environ([[:space:]]|$)|(^|[[:space:]/=])(\.env(\.[[:alnum:]_-]+)?|[^[:space:]/]+\.(pem|key|p12|pfx|jks|keystore|kdbx|ppk|tfstate|tfvars)|id_(rsa|dsa|ecdsa|ed25519)[^[:space:]/]*|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.?credentials(\.[[:alnum:]]+)?|\.htpasswd|kubeconfig|secrets?\.(ya?ml|json|env|txt|toml))([[:space:]]|$)|(^|[;&|[:space:]])kubectl[[:space:]](.*[[:space:]/,])?secrets?([[:space:]/.,]|$)|(^|[;&|[:space:]])git[[:space:]](.*[[:space:]])?--(ext-diff|textconv)([[:space:]=]|$)|--files0-from|(^|[;&|[:space:]])tail[[:space:]](.*[[:space:]])?(-[a-zA-Z0-9+]*[fF][a-zA-Z0-9]*|--follow[=a-z]*|--retry)([[:space:]]|$)'
+is_dangerous() { grep -qiE "$DANGEROUS" <<<"$1" || grep -qiE "$DANGEROUS2" <<<"$1" || grep -qiE "$DANGEROUS3" <<<"$1"; }
 
 # ▶ Run allow list (WS-AI-018): read-only commands only, as globs over the whole command line. A command runs from
-# Telegram only if it matches one of these, has no shell syntax (; & | ` $( ) < > newline) and passes the block
-# lists too. Anything else arrives with "do it on the PC". Read-only does not mean harmless in a hostile repo
-# (git runs core.fsmonitor and pagers from the repo's config): the tab still needs its sandbox and the PIN.
+# Telegram only if it matches one of these, has no shell syntax (; & | ` $( ) < > newline), no control character
+# (T5: no Ctrl-U, ESC or bracketed-paste end typed into the tab) and passes the block lists too. cat, head and tail
+# read only files inside the tab's folder (run_paths_ok). ps and tree are not on it (T4: ps e shows the environment
+# of every process, tree lists a whole home). Anything else arrives with "do it on the PC". Read-only does not mean
+# harmless in a hostile repo (git runs core.fsmonitor and pagers from the repo's config): the tab still needs its
+# sandbox and the PIN.
 RUN_ALLOW=(
   'git status' 'git status *' 'git log' 'git log *' 'git diff' 'git diff *' 'git show' 'git show *' 'git branch'
   'git branch -a' 'git branch -vv' 'git branch --show-current' 'git remote -v' 'git rev-parse *' 'git describe*'
   'git shortlog*' 'git ls-files*' 'git blame *' 'git tag' 'git tag -l*' 'git stash list'
   'ls' 'ls *' 'pwd' 'echo *' 'date' 'whoami' 'id' 'uname' 'uname *' 'hostname' 'uptime' 'df' 'df *' 'du *' 'free'
-  'free *' 'ps' 'ps *' 'wc *' 'head *' 'tail *' 'cat *' 'which *' 'tree' 'tree *'
+  'free *' 'wc *' 'head *' 'tail *' 'cat *' 'which *'
   'node --version' 'npm --version' 'pnpm --version' 'python3 --version' 'dotnet --version' 'go version' 'java -version'
   'az account show' 'az account show *' 'az account list*' 'az group list*' 'az resource list*'
   'gh auth status' 'gh pr view*' 'gh pr list*' 'gh pr status*' 'gh pr checks*' 'gh pr diff*' 'gh run list*'
@@ -561,13 +697,72 @@ RUN_ALLOW=(
   'tmux ls' 'ws-check' 'ws-health' 'ws-tools' 'ws-telemetry summary*' 'claude --version'
 )
 run_allowed() {
-  local c="$1" g
+  local c="$1" g w
   [[ "$c" != *[\;\&\|\`\<\>\$\(\)]* && "$c" != *$'\n'* && "$c" != *'--output'* && "$c" != *.exe* ]] || return 1
+  [[ ! "$c" =~ [[:cntrl:]] ]] || return 1
+  # cat, head, tail: plain words only (no quotes, globs, braces or ~) and relative paths that never go up (..).
+  if [[ "$c" =~ ^(cat|head|tail)[[:space:]] ]]; then
+    local -a ws; read -ra ws <<<"${c#* }"   # words, never glob-expanded here
+    for w in "${ws[@]}"; do
+      [[ "$w" =~ ^[A-Za-z0-9._/+=,:@-]+$ && "$w" != /* && ! "$w" =~ (^|/)\.\.(/|$) ]] || return 1
+    done
+  fi
   for g in "${RUN_ALLOW[@]}"; do
     # shellcheck disable=SC2053
     [[ "$c" == $g ]] && { ! is_dangerous "$c"; return; }
   done
   return 1
+}
+
+#######################################
+# T4: cat, head and tail from Telegram read only files inside the tab's folder. Every word that is not an option is
+# resolved as a path from that folder, links followed, and must stay under it; a link in the repository that points
+# at ~/.aws/credentials is outside. Other commands pass. Arguments: command, the tab's folder. Returns: 0 if allowed.
+#######################################
+run_paths_ok() {
+  local c="$1" d w r
+  [[ "$c" =~ ^(cat|head|tail)[[:space:]] ]] || return 0
+  [[ -n "$2" && -d "$2" ]] || return 1
+  d="$(realpath -e -- "$2" 2>/dev/null)" || return 1
+  local -a ws; read -ra ws <<<"${c#* }"
+  for w in "${ws[@]}"; do
+    [[ "$w" == -* ]] && continue
+    r="$(realpath -m -- "$d/$w" 2>/dev/null)" || return 1
+    [[ "$r" == "$d"/* ]] || return 1
+  done
+  return 0
+}
+
+#######################################
+# Client tabs (owner decision D6, ADR 0040). A tab with a custom profile (WS_PROFILE other than work or personal,
+# see ws-profile.sh: a client's organisation, tenant and credentials) gets minimal Telegram messages: the tab's name
+# and the kind of tool, never the screen, Claude's answer, the commands it proposes or the dialog's option texts.
+# Approving works the same, with the PIN when the dialog is risky (judged on the PC, from the screen). A custom
+# profile is seen in the tab's @cprofile (set by tmux-state.sh) and, called from the tab's own hooks (notify, ask;
+# second argument «env»), in this process's WS_PROFILE and CLAUDE_CONFIG_DIR: any of them is enough (fails closed).
+# Arguments: pane or window, [env]. Returns: 0 if the tab gets minimal messages.
+#######################################
+custom_profile() { [[ -n "$1" && "$1" != work && "$1" != personal ]]; }
+tab_minimal() {
+  if [[ -n "$1" && "$1" != popup:* ]] && custom_profile "$(tmux show -wqv -t "$1" @cprofile 2>/dev/null)"; then return 0; fi
+  [[ "${2:-}" == env ]] || return 1
+  custom_profile "${WS_PROFILE:-}" || [[ "${CLAUDE_CONFIG_DIR:-}" == "$HOME/.claude-profiles/"* ]]
+}
+# tool_kind <notification text> [screen] — what a permission dialog is for, in one or two words: Bash, Edit,
+# WebFetch…, "an MCP tool" (never its server or tool name, which may name the client) or "a tool".
+tool_kind() {
+  local t; t="$(grep -oE 'permission to use [A-Za-z_][A-Za-z0-9_]*' <<<"$1" | head -1)"; t="${t##* }"
+  case "$t" in
+    mcp__*) echo "an MCP tool"; return ;;
+    Bash|Edit|Write|MultiEdit|NotebookEdit|Read|WebFetch|WebSearch|Glob|Grep|Task|Agent|Skill) echo "$t"; return ;;
+  esac
+  case "$(tail -n 25 <<<"${2:-}")" in
+    *"(MCP)"*) echo "an MCP tool" ;;
+    *"Bash command"*) echo Bash ;;
+    *"Edit file"*|*"Create file"*) echo Edit ;;
+    *Fetch*) echo WebFetch ;;
+    *) echo "a tool" ;;
+  esac
 }
 
 # Persistent allows in a permission dialog ("Yes, and don't ask again …", "allow all edits during this session"):
@@ -660,10 +855,13 @@ notify() {
        || { [[ -x "$HOME/.claude/hooks/tmux-state.sh" ]] && "$HOME/.claude/hooks/tmux-state.sh" --asks /nonexistent "$(tail -c 2000 <<<"$src")"; }; then
     cls=blocked
   else cls=info; fi
+  local minimal=false; tab_minimal "$tp" env && minimal=true   # a client tab (D6): no screen, no text
   dest="$(route "$cls")"
   if [[ "$dest" != now ]]; then   # nothing is sent now: one line for the digest, with no conversation text
+    [[ "$kind" == wait ]] && drop_pane_codes "$p"
     if [[ "$dest" == digest ]]; then
-      if [[ "$kind" == wait ]]; then digest_add wait "$p" "⏸ waited for your approval: $(head -1 <<<"$body" | cut -c1-70)"
+      if [[ "$kind" == wait && "$minimal" == true ]]; then digest_add wait "$p" "⏸ waited for your approval: $(tool_kind "$body")"
+      elif [[ "$kind" == wait ]]; then digest_add wait "$p" "⏸ waited for your approval: $(head -1 <<<"$body" | cut -c1-70)"
       elif [[ "$kind" == alert ]]; then digest_add alert "$p" "🔔 $(head -1 <<<"$body" | cut -c1-80)"   # tmux-watch's own text
       elif [[ "$cls" == blocked ]]; then digest_add question "$p" "👉 asked you something"
       elif [[ "$body" =~ ^(Finished in [0-9]+m [0-9]+s) ]]; then digest_add "done" "$p" "✔ ${BASH_REMATCH[1],}"
@@ -677,30 +875,35 @@ notify() {
   [[ "$kind" == "done" ]] && text_enabled && tail -c 600 <<<"$src" | grep -qE -- "$(open_question_re)" && is_open=true
   title="Claude · $(tmux display -p -t "$tp" '#{window_index} #{window_name}' 2>/dev/null)"
   [[ "$p" == popup:* ]] && title+=" (floating window)"
+  local dh sig; dh="$(fingerprint "$p" "")"; sig="$(pane_sig "$p")"
   if [[ "$kind" == wait ]]; then
     sleep 0.8   # let the dialog finish drawing
-    scr="$(screen "$p")"; ops="$(options <<<"$scr")"
+    scr="$(screen "$p")"; ops="$(options <<<"$scr")"; dh="$(dialog_hash "$p" "$scr")"
     { [[ "$(approve_mode)" == pin ]] || dialog_risky "$scr"; } && risky=true
-    text="$title"$'\n'"$body"$'\n\n'"$(tail -n 18 <<<"$scr" | redact | cut -c1-200)"
+    if [[ "$minimal" == true ]]; then text="$title"$'\n'"🔒 Approval needed: $(tool_kind "$body" "$scr") (client profile: the screen is not sent)."
+    else text="$title"$'\n'"$body"$'\n\n'"$(tail -n 18 <<<"$scr" | redact | cut -c1-200)"; fi
+  elif [[ "$minimal" == true ]]; then
+    text="$title"$'\n'"🔒 $([[ "$cls" == blocked ]] && echo "Claude is waiting for you" || echo "Claude finished a turn") (client profile: no text is sent)."
   else
     text="$title"$'\n'"$(redact <<<"$body")"
   fi
   text="${text:0:3500}"
-  h="$(fingerprint "$p" "$text")"
+  h="$(fingerprint "$p" "$text|$dh")"   # with the dialog's hash: two different dialogs never look like a repeat
   mkdir -p "$ST/outbox" "$ST/recent" && chmod 700 "$ST"
   # Same notification in the same pane within < 60 s: do not repeat.
   if [[ -f "$ST/recent/$h" ]] && (( $(date +%s) - $(stat -c %Y "$ST/recent/$h") < 60 )); then return 0; fi
   : > "$ST/recent/$h"
+  [[ "$kind" == wait ]] && drop_pane_codes "$p"
   f="$ST/outbox/$(date +%s%N).json"
-  jq -nc --arg kind "$kind" --arg p "$p" --arg t "$text" --arg o "$ops" --arg h "$(fingerprint "$p" "$ops")" --argjson oq "$is_open" \
-     --argjson risky "$risky" --arg pre "$PERSISTENT_RE" \
-     '{type: $kind, pane: $p, text: $t, hash: $h, open: $oq, risky: $risky,
+  jq -nc --arg kind "$kind" --arg p "$p" --arg t "$text" --arg o "$ops" --arg h "$dh" --argjson oq "$is_open" \
+     --argjson risky "$risky" --arg pre "$PERSISTENT_RE" --arg sig "$sig" --argjson min "$minimal" \
+     '{type: $kind, pane: $p, text: $t, hash: $h, open: $oq, risky: $risky, sig: $sig, minimal: $min,
        options: ($o | split("\n") | map(select(length > 0) | split("\t") | {n: .[0], t: .[1]}
                  | .p = (.t | test($pre; "i")) | .a = ((.t | test("^\\s*(no|cancel|reject|deny)(\\W|$)"; "i")) | not)))}' > "$f.tmp" && mv "$f.tmp" "$f"
   log_event notice "$kind $p"
   # Each `!` command Claude asks you for, in its own message (easy to copy) with ▶ Run if it is safe.
   # A command that changes when redacted (it carried a secret) is sent as dangerous: no button.
-  if [[ "$kind" == "done" ]]; then
+  if [[ "$kind" == "done" && "$minimal" == false ]]; then   # a client tab's commands stay on the PC (D6)
     local c redacted i=0 danger hc
     while IFS= read -r c; do
       [[ -n "$c" ]] || continue
@@ -709,8 +912,8 @@ notify() {
       : > "$ST/proposed/$hc"   # the same command in the same tab: once every 30 min
       redacted="$(redact <<<"$c")"; i=$((i + 1)); danger=false
       { ! run_allowed "$c" || [[ "$redacted" != "$c" ]] || no_sandbox "$p"; } && danger=true
-      jq -nc --arg p "$p" --arg c "$c" --arg r "$redacted" --argjson danger "$danger" \
-        '{type: "command", pane: $p, command: $c, text: $r, hash: "", options: [], dangerous: $danger}' > "$f.c$i.tmp" \
+      jq -nc --arg p "$p" --arg c "$c" --arg r "$redacted" --argjson danger "$danger" --arg sig "$sig" \
+        '{type: "command", pane: $p, command: $c, text: $r, hash: "", options: [], dangerous: $danger, sig: $sig}' > "$f.c$i.tmp" \
         && mv "$f.c$i.tmp" "${f%.json}_c$i.json"   # _c > . in sort order: they arrive after the notification
       log_event command_proposed "$p $([[ $danger == true ]] && echo dangerous || echo runnable)"
     done < <(extract_commands <<<"$src")
@@ -740,7 +943,7 @@ send_command() {
       jq -c --arg m "$mid" --argjson v "$(( $(date +%s) + EXPIRES ))" \
         '{type: "command", pane, command, text, hash: "", options: [], mid: $m, expires: $v}' <<<"$j" > "$ST/pending/$nonce.json"
     fi
-    remember_message "$mid" "$(jq -r '.pane // ""' <<<"$j")"; rm -f "$f"; log_event sent "$mid"
+    remember_message "$mid" "$j"; rm -f "$f"; log_event sent "$mid"
   else
     send_failed
     (( $(date +%s) - $(stat -c %Y "$f") > 600 )) && rm -f "$f"
@@ -760,11 +963,14 @@ run_command() {
   if ! run_allowed "$cmd"; then close_msg "$mid" "$t" "✖ Not run from Telegram (not a read-only command of the allow list)"; log_event command_blocked "$p"; return; fi
   if no_sandbox "$p"; then close_msg "$mid" "$t" "✖ That tab is in solo mode or runs without a sandbox: do it on the PC"; log_event command_blocked "$p no_sandbox"; return; fi
   target "$p"
-  if [[ -z "${WS_TELEGRAM_NO_CLAUDE_CHECK:-}" ]] &&
-     ! "${T_CMD[@]}" display -p -t "$T_TGT" '#{pane_current_command}' 2>/dev/null | grep -qE '^([0-9]+\.){2}[0-9]+$|^claude$'; then
+  if ! claude_in_tab "$p"; then
     close_msg "$mid" "$t" "✖ There is no Claude in that tab; it was not run"; log_event command_no_claude "$p"; return
   fi
   folder="$("${T_CMD[@]}" display -p -t "$T_TGT" '#{pane_current_path}' 2>/dev/null)"
+  if ! run_paths_ok "$cmd" "$folder"; then
+    close_msg "$mid" "$t" "✖ From Telegram, cat, head and tail read only files inside the tab's folder (a link out of it counts as outside); it was not run"
+    log_event command_blocked "$p outside the folder"; return
+  fi
   tr="$(ls -t "$HOME/.claude/projects/$(sed 's#[^A-Za-z0-9]#-#g' <<<"$folder")"/*.jsonl 2>/dev/null | sed -n 1p)"
   [[ -f "$tr" ]] && start="$(stat -c %s "$tr")"
   close_msg "$mid" "$t" "⏳ Running in the tab…"
@@ -801,7 +1007,9 @@ ask() {
   [[ "$4" =~ /ws-routing/remote-[0-9]+$ ]] || return 1
   IFS=';' read -ra pairs <<<"$3"
   for pair in "${pairs[@]}"; do [[ "$pair" =~ ^[snx]= ]] && ops+="${pair%%=*}"$'\t'"${pair#*=}"$'\n'; done
-  text="Claude · $(tmux display -p -t "$p" '#{window_index} #{window_name}' 2>/dev/null)"$'\n'"$(redact <<<"$text")"
+  if tab_minimal "$p" env; then text="🔒 Model routing question (client profile: the prompt is not sent)."   # D6
+  else text="$(redact <<<"$text")"; fi
+  text="Claude · $(tmux display -p -t "$p" '#{window_index} #{window_name}' 2>/dev/null)"$'\n'"$text"
   mkdir -p "$ST/outbox" && chmod 700 "$ST"
   f="$ST/outbox/$(date +%s%N).json"
   jq -nc --arg p "$p" --arg t "${text:0:3500}" --arg o "$ops" --arg a "$4" \
@@ -843,25 +1051,27 @@ send_pending() {
     if [[ "$(jq -r '.type // ""' <<<"$j")" =~ ^(alert|digest)$ ]]; then send_alert "$f" "$j"; continue; fi
     nonce="$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     # Persistent allows are left out; approving a risky dialog is marked 🔐 (it asks for the PIN).
-    kb="$(jq -c --arg c "$nonce" '(.risky // false) as $r | [.options[] | select((.p // false) | not)
-             | [{text: ((if $r and (.a // false) then "🔐 " else "" end) + "\(.n) · " + (.t[0:40])), callback_data: "\($c):\(.n)"}]]
+    # A client tab (D6): the buttons say only Yes or No, never the option's text.
+    kb="$(jq -c --arg c "$nonce" '(.risky // false) as $r | (.minimal // false) as $m | [.options[] | select((.p // false) | not)
+             | [{text: ((if $r and (.a // false) then "🔐 " else "" end) + "\(.n) · "
+                        + (if $m then (if (.a // false) then "Yes" else "No" end) else .t[0:40] end)), callback_data: "\($c):\(.n)"}]]
            + (if (.options | length) > 0 and .type != "ask" then [[{text: "⎋ Cancel", callback_data: "\($c):esc"}]] else [] end)' <<<"$j")"
     local tx oq; tx="$(jq -r .text <<<"$j")"; oq="$(jq -r '.open // false' <<<"$j")"
     [[ "$(jq -r '[.options[]? | select(.p // false)] | length' <<<"$j")" != 0 ]] && tx+=$'\n\n'"\"Don't ask again\" is answered only on the PC."
     [[ "$(jq -r '.risky // false' <<<"$j")" == true ]] && tx+=$'\n'"🔐 Approving asks for your PIN."
-    [[ "$oq" == true ]] && tx+=$'\n\n'"↩ To answer Claude: Reply to this message, starting with your PIN (expires in 15 min)."
+    [[ "$oq" == true ]] && tx+=$'\n\n'"↩ To answer Claude: Reply to this message, starting with your PIN (expires in 10 min)."
     if api r sendMessage "$(jq -nc --arg c "$CHAT" --arg t "$tx" --argjson kb "$kb" \
            '{chat_id: $c, text: $t, disable_web_page_preview: true} + (if ($kb | length) > 0 then {reply_markup: {inline_keyboard: $kb}} else {} end)')"; then
       mid="$(jq -r .result.message_id <<<"$r")"
       if [[ "$oq" == true ]]; then   # the text reply is accepted only as a Reply to THIS message
         mkdir -p "$ST/open"
-        jq -nc --arg p "$(jq -r .pane <<<"$j")" --argjson v "$(( $(date +%s) + 900 ))" '{pane: $p, expires: $v}' > "$ST/open/$mid.json"
+        jq -c --argjson v "$(( $(date +%s) + REPLY_WINDOW ))" '{pane, sig: (.sig // ""), expires: $v}' <<<"$j" > "$ST/open/$mid.json"
       fi
       if [[ "$kb" != "[]" ]]; then
         mkdir -p "$ST/pending"
-        jq -c --arg m "$mid" --argjson v "$(( $(date +%s) + EXPIRES ))" '{pane, hash, options, text, file: (.file // ""), risky: (.risky // false), mid: $m, expires: $v}' <<<"$j" > "$ST/pending/$nonce.json"
+        jq -c --arg m "$mid" --argjson v "$(( $(date +%s) + EXPIRES ))" '{pane, hash, options, text, file: (.file // ""), risky: (.risky // false), minimal: (.minimal // false), mid: $m, expires: $v}' <<<"$j" > "$ST/pending/$nonce.json"
       fi
-      remember_message "$mid" "$(jq -r '.pane // ""' <<<"$j")"; rm -f "$f"; log_event sent "$mid"
+      remember_message "$mid" "$j"; rm -f "$f"; log_event sent "$mid"
     else
       send_failed
       # Retried on the next loop; discarded after 10 min.
@@ -991,6 +1201,8 @@ digest_build() {
   alerts_n="$(jq -s '[.[] | select(.kind != "done" and .kind != "wait" and .kind != "question")] | length' "$ev" 2>/dev/null || echo 0)"
   t+=$'\n\n'"Since $since: ${done_n:-0} turns finished · ${alerts_n:-0} alerts held for this digest."
   t+=$'\n'"Mode: $(notify_mode), digest every $(digest_label)$([[ "$(setting quiet off)" =~ $QUIET_RE ]] && echo ", quiet $(setting quiet off)") (Menu → Workstation → Telegram)."
+  # A PIN set before 6 digits were required (the service wrote «loaded short»): a reminder in every digest.
+  grep -qs ' loaded short$' "$ST/pin-status" && t+=$'\n'"⚠ Your PIN has fewer than 6 digits: on the PC, ws-telegram text pin."
   printf '%s' "$fp" > "$ST/digest/fp"; printf '%s' "$now" > "$ST/digest/last"
   [[ -f "$ev" ]] && mv "$ev" "$ST/digest/events.prev.jsonl"
   DIGEST_TABS="$tabs" alert "$(redact <<<"$t")" "${acts%;}" "" sec-digest
@@ -1012,6 +1224,7 @@ digest_detail() {   # pending digest JSON, choice dN → metadata of that tab (n
   t="$("$HOME/.local/bin/tmux-summary" --text "$w" 2>/dev/null | grep -E '^ (Branch|Claude|Conversation) |^ [^ ].*   /|What we are doing' \
         | sed -E 's/^ +//; s/ +\(first request of the conversation\)//' | head -6)"
   [[ -n "$t" ]] || t="No details: the tab is gone or has no Claude."
+  tab_minimal "$w" && t="Client profile: its details stay on the PC."   # D6
   tg sendMessage "$(jq -nc --arg c "$CHAT" --arg m "$mid" --arg t "🔎 $name"$'\n'"$(redact <<<"$t" | cut -c1-300)" \
      '{chat_id: $c, text: $t, reply_parameters: {message_id: ($m | tonumber), allow_sending_without_reply: true}}')" >/dev/null
   log_event digest_detail "$w"
@@ -1030,7 +1243,8 @@ alert() {   # text [actions "k=label;p=label"] [pane] [class: sec|approval|block
   if [[ -n "${2:-}" ]]; then IFS=';' read -ra pairs <<<"$2"; for pair in "${pairs[@]}"; do acts+="${pair%%=*}"$'\t'"${pair#*=}"$'\n'; done; fi
   f="$ST/outbox/$(date +%s%N)_a.json"
   jq -nc --arg t "${1:0:3500}" --arg o "$acts" --arg p "${3:-}" --argjson tabs "${DIGEST_TABS:-null}" \
-    '{type: (if $tabs == null then "alert" else "digest" end), pane: $p, text: $t,
+          --arg sig "$([[ -n "${3:-}" ]] && pane_sig "$3")" \
+    '{type: (if $tabs == null then "alert" else "digest" end), pane: $p, text: $t, sig: $sig,
       options: ($o | split("\n") | map(select(length > 0) | split("\t") | {n: .[0], t: .[1]}))}
      + (if $tabs == null then {} else {tabs: $tabs} end)' > "$f.tmp" && mv "$f.tmp" "$f"
   log_event alert "$(head -c 60 <<<"$1" | tr '\n' ' ')"
@@ -1050,7 +1264,7 @@ send_alert() {
       mkdir -p "$ST/pending"
       jq -c --arg m "$mid" --argjson v "$(( $(date +%s) + life ))" '{type, pane, options, text, mid: $m, expires: $v} + (if .tabs then {tabs} else {} end)' <<<"$j" > "$ST/pending/$nonce.json"
     fi
-    remember_message "$mid" "$(jq -r '.pane // ""' <<<"$j")"; rm -f "$f"; log_event sent "$mid"
+    remember_message "$mid" "$j"; rm -f "$f"; log_event sent "$mid"
   else
     send_failed
     (( $(date +%s) - $(stat -c %Y "$f") > 600 )) && rm -f "$f"
@@ -1060,7 +1274,7 @@ alert_action() {   # alert buttons: k = /compact in that tab · p = switch the t
   local j="$1" e="$2" p mid t
   p="$(jq -r .pane <<<"$j")"; mid="$(jq -r .mid <<<"$j")"; t="$(jq -r .text <<<"$j")"
   [[ "$p" =~ ^%[0-9]+$ ]] || { close_msg "$mid" "$t" "✖ Unknown tab"; return; }
-  if ! tmux display -p -t "$p" '#{pane_current_command}' 2>/dev/null | grep -qE '^([0-9]+\.){2}[0-9]+$|^claude$'; then
+  if ! claude_in_tab "$p"; then
     close_msg "$mid" "$t" "✖ There is no Claude in that tab any more"; return
   fi
   case "$e" in
@@ -1108,9 +1322,10 @@ check_alerts() {
     if (( ! busy )); then
       line="$(tail -n 15 <<<"$scr" | grep -iE 'usage limit|limit reached|resets? (at|in) |API Error|Overloaded|rate[ _-]?limit|Credit balance|quota' | tail -1 | sed 's/^[[:space:]│⎿]*//' | cut -c1-160)"
       if [[ -n "$line" ]] && alert_rl "error-${p#%}" 30 && alert_rl "error-${p#%}-$(md5sum <<<"$line" | cut -c1-8)" "$dd"; then
+        local said; said="$(redact <<<"$line")"; tab_minimal "$p" && said="see the tab on the PC (client profile)"   # D6
         if grep -qiE 'limit|resets?|quota|Credit' <<<"$line"; then
-          alert "⛔ Claude stopped in $name: $(redact <<<"$line")" "p=🔁 Switch this tab to the other account" "$p" blocked
-        else alert "⛔ Claude error in $name: $(redact <<<"$line")" "" "$p" blocked; fi
+          alert "⛔ Claude stopped in $name: $said" "p=🔁 Switch this tab to the other account" "$p" blocked
+        else alert "⛔ Claude error in $name: $said" "" "$p" blocked; fi
       fi
     fi
     # 3. Stalled: working and not writing to its transcript (or its subagents') for more than N min
@@ -1140,8 +1355,8 @@ check_alerts() {
     [[ -f "$f" ]] || continue; j="$(load_state "$f")"
     [[ -z "$(jq -r '.type // ""' <<<"$j")" && "$(jq -r '.file // ""' <<<"$j")" == "" ]] || continue
     created=$(( $(jq -r .expires <<<"$j") - EXPIRES )); (( now - created >= rmin * 60 )) || continue
-    p="$(jq -r .pane <<<"$j")"; ops="$(options <<<"$(screen "$p")")"
-    [[ "$(fingerprint "$p" "$ops")" == "$(jq -r .hash <<<"$j")" ]] || continue
+    p="$(jq -r .pane <<<"$j")"
+    [[ "$(dialog_hash "$p" "$(screen "$p")")" == "$(jq -r .hash <<<"$j")" ]] || continue
     alert_rl "remind-$(basename "$f" .json)" 100000 || continue
     tg sendMessage "$(jq -nc --arg c "$CHAT" --arg m "$(jq -r .mid <<<"$j")" --arg t "⏰ Still waiting for your decision, for $(( (now - created) / 60 )) min now." \
        '{chat_id: $c, text: $t, reply_parameters: {message_id: ($m | tonumber), allow_sending_without_reply: true}}')" >/dev/null
@@ -1272,7 +1487,8 @@ daily_summary() {
   t+=$'\n'"Tabs:"
   while IFS=$'\t' read -r p w name dir; do
     [[ -n "$p" ]] || continue
-    l="$("$HOME/.local/bin/tmux-summary" --text "$w" 2>/dev/null | grep -E '^[[:space:]]*(▶|Claude:)' | head -2 | cut -c1-140)"
+    if tab_minimal "$p"; then l="(client profile: details stay on the PC)"   # D6
+    else l="$("$HOME/.local/bin/tmux-summary" --text "$w" 2>/dev/null | grep -E '^[[:space:]]*(▶|Claude:)' | head -2 | cut -c1-140)"; fi
     t+=$'\n'"• $name · $(tmux show -wqv -t "$w" @cs 2>/dev/null)"$'\n'"$(redact <<<"$l")"
   done < <(claude_panes)
   alert "$t" "" "" direct
@@ -1293,7 +1509,7 @@ handle_button() {
   [[ -e "$STOPMARK" ]] && { answer_cb "$id" "Emergency stop is on: nothing is sent"; log_event command_blocked stop-all; return; }
   [[ "$data" =~ ^([0-9a-f]{10}):([1-9snxrkph]|esc|d[1-8])$ ]] || { answer_cb "$id" "Invalid button"; log_event invalid ""; return; }
   nonce="${BASH_REMATCH[1]}"; choice="${BASH_REMATCH[2]}"; pend="$ST/pending/$nonce.json"
-  [[ -f "$pend" ]] || { answer_cb "$id" "Already answered or expired"; return; }
+  [[ -f "$pend" ]] || { answer_cb "$id" "Already answered, expired or replaced by a newer dialog"; return; }
   local j; j="$(load_state "$pend")"
   if [[ "$(jq -r '.type // ""' <<<"$j")" == digest ]]; then   # 🔎 of a digest: read-only, may be pressed again
     if [[ "$choice" == d[1-8] ]] && (( $(date +%s) <= $(jq -r .expires <<<"$j") )); then
@@ -1334,8 +1550,7 @@ handle_button() {
     return
   fi
   [[ "$choice" =~ ^([1-9]|esc)$ ]] || { answer_cb "$id" "Invalid button"; return; }
-  ops="$(options <<<"$(screen "$p")")"
-  if [[ "$(fingerprint "$p" "$ops")" != "$(jq -r .hash <<<"$j")" ]]; then
+  if [[ "$(dialog_hash "$p" "$(screen "$p")")" != "$(jq -r .hash <<<"$j")" ]]; then
     answer_cb "$id" "The screen changed; I sent nothing"; close_msg "$(jq -r .mid <<<"$j")" "$(jq -r .text <<<"$j")" "↺ The screen changed; nothing was sent"
     log_event changed "$p"; return
   fi
@@ -1352,10 +1567,16 @@ handle_button() {
   fi
   local dec; dec="$(decision "$choice" "${label:-}")"
   if [[ "$choice" == esc ]]; then send_key "$p" Escape; label="Cancel"
-  else send_key "$p" "$choice"; label="$choice · $label"; fi
+  else send_key "$p" "$choice"; label="$choice · $(shown_label "$j" "$label")"; fi
   answer_cb "$id" "Sent: $label"
   close_msg "$(jq -r .mid <<<"$j")" "$(jq -r .text <<<"$j")" "✔ You answered: $label ($(date +%H:%M))"
   log_event reply "$p $choice"; audit_tg "reply $p $choice $dec"
+}
+
+# shown_label <pending JSON> <option text> — the option as the phone may show it: Yes or No in a client tab (D6).
+shown_label() {
+  if [[ "$(jq -r '.minimal // false' <<<"$1")" == true ]]; then is_approval "$2" && echo Yes || echo No
+  else printf '%s' "$2"; fi
 }
 
 #######################################
@@ -1408,11 +1629,11 @@ approve_now() {
   if [[ -e "$STOPMARK" ]]; then   # the stop may have started while you typed the PIN
     outcome "⛔ Emergency stop is on: nothing was sent"; log_event command_blocked "$p stop-all"; return
   fi
-  if [[ "$(fingerprint "$p" "$(options <<<"$(screen "$p")")")" != "$(jq -r .hash <<<"$j")" ]]; then
+  if [[ "$(dialog_hash "$p" "$(screen "$p")")" != "$(jq -r .hash <<<"$j")" ]]; then
     outcome "↺ PIN accepted, but the screen changed: nothing was sent"; log_event changed "$p"; return
   fi
   send_key "$p" "$choice"
-  outcome "✔ PIN accepted: approved $choice · $label ($(date +%H:%M))"
+  outcome "✔ PIN accepted: approved $choice · $(shown_label "$j" "$label") ($(date +%H:%M))"
   log_event reply "$p $choice pin"; audit_tg "reply $p $choice approve pin"
 }
 
@@ -1425,7 +1646,7 @@ clean_expired() {
   find "$ST/to-run" -type f -mmin +6 -delete 2>/dev/null || true
   find "$ST/proposed" -type f -mmin +60 -delete 2>/dev/null || true
   find "$ST/messages" -type f -mmin +120 -delete 2>/dev/null || true
-  find "$ST/open" -type f -mmin +30 -delete 2>/dev/null || true      # they expire in 15 min; they used to pile up
+  find "$ST/open" -type f -mmin +30 -delete 2>/dev/null || true      # they expire in 10 min; they used to pile up
   find "$ST/pin-done" -type f -mmin +60 -delete 2>/dev/null || true
   find "$ST/alerts" -type f -name 'cross-*' -mtime +7 -delete 2>/dev/null || true
 }
@@ -1468,6 +1689,8 @@ service() {
     while IFS= read -r u; do
       [[ -n "$u" ]] || continue
       offset=$(( $(jq -r .update_id <<<"$u") + 1 ))
+      # Turned off (or locked by wrong PINs) while handling this batch: the rest is read and ignored.
+      if is_off; then log_event message_ignored "telegram off"; continue; fi
       jq -e '.callback_query' <<<"$u" >/dev/null && handle_button "$(jq -c .callback_query <<<"$u")"
       jq -e '.message' <<<"$u" >/dev/null && handle_message "$(jq -c .message <<<"$u")"
     done < <(jq -c '.result[]' <<<"$r")
@@ -1488,24 +1711,37 @@ setup() {
   bot="$(jq -r .result.username <<<"$r")"
   tg deleteWebhook '{}' >/dev/null
   echo "2) Open https://t.me/$bot and send it /start (waiting 2 min)…"
-  local deadline=$(( $(date +%s) + 120 )) offset=0 u chat user
+  # T9: the account is identified by its numeric id, never by its name (anyone can call themselves anything); a
+  # forwarded /start does not count; if two accounts send /start, someone else knows the bot and setup stops. After
+  # the first /start one more short poll looks for a second account. The bot then sends the id to that chat and you
+  # type it here: that proves the chat is yours.
+  local deadline=$(( $(date +%s) + 120 )) offset=0 u m chat="" user="" fid extra=0
+  local -A starts=()
   while (( $(date +%s) < deadline )); do
-    r="$(tg getUpdates "$(jq -nc --argjson o "$offset" '{offset: $o, timeout: 10, allowed_updates: ["message"]}')")"
+    r="$(tg getUpdates "$(jq -nc --argjson o "$offset" --argjson t "$([[ -n "$chat" ]] && echo 2 || echo 10)" '{offset: $o, timeout: $t, allowed_updates: ["message"]}')")"
     while IFS= read -r u; do
       [[ -n "$u" ]] || continue
       offset=$(( $(jq -r .update_id <<<"$u") + 1 ))
-      if [[ "$(jq -r '.message.text // ""' <<<"$u")" == /start* && "$(jq -r '.message.chat.type // ""' <<<"$u")" == private ]]; then
-        chat="$(jq -r .message.chat.id <<<"$u")"; user="$(jq -r '.message.from.username // .message.from.first_name' <<<"$u")"
-      fi
+      m="$(jq -c '.message // {}' <<<"$u")"
+      [[ "$(jq -r '.text // ""' <<<"$m")" == /start* && "$(jq -r '.chat.type // ""' <<<"$m")" == private ]] || continue
+      if is_forwarded "$m"; then echo "   (a forwarded /start was ignored)"; continue; fi
+      fid="$(jq -r '.from.id // ""' <<<"$m")"
+      [[ "$fid" =~ ^[0-9]+$ && "$fid" == "$(jq -r '.chat.id // ""' <<<"$m")" ]] || continue
+      starts[$fid]="$(jq -r '.from.username // .from.first_name // ""' <<<"$m" | tr -d '[:cntrl:]' | cut -c1-40)"
+      [[ -n "$chat" ]] || chat="$fid"
     done < <(jq -c '.result[]?' <<<"$r")
-    [[ -n "${chat:-}" ]] && break
+    if [[ -n "$chat" ]]; then (( extra++ >= 1 )) && break; fi
   done
-  [[ -n "${chat:-}" ]] || die "/start did not arrive; run again: ws-telegram setup"
-  read -rp "Are you @$user? [y/N] " ok; [[ "$ok" =~ ^([yY]|[yY][eE][sS]|[sS]|[sS][iIíÍ])$ ]] || die "cancelled"
+  [[ -n "$chat" ]] || die "/start did not arrive; run again: ws-telegram setup"
+  (( ${#starts[@]} == 1 )) || die "${#starts[@]} Telegram accounts sent /start (ids ${!starts[*]}): someone else knows your bot. In @BotFather: /revoke, then ws-telegram setup again."
+  user="${starts[$chat]}"
+  CHAT="$chat"
+  tg sendMessage "$(jq -nc --arg c "$chat" '{chat_id: $c, text: "Your Telegram id is \($c). To finish the setup, type it on the PC."}')" >/dev/null
+  echo "   /start came from Telegram id $chat${user:+ (shown as «$user»)}; the bot just sent you that id."
+  read -rp "Type the id the bot sent you, to confirm it is your chat: " ok; [[ "$ok" == "$chat" ]] || die "the id does not match: cancelled"
   tg getUpdates "$(jq -nc --argjson o "$offset" '{offset: $o, timeout: 0}')" >/dev/null   # discards what was read
   mkdir -p "$CFG" && chmod 700 "$CFG"; printf 'chat_id=%s\nbot=%s\n' "$chat" "$bot" > "$CFG/config"
   mkdir -p "$ST" && chmod 700 "$ST"; echo "$offset" > "$ST/offset"
-  CHAT="$chat"
   tg sendMessage "$(jq -nc --arg c "$chat" '{chat_id: $c, text: "✔ Workstation connected. I will notify you when Claude needs your decision or finishes; you can answer with the buttons."}')" >/dev/null
   log_event configured "@$bot"
   rm -f "$CFG/off" "$CFG/apagado"; ensure
@@ -1543,6 +1779,20 @@ selftest() {   # no network: options and redaction (used by ws-test)
            "echo x > /etc/passwd" "git diff --output=/tmp/x" "curl https://example.com" "python3 -c 'import os'" \
            "kubectl delete pod x" "cmd.exe /c echo" "env rm -rf /" "ls | sh" "git branch -D main" "az account set -s x"; do
     ! run_allowed "$c" || { echo "run allow list should refuse: $c"; return 1; }
+  done
+  # T4: what reads secrets while looking read-only; T5: control characters typed into the tab.
+  for c in "ps" "ps aux" "ps e" "ps auxeww" "tree" "tree ~" "cat /etc/passwd" "cat ~/.aws/credentials" "head -n 5 /var/log/syslog" \
+           "cat ../../.ssh/id_ed25519" "cat src/../../x" "cat *" "cat {a,/etc/passwd}" "cat \"/etc/passwd\"" "cat a=~/x" \
+           "cat .env" "cat config/.env.production" "head certs/server.key" "cat infra/terraform.tfstate" "cat prod.tfvars" \
+           "cat .npmrc" "cat deploy/kubeconfig" "kubectl get secret db -o yaml" "kubectl get secrets" "kubectl -n x get secret/db" \
+           "kubectl describe secrets" "git diff --ext-diff" "git show --textconv HEAD" "git log -p --ext-diff" "wc --files0-from=list" \
+           "wc --files0-from list" "tail -f logs/app.log" "tail -fn 20 app.log" "tail -F x" "tail --follow=name x" "tail -n 5 --retry x" \
+           $'git status\e[201~' $'ls\x15rm -rf ~' $'echo \u009b31m' $'git log\t-1'; do
+    ! run_allowed "$c" || { echo "run allow list should refuse (T4/T5): $c"; return 1; }
+  done
+  for c in "cat README.md" "head -n 20 src/app.ts" "tail -n 50 logs/app.log" "wc -l src/app.ts" "git diff HEAD~1" \
+           "kubectl get pods -n web" "git show HEAD:src/app.ts" "ls -la docs"; do
+    run_allowed "$c" || { echo "run allow list should allow (T4): $c"; return 1; }
   done
   # Permission dialogs: persistent allows and risky dialogs.
   is_persistent "Yes, and don't ask again for npm test commands" && is_persistent "Yes, allow all edits during this session" \
@@ -1639,6 +1889,7 @@ case "${1:-}" in
     case "${2:-}" in
       pin) rm -f "$CFG/run-no-pin" "$CFG/ejecutar-sin-pin"
            ws-secret has telegram-pin 2>/dev/null || [[ -n "${WS_TELEGRAM_PIN:-}" ]] || echo "You have no PIN yet: ws-telegram text pin"
+           warn_short_pin
            log_event setting_changed "run=pin"; publish_settings; tell "▶ Run: asks for your PIN" ;;
       no-pin) : > "$CFG/run-no-pin"; log_event setting_changed "run=no-pin"; publish_settings
               tell "▶ Run: no PIN (whoever holds your unlocked phone can run)" ;;
@@ -1649,13 +1900,17 @@ case "${1:-}" in
     case "${2:-}" in
       on)
         if ! { [[ -n "${WS_TELEGRAM_PIN:-}" ]] || ws-secret has telegram-pin 2>/dev/null; }; then
-          echo "First set your PIN (4 to 6 digits; it is stored in the Windows Credential Manager):"
+          echo "First set your PIN (6 digits; it is stored in the Windows Credential Manager):"
           ws-secret set telegram-pin || die "the PIN was not saved"
-          [[ "$(pin)" =~ ^[0-9]{4,6}$ ]] || { ws-secret delete telegram-pin 2>/dev/null; die "the PIN must have 4 to 6 digits"; }
-        fi
+          [[ "$(pin)" =~ ^[0-9]{6}$ ]] || { ws-secret delete telegram-pin 2>/dev/null; die "the PIN must have 6 digits"; }
+        else warn_short_pin; fi
         mkdir -p "$CFG"; : > "$CFG/text"; echo "Text replies: on (Reply to the question, starting with your PIN)" ;;
       off) rm -f "$CFG/text" "$CFG/texto"; echo "Text replies: off" ;;
-      pin) ws-secret set telegram-pin && [[ "$(pin)" =~ ^[0-9]{4,6}$ ]] && echo "PIN updated" || die "the PIN must have 4 to 6 digits" ;;
+      pin) echo "Your PIN: 6 digits (approvals, ▶ Run and text replies from Telegram; 5 wrong in 24 h turn Telegram off)."
+           ws-secret set telegram-pin || die "the PIN was not saved"
+           # A PIN of the wrong shape is not left stored: the service would refuse it anyway.
+           [[ "$(pin)" =~ ^[0-9]{6}$ ]] || { ws-secret delete telegram-pin 2>/dev/null; die "the PIN must have 6 digits; set it again: ws-telegram text pin"; }
+           echo "PIN updated" ;;
       toggle)
         if text_enabled; then rm -f "$CFG/text" "$CFG/texto"; m="off"
         elif ws-secret has telegram-pin 2>/dev/null; then mkdir -p "$CFG"; : > "$CFG/text"; m="on"
@@ -1671,9 +1926,9 @@ case "${1:-}" in
   service) shift; service "$@" ;;
   selftest) selftest ;;
   off) mkdir -p "$CFG"; : > "$CFG/off"; log_event setting_changed "telegram off"; publish_settings; tell "Telegram: off" ;;
-  on) rm -f "$CFG/off" "$CFG/apagado"; log_event setting_changed "telegram on"; publish_settings; ensure; tell "Telegram: on" ;;
+  on) unlock_pin; rm -f "$CFG/off" "$CFG/apagado"; log_event setting_changed "telegram on"; publish_settings; ensure; tell "Telegram: on" ;;
   toggle)   # used by the menu
-    if is_off; then rm -f "$CFG/off" "$CFG/apagado"; ensure; m="on"; else mkdir -p "$CFG"; : > "$CFG/off"; m="off"; fi
+    if is_off; then unlock_pin; rm -f "$CFG/off" "$CFG/apagado"; ensure; m="on"; else mkdir -p "$CFG"; : > "$CFG/off"; m="off"; fi
     log_event setting_changed "telegram $m"; publish_settings
     configured || m="not configured (run: ws-telegram setup)"
     tmux display-message "Telegram: $m" 2>/dev/null || echo "Telegram: $m" ;;
@@ -1684,12 +1939,13 @@ case "${1:-}" in
   status)
     if configured; then echo "Configured: bot @$(sed -n 's/^bot=//p' "$CFG/config") · $(is_off && echo off || echo on)"
     else echo "Not configured (ws-telegram setup)"; fi
+    pin_locked && echo "Locked: $PIN_LOCK_N wrong PINs in 24 h turned Telegram off at $(cat "$CFG/locked"). If it was not you: ws-telegram text pin; then: ws-telegram on"
     if service_alive; then echo "Service: running (PID $(cat "$ST/service.pid"))"; else echo "Service: stopped (ws-telegram ensure)"; fi
     echo "Sends: $(notify_mode) — $(mode_text "$(notify_mode)")"
     echo "Digest: $(digest_label)$([[ -s "$ST/digest/last" ]] && echo " · last $(date -d "@$(cat "$ST/digest/last")" +%H:%M 2>/dev/null)") · quiet hours: $(quiet_label)$(in_quiet && echo " (now: quiet)")"
     echo "Pending an answer: $(find "$ST/pending" -name '*.json' 2>/dev/null | wc -l) · PIN requests: $(live_pin_requests | wc -l)"
     # Never the PIN: only whether the running service has it (written by the service, see load_pin).
-    if [[ -s "$ST/pin-status" ]]; then echo "PIN in the service: $(cut -d' ' -f2- "$ST/pin-status" | sed 's/^loaded$/yes (loaded)/; s/^missing: /no — /') (at $(cut -d' ' -f1 "$ST/pin-status"))"
+    if [[ -s "$ST/pin-status" ]]; then echo "PIN in the service: $(cut -d' ' -f2- "$ST/pin-status" | sed 's/^loaded$/yes (loaded)/; s/^loaded short$/yes (loaded), but shorter than 6 digits: change it with ws-telegram text pin/; s/^missing: /no — /') (at $(cut -d' ' -f1 "$ST/pin-status"))"
     else echo "PIN in the service: not known yet (the service reads it when it starts)"; fi
     echo "Text replies: $(text_enabled && echo "on (with PIN)" || echo off)"
     echo "▶ Run: $(run_needs_pin && echo "asks for your PIN" || echo "no PIN") · approvals: PIN for $( [[ $(approve_mode) == pin ]] && echo every one || echo risky dialogs)"

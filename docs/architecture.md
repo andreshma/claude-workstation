@@ -736,7 +736,7 @@ Window options written by the state hook and read by everything else:
 |---|---|---|---|
 | `~/.local/share/ws-telemetry/` | `dashboard.html`, `turns.jsonl`, `traces/`, `otel/`, `raw/`, `routing/`, `telegram/`, `reports/`, `weekly/`, `data/`, `levels/`, `notices/`, `focus/`, `asks/`, `handoffs/`, `learning/` | HTML, JSONL, Markdown and CSV, 0700 | `otel/`: compressed after 35 days, deleted after 395; `traces/`: compressed after 35 days, deleted after 13 months |
 | `~/.claude/audit/` | Audit log, one file per day, each line chained to the previous one by sha256 | JSONL, 0700 | 395 days |
-| `%UserProfile%\ws-telemetry\audit-anchors.txt` | One line per session end: date, head hash, line count, time | Text, on the Windows side | Kept; copied into the light backup |
+| `%UserProfile%\ws-telemetry\audit-anchors.txt` (path in `~/.config/ws-audit/audit.conf`) | One line per anchor (start, end, new day, every 50 lines or 15 min): date, head hash, line count, time, `mac=` HMAC keyed in Windows Credential Manager | Text, on the Windows side | Kept; copied into the light backup |
 | `~/.config/tmux-claude/` | `lang` (language), `appearance` (theme and screensaver), `settings` (`groups=`), `favorites`, `roots.txt`, `templates/`, `gallery/` | Text, one value or `key=value` per line | Until changed with `ws-lang`, `tmux-theme`, `tmux-saver`, `tmux-favorites` or by hand |
 | `~/.config/ws-routing/` | `rules.conf`, `rules.es.conf`, `settings.conf` (kit files) and the optional `models.conf` | Text | Edited by hand |
 | `~/.local/share/tmux-swarm/` | One `<id>.json` per swarm (`id`, `root`, `base`, `goal`, `created`, `tasks`) | JSON, folder 0700 | `tmux-swarm clean` renames it to `<id>.json.done` |

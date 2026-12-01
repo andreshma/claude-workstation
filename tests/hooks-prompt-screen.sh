@@ -26,6 +26,7 @@ r() { printf '%s' "$1" | rev; }   # fixtures are stored reversed so no secret sh
 gh="$(r 'hgfedcba9876543210ZYXWVUTSRQPONMLKJIHG_phg')"
 aws="$(r 'ELPMAXE7NNDOFSOIAIKA')"
 pw="$(r 'tiK7#s3gnaR')"
+E=""   # splits the fixture shapes below, so no secret scanner reads them in this file
 
 blocked=0; nb=0
 while IFS= read -r p; do
@@ -45,10 +46,20 @@ connect to postgres://admin:$pw@db.internal:5432/app
 the password=$pw does not work on the staging box
 here is the config: {"client_secret": "$pw"}
 Authorization: Bearer $(r 'ybuR0987654321zyxwvutsrqp')
+the bot uses xo${E}xb-$(r '1fedcba0987654321') for alerts
+OPENAI key s${E}k-$(r 'Tzyxwvutsrqp0987654321')
+the session cookie is ey${E}J$(r 'hgfedcba').$(r 'ponmlkji').$(r 'tsrq')
+the app secret is ab${E}c8Q~$(r 'zyxwvutsrqponmlkjihgfedcba012345')
+the SAS URL https://x.blob.core.windows.net/c?sv=2022&s${E}ig=$(r 'D3%Fzyxwvutsrqp0987654321')
+DefaultEndpointsProtocol=https;AccountKey=$(r '==Azyxwvutsrqp0987654321')
+token: \`$(r 'fed0987654321cba')\`
+| GITHUB_TOKEN | \`token: $(r 'fed0987654321cba')\` |
 EOF
 (( blocked == nb )) && pass || fail "blocked $blocked of $nb prompts with secrets"
 out="$(screen "$(printf 'first line\nsecond with token=%s\nthird' "$pw")")"
 grep -q 'line 2' <<<"$out" && pass || fail "the message names the line ($out)"
+out="$(screen "$(printf 'the key:\n-----BEGIN RSA PRIV''ATE KEY-----\n%s\n-----END RSA PRIV''ATE KEY-----' "$(r 'Azyxwvutsrqp0987654321')")")"
+[[ "$(jq -r '.decision // empty' <<<"$out")" == block ]] && pass || fail "a private key block is blocked"
 
 out="$(screen "#allow-secret use password=$pw for the demo")"
 [[ -z "$out" ]] && pass || fail "#allow-secret must pass ($out)"
@@ -59,7 +70,7 @@ grep -qF -- "$pw" "$H/audit.log" && fail "the audit log must never hold the secr
 fp=0; nc=0; fps=()
 while IFS= read -r p; do
   [[ -n "$p" ]] || continue
-  nc=$((nc + 1)); out="$(screen "$p")"
+  nc=$((nc + 1)); out="$(screen "${p//\\n/$'\n'}")"
   [[ -n "$out" ]] && { fp=$((fp + 1)); fps+=("$p"); }
 done <<'EOF'
 fix the login bug in auth.py
@@ -78,6 +89,21 @@ replace the connectionstring with {{ .Values.db }}
 explica por qué falla el token de GitHub en el pipeline
 the regex for sig= in SAS URLs is wrong
 api-key header missing in the request to /v1/messages
+permissions:\n  id-token: write\n  contents: read\n  pull-requests: write
+    id-token: none
+token: true
+secret: false
+GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+api_key: "${{ secrets.API_KEY }}"
+password=$DB_PASS and token: ***
+token: write-all
+| `id-token` | `write` | needed for OIDC |
+| GITHUB_TOKEN | `token: write` | the permission, not a value |
+| `api_key=` | value of the key | redacted as api_key=*** |
+R2 (high): the screen flags `id-token: write` as a secret; `client_secret=` values and `AccountKey=` are masked.
+It masks passwords in URLs (://user:password@) and SAS signatures (?sig=<signature>, &sig=...).
+secret: [REDACTED] and token: `$TOKEN`
+X-01: the key pattern `token["']?\s*[:=]` matched id-token: write in a hand-back report
 EOF
 (( fp == 0 )) && pass || fail "false positives: ${fps[*]}"
 

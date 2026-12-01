@@ -86,8 +86,9 @@ are in [docs/governance/](docs/governance/README.md).
   tools are pinned by version and integrity (`ws-pinned`, `files/mcp-servers.lock.json`), local MCP executables by
   sha256 on first use; `ws-kit-update` installs only release tags signed by a key in
   `~/.config/ws-kit/allowed_signers`. CI pins GitHub's actions by commit SHA, checks the workflows with zizmor, builds
-  a CycloneDX SBOM and refuses an unsigned release tag; gitleaks is verified by checksum; Dependabot watches the
-  actions and the pinned npm packages.
+  a CycloneDX SBOM and refuses an unsigned release tag; a release is published only after its SBOM is attached and
+  attested (`gh attestation verify`), and never changed afterwards; OpenSSF Scorecard runs weekly; gitleaks is verified
+  by checksum; Dependabot watches the actions and the pinned npm packages.
 - **Continuous evidence**: `ws-audit --compliance` runs the read-only checks of the control catalogue on a
   workstation; `tests/compliance.sh` and `tests/ai-bom.sh` keep the catalogue, the coverage tables and the AI bill of
   materials consistent in CI, and a monthly workflow re-runs them and checks the framework editions.

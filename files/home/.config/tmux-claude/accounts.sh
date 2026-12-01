@@ -32,6 +32,34 @@ if [ -r "$HOME/.local/lib/ws-profile.sh" ]; then
   fi
   unset _ws_tab
 fi
+# Pins at use time (B-07): the profile is set when the shell starts, so after a cd into a project pinned to ANOTHER
+# profile, claude, az, gh and aws would act with the wrong organisation's credentials. They refuse there and say how
+# to get the right one; «command az …» runs the real one anyway (yours to decide, the guard blocks it from Claude).
+_wsp_pin_ok() {
+  declare -F wsp_pin >/dev/null || return 0
+  wsp_pin "$PWD"
+  [[ -z "$REPLY" || "$REPLY" == "${WS_PROFILE:-work}" ]] && return 0
+  printf '✖ %s: this project is pinned to profile «%s» and this shell runs as «%s».\n  Open it in a new tab (it starts with %s), or here: eval "$(ws-profile --export %s)"; «command %s …» runs it anyway.\n' \
+    "$1" "$REPLY" "${WS_PROFILE:-work}" "$REPLY" "$REPLY" "$1" >&2
+  return 1
+}
+claude() { _wsp_pin_ok claude || return 1; command claude "$@"; }
+az()     { _wsp_pin_ok az || return 1; command az "$@"; }
+gh()     { _wsp_pin_ok gh || return 1; command gh "$@"; }
+aws()    { _wsp_pin_ok aws || return 1; command aws "$@"; }
+# …and the prompt says it once, right after the cd (interactive shells only).
+_wsp_pin_prompt() {
+  [[ "$PWD" == "${_WSP_PIN_LAST:-}" ]] && return 0
+  _WSP_PIN_LAST="$PWD"
+  declare -F wsp_pin >/dev/null || return 0
+  wsp_pin "$PWD"
+  [[ -z "$REPLY" || "$REPLY" == "${WS_PROFILE:-work}" ]] && return 0
+  printf '\e[33m⚠ this project is pinned to profile «%s»; this shell runs as «%s» (claude, az, gh and aws refuse here)\e[0m\n' \
+    "$REPLY" "${WS_PROFILE:-work}" >&2
+}
+if [[ $- == *i* && "${PROMPT_COMMAND:-}" != *_wsp_pin_prompt* ]]; then
+  PROMPT_COMMAND="_wsp_pin_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+fi
 claude-as()       { local n="${1:?profile}"; shift; ( eval "$(ws-profile --export "$n")" && exec claude "$@" ); }
 claude-work()     { claude-as work "$@"; }
 claude-personal() { claude-as personal "$@"; }

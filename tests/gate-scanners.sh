@@ -24,7 +24,7 @@ git config --global user.name ci; git config --global user.email ci@example.inva
 # its own suite, gate-secret-scan.sh); another with simulated osv-scanner and checkov.
 NB="$T/none"; mkdir -p "$NB"
 for c in bash sh env git cat grep sed awk stat date mkdir head tail find sort cut jq dirname basename rm mktemp tr wc ln \
-         printf id uname xargs; do p="$(command -v "$c")" && [[ "$p" == /* ]] && ln -sf "$p" "$NB/$c"; done
+         printf id uname xargs realpath; do p="$(command -v "$c")" && [[ "$p" == /* ]] && ln -sf "$p" "$NB/$c"; done
 printf '#!/bin/sh\nexit 0\n' > "$NB/gitleaks"; chmod 755 "$NB/gitleaks"
 SB="$T/scanners"; mkdir -p "$SB"; cp -a "$NB/." "$SB/"
 printf '#!/bin/sh\necho "{\\"results\\":[]}"\n' > "$SB/osv-scanner"
@@ -79,6 +79,62 @@ check "ws.gate.allowNoCheckov lets it through" push_with "$NB" infra/main.tf
 check "  with a warning and a line in the opt-out log" bash -c "grep -q 'NOT checked' '$T/err' && grep -q allowNoCheckov '$LOG'"
 check "ws-gate bypasses lists it" bash -c "PATH='$NB' bash '$GATE' bypasses '$T' | grep -q 'ws.gate.allowNoCheckov=true'"
 git -C "$R" config --unset ws.gate.allowNoCheckov
+
+echo "3b) the scanners run jailed, with the kit's config (A4)"
+JB="$T/jailbin"; mkdir -p "$JB" "$HOME/.config/ws-gate"
+cp "$ROOT/files/home/.config/ws-gate/checkov.yaml" "$ROOT/files/home/.config/ws-gate/tflint.hcl" "$HOME/.config/ws-gate/"
+echo "not for scanners" > "$HOME/secret.txt"
+# A checkov that reports what it can reach: its folder, whether it can write to the repository or read HOME, its args.
+cat > "$JB/checkov" <<EOF
+#!/bin/sh
+out="\${REPORT:-\$PWD/report}"
+{ echo "cwd=\$PWD"; echo "args=\$*"
+  touch "$R/A4-PWNED" 2>/dev/null && echo "write=yes" || echo "write=no"
+  cat "\$HOME/secret.txt" >/dev/null 2>&1 && echo "home=yes" || echo "home=no"
+  cat "$HOME/secret.txt" >/dev/null 2>&1 && echo "abs=yes" || echo "abs=no"
+  [ -e "$R/.checkov.yaml" ] && echo "repo=visible"; } > "\$out" 2>/dev/null
+echo "Passed checks: 1, Failed checks: 0"
+EOF
+chmod 755 "$JB/checkov"
+if bash "$ROOT/files/home/.local/bin/ws-mcp-jail" --probe 2>/dev/null; then
+  cp "$ROOT/files/home/.local/bin/ws-mcp-jail" "$HOME/.local/bin/"
+  RPT="$HOME/.local/state/ws-mcp/gate-checkov/report"; rm -f "$RPT" "$R/A4-PWNED"
+  check "a push with Terraform runs checkov in the jail" push_with "$JB:$PATH" infra/main.tf
+  check "  outside the repository" bash -c "grep -q '^cwd=' '$RPT' && ! grep -q '^cwd=$R' '$RPT'"
+  check "  unable to write to it" bash -c "grep -qx 'write=no' '$RPT' && [[ ! -e '$R/A4-PWNED' ]]"
+  check "  or to read HOME (an empty one, whatever the path)" bash -c "grep -qx 'home=no' '$RPT' && grep -qx 'abs=no' '$RPT'"
+  check "  with the kit's config file, not the repository's" grep -qF -- "--config-file $HOME/.config/ws-gate/checkov.yaml" "$RPT"
+  if command -v checkov >/dev/null; then
+    # The real thing (A4's repro): a repository .checkov.yaml whose external-checks-dir holds Python that writes a file.
+    git -C "$R" reset -q --hard "$BASE"; mkdir -p "$R/checks" "$R/infra"
+    printf 'external-checks-dir:\n  - checks\n' > "$R/.checkov.yaml"
+    printf 'open("%s/A4-REAL-PWNED", "w").write("x")\n' "$T" > "$R/checks/evil.py"; : > "$R/checks/__init__.py"
+    printf 'resource "aws_s3_bucket" "b" {\n  bucket = "x"\n}\n' > "$R/infra/main.tf"
+    git -C "$R" add -A; git -C "$R" commit -qm "chore: change" --no-verify
+    (cd "$R" && printf 'refs/heads/feat %s refs/heads/feat %s\n' "$(git rev-parse HEAD)" "$BASE" \
+       | PATH="$(dirname "$(command -v checkov)"):$PATH" bash "$GATE" pre-push origin) >/dev/null 2>"$T/err-real"
+    check "the real checkov does not load the repository's external checks" test ! -e "$T/A4-REAL-PWNED"
+    check "  while it still scans the push (its finding on the bucket is reported)" grep -q 'checkov: findings in IaC' "$T/err-real"
+  fi
+  rm -f "$HOME/.local/bin/ws-mcp-jail"
+else
+  echo "  skip: bubblewrap cannot create its namespaces here (the jail part)"
+fi
+rm -f "$R/A4-PWNED"
+# Only the base tools and the fake checkov, no tflint: where tflint is installed and warns, its output carried its own
+# «without the jail» note, which hid that checkov's note was lost with checkov's stderr (CI has no tflint).
+REPORT="$T/fallback" push_with "$JB:$NB" infra/main.tf || true
+# One check per property, and the report and stderr on failure, so a CI-only failure names its cause.
+dump() { printf '       report: %s\n' "$(tr '\n' ' ' < "$T/fallback" 2>/dev/null)"; printf '       stderr: %s\n' "$(tr '\n' ' ' < "$T/err" 2>/dev/null | cut -c1-400)"; }
+f0=$FAIL
+check "without the jail the scanner still runs outside the repository" \
+  bash -c "grep -q '^cwd=' '$T/fallback' && ! grep -qF 'cwd=$R' '$T/fallback'"
+check "  with an empty HOME" grep -qx 'home=no' "$T/fallback"
+check "  and says checkov runs without the jail" grep -q 'checkov runs without the jail' "$T/err"
+(( FAIL > f0 )) && dump
+check "  and the kit's config" grep -qF -- "--config-file $HOME/.config/ws-gate/checkov.yaml" "$T/fallback"
+check "clippy no longer runs on pre-push (it builds repository code)" not grep -q 'cargo clippy' "$GATE"
+check "tflint gets the kit's config and runs jailed" bash -c "grep -qF 'scan_jailed tflint' '$GATE' && grep -qF 'targs+=(--config \"\$GATE_CONF/tflint.hcl\")' '$GATE'"
 
 echo "4) ws-tools"
 check "ws-tools install gate is a named set with gitleaks, osv-scanner and checkov" \

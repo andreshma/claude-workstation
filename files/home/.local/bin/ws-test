@@ -105,8 +105,9 @@ E() { env -u TMUX -u CLAUDE_CONFIG_DIR -u CLAUDECODE -u WS_PROFILE -u WS_MEMORY 
 tm() { E tmux "$@"; }
 have() { [[ -x "$TH/.local/bin/$1" ]]; }
 # fake_tmux <dir> — puts in <dir> a «tmux» that starts nothing: it logs each call in $FAKE_TMUX_LOG, answers
-# `show … @option` with $FAKE_TMUX_<option> and any -p / -P query with a fixed id. For checks that only compare
-# what a script asks tmux to do (old and new spelling of a setting), without a server.
+# `show … @option` with $FAKE_TMUX_<option> and any -p / -P query with a fixed id of the kind the format asks for (@1
+# for #{window_id}, else %1: tmux-template and tmux-open refuse a new-window that returns no window id, E-03). For
+# checks that only compare what a script asks tmux to do (old and new spelling of a setting), without a server.
 fake_tmux() {
   mkdir -p "$1"
   cat > "$1/tmux" <<'EOF'
@@ -114,7 +115,7 @@ fake_tmux() {
 printf '%s\n' "$*" >> "${FAKE_TMUX_LOG:-/dev/null}"
 case "${1:-}" in
   show|show-options) o="${!#}"; v="FAKE_TMUX_${o#@}"; [[ -n "${!v:-}" ]] && echo "${!v}" ;;
-  *) [[ " $* " == *" -p "* || " $* " == *" -P "* ]] && echo "%1" ;;
+  *) if [[ " $* " == *" -p "* || " $* " == *" -P "* ]]; then [[ "$*" == *'#{window_id}'* ]] && echo "@1" || echo "%1"; fi ;;
 esac
 exit 0
 EOF
@@ -340,8 +341,8 @@ test_terminal() {
   # ws-verify and of the gate would (rightly) flag it as a possible real token.
   local tok="ghp""_ABCDEFGHIJKLMNOPQRSTUV12"
   local red; red="$(printf '%s password=Sup3r --account-key abc Bearer abcdefghijklmnop' "$tok" \
-                    | E bash -c "source ~/.config/tmux-claude/ai-shell.sh 2>/dev/null; _ai_redact")"
-  [[ "$red" == *"[REDACTED]"* && "$red" != *ghp_ABC* && "$red" != *Sup3r* && "$red" != *"key abc"* && "$red" != *abcdefghijklmnop* ]] && ok "the copilot removes secrets before sending" || fail "redaction: $red"
+                    | E "$HOME/.local/bin/ws-redact")"
+  [[ "$red" == *"***"* && "$red" != *ghp_ABC* && "$red" != *Sup3r* && "$red" != *"key abc"* && "$red" != *abcdefghijklmnop* ]] && ok "the copilot removes secrets before sending" || fail "redaction: $red"
   printf '#!/bin/bash\ncat >/dev/null; exit 1\n' > "$FB/ant.fail"; chmod +x "$FB/ant.fail"
   red="$(E bash -c "mkdir -p '$T/cb'; ln -sf '$FB/ant.fail' '$T/cb/ant'; export PATH='$T/cb':\$PATH
           source ~/.config/tmux-claude/ai-shell.sh 2>/dev/null; for i in 1 2 3; do echo x | _ai_query r 5 >/dev/null; done
@@ -642,8 +643,12 @@ EOF
   tg_env "$W" notify "done" "$pc" 'Finished in 0m 4s: again, run `! git status`'
   [[ "$(grep -ls '"git status"' "$g"/st/outbox/*_c*.json | wc -l)" == 1 ]] && ok "a repeated command arrives only once" || fail "the command was repeated"
   # Text reply with the PIN to an open question: only as a Reply, single use; a wrong PIN sends nothing.
+  # T3 (ADR 0040): a reply is typed only into the tab of the notification (same pane id, shell pid and window) with
+  # Claude alive and idle in it. The tab is a fake Claude: a reader whose argv[0] is a version number, which tmux
+  # reports as the pane's command like the native binary; nothing on screen says it is working.
+  fake_claude() { printf '%s' "exec -a 2.1.999 bash -c 'read -r l; echo \"$1:\$l\"; sleep 60'"; }
   rm -f "$g"/st/outbox/*.json "$g"/st/pending/*.json; : > "$g/cfg/text"
-  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt "bash -c 'read -r l; echo \"ARRIVED:\$l\"; sleep 60'"
+  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt "$(fake_claude ARRIVED)"
   local pt; pt="$(TMUX_TMPDIR="$tt" tmux display -p -t tg:txt '#{pane_id}')"
   # Spanish on purpose: the open-question detector must also match a question opened with «¿».
   WS_TELEGRAM_PIN=4821 tg_env "$W" notify "done" "$pt" "Finished in 0m 4s: ¿Uso cursor opaco o el id?"
@@ -657,13 +662,39 @@ EOF
   [[ ! -f "$g/st/open/7.json" ]] && ok "the open question is single-use" || fail "the question is still open"
   # Replying to a notification that did NOT say ↩ (e.g. «finished») also reaches that tab.
   rm -f "$g"/st/outbox/*.json "$g"/st/open/*.json; : > "$g/cfg/text"
-  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt2 "bash -c 'read -r l; echo \"ARRIVED2:\$l\"; sleep 60'"
+  TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n txt2 "$(fake_claude ARRIVED2)"
   local pt2; pt2="$(TMUX_TMPDIR="$tt" tmux display -p -t tg:txt2 '#{pane_id}')"
   WS_TELEGRAM_PIN=4821 tg_env "$W" notify "done" "$pt2" "Finished in 2m 0s: done, all set."
   WS_TELEGRAM_PIN=4821 tg_env "$W" service --once
   echo "42 7 4821 now add tests" > "$g/msg"; WS_TELEGRAM_PIN=4821 tg_env "$W" service --once; sleep 0.8
   grep -q 'ARRIVED2:.*now add tests' <<<"$(TMUX_TMPDIR="$tt" tmux capture-pane -p -J -t "$pt2")" \
     && ok "a Reply to any notification of the tab reaches Claude" || fail "a Reply to a notification without ↩ did not arrive"
+  # T3, refused. Each tab is a shell with the fake Claude as its foreground job, like a real tab; after the
+  # notification the tab changes, and the reply must type nothing and tell you why.
+  #   restarted: the same pane id, another shell (respawn), Claude running again in it;
+  #   no-claude: Claude exited and left the shell (the text would go to the shell);
+  #   working:   Claude still runs but is busy again (the reply would land in the middle of a turn).
+  tg_cmd() { local i; for i in $(seq 1 20); do [[ "$(TMUX_TMPDIR="$tt" tmux display -p -t "$1" '#{pane_current_command}')" == "$2" ]] && return; sleep 0.2; done; }
+  tg_start_claude() { TMUX_TMPDIR="$tt" tmux send-keys -t "$1" -l "($(fake_claude "$2"))"; TMUX_TMPDIR="$tt" tmux send-keys -t "$1" Enter; tg_cmd "$1" 2.1.999; }
+  tg_refused() {   # <change> <description> <text of the refusal>
+    local ch="$1" d="$2" why="$3" pr
+    TMUX_TMPDIR="$tt" tmux new-window -d -t tg -n "t3$ch" "env HISTFILE=/dev/null bash --norc --noprofile -i"
+    pr="$(TMUX_TMPDIR="$tt" tmux display -p -t "tg:t3$ch" '#{pane_id}')"; tg_cmd "$pr" bash; tg_start_claude "$pr" "ARRIVED_$ch"
+    rm -f "$g"/st/outbox/*.json "$g"/st/open/*.json
+    WS_TELEGRAM_PIN=4821 tg_env "$W" notify "done" "$pr" "Finished in 1m 0s: done, all set."
+    WS_TELEGRAM_PIN=4821 tg_env "$W" service --once
+    case "$ch" in
+      restarted) TMUX_TMPDIR="$tt" tmux respawn-pane -k -t "$pr" "env HISTFILE=/dev/null bash --norc --noprofile -i"; tg_cmd "$pr" bash; tg_start_claude "$pr" "ARRIVED_$ch" ;;
+      no-claude) TMUX_TMPDIR="$tt" tmux send-keys -t "$pr" C-c; tg_cmd "$pr" bash ;;
+      working)   TMUX_TMPDIR="$tt" tmux send-keys -t "$pr" -l "esc to interrupt"; sleep 0.3 ;;
+    esac
+    : > "$g/calls"; echo "42 7 4821 carry on" > "$g/msg"; WS_TELEGRAM_PIN=4821 tg_env "$W" service --once; sleep 0.8
+    ! grep -q 'carry on' <<<"$(TMUX_TMPDIR="$tt" tmux capture-pane -p -J -t "$pr")" && grep -q "$why" "$g/calls" \
+      && ok "$d" || fail "$d: $(grep -o 'Nothing was sent[^"]*\|Sent to Claude[^"]*' "$g/calls" | head -1)"
+  }
+  tg_refused restarted "a Reply to a tab restarted since its notification is refused (T3)" "closed, restarted or replaced"
+  tg_refused no-claude "a Reply to a tab where Claude no longer runs is refused (T3)" "Claude no longer runs"
+  tg_refused working "a Reply to a tab where Claude is working again is refused (T3)" "Claude is working"
   rm -f "$g/cfg/text"
   # Quiet policy (ADR 0026), the default: a finished turn with no question waits for the digest, no message.
   printf 'alerts=on\nsummary_hour=99\n' > "$g/cfg/settings"; rm -f "$g"/st/outbox/*.json
@@ -854,7 +885,7 @@ test_tmux53() {
   printf '# new\nmain echo a\nright 30%% echo b\nbelow 40%% echo c\nwindow extra true\nlayout even-vertical\n' > "$td/new53.conf"
   es="$(E env PATH="$ft:$TH/.local/bin:/usr/bin:/bin" FAKE_TMUX_LOG="$T/tpl/es.log" tmux-template old53 "$T/tpl" 2>&1; cat "$T/tpl/es.log")"
   en="$(E env PATH="$ft:$TH/.local/bin:/usr/bin:/bin" FAKE_TMUX_LOG="$T/tpl/en.log" tmux-template new53 "$T/tpl" 2>&1; cat "$T/tpl/en.log")"
-  if [[ "$es" == "$en" && "$es" == *"split-window -v -l 40%"* && "$es" == *"select-layout"*"even-vertical"* && "$es" != *"unknown instruction"* ]]
+  if [[ "$es" == "$en" && "$es" == *"split-window -v -l 40%"* && "$es" == *"select-layout"*"even-vertical"* && "$es" != *"unknown instruction"* && "$es" != *"could not be opened"* ]]
   then ok "tmux-template still reads the Spanish instructions of old templates"; else fail "old template: $(diff <(echo "$es") <(echo "$en") | head -4)"; fi
   rm -f "$td/old53.conf" "$td/new53.conf"
   mkdir -p "$r" && ( cd "$r" && git init -q && git checkout -qb feature/ABC-9-x && git remote add origin https://github.com/example/r53.git && git config user.email t@t && git config user.name t \
@@ -1281,13 +1312,19 @@ test_level() {
   [[ "$r" == "WS_LEVEL=normal claude-resume --settings '$T/levels/normal.json'" && "$(stat -c %a "$T/levels/normal.json")" == 600 ]] \
     && jq -e '.sandbox.excludedCommands | index("az *") and index("git push *")' "$T/levels/normal.json" >/dev/null \
     && ok "normal starts through claude-resume with the profile that adds the sandbox exclusions (0600)" || fail "normal command: $r"
-  # ADR-022: solo excludes nothing and every excluded command of normal asks; solo-net brings them back, asking.
+  # ADR-022: solo excludes nothing and normal's excluded commands ask; solo-net brings them back, asking. ADR 0038 (A19):
+  # for az and gh only the subcommands that change something, reveal a secret or call an arbitrary API ask (a read like
+  # gh pr view runs), the read-only commands do not ask, and solo does not get the level asks (rm -r of a build folder).
   r="$(E env WS_LEVELS_DIR="$T/levels" tmux-level --settings-file solo 2>&1)"
-  jq -e '(.sandbox | has("excludedCommands") | not) and (.permissions.ask | index("Bash(gh *)") and index("Bash(git push *)"))' "$r" >/dev/null 2>&1 \
-    && ok "the solo profile excludes no command and makes normal's excluded commands ask" || fail "solo profile: $r"
+  jq -e '(.sandbox | has("excludedCommands") | not) and .sandbox.autoAllowBashIfSandboxed
+         and (.permissions.ask | index("Bash(gh api*)") and index("Bash(gh * merge*)") and index("Bash(az * create*)")
+              and index("Bash(git push *)") and index("Bash(kubectl *)")
+              and (index("Bash(gh *)") | not) and (index("Bash(docker ps *)") | not) and (index("Bash(rm -r*)") | not))' "$r" >/dev/null 2>&1 \
+    && ok "the solo profile excludes no command and makes normal's excluded commands ask (az and gh: only what changes)" || fail "solo profile: $r"
   r="$(E env WS_LEVELS_DIR="$T/levels" tmux-level --settings-file solo-net 2>&1)"
-  jq -e '(.sandbox.excludedCommands | index("az *")) and (.permissions.ask | index("Bash(az *)"))' "$r" >/dev/null 2>&1 \
-    && ok "solo --with-network-tools excludes them again, each one asking" || fail "solo-net profile: $r"
+  jq -e '(.sandbox.excludedCommands | index("az *") and index("gh *"))
+         and (.permissions.ask | index("Bash(az * create*)") and index("Bash(az rest*)") and index("Bash(gh api*)") and (index("Bash(az *)") | not))' "$r" >/dev/null 2>&1 \
+    && ok "solo --with-network-tools excludes them again, what changes something still asking" || fail "solo-net profile: $r"
   # ADR-024: a jailed MCP server sees neither ~/.ssh nor another profile's logins.
   if have ws-mcp-jail && E ws-mcp-jail --probe; then
     mkdir -p "$TH/.ssh" "$TH/.config/ws-agent/other" "$TH/.local/share/ws-kit/npm/fake/node_modules/.bin"
