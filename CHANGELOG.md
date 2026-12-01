@@ -61,6 +61,11 @@ All notable changes to this project are documented here. The format is based on
   verify the server certificate, no breaking change. The lock, the AI-BOM and the WS-AI-009 gap follow. After
   updating: `ws-pinned install azure-mcp`.
 
+- CI's SAST job runs bandit 1.9.4 instead of 1.7.10 (Dependabot #31; `BANDIT_VERSION` follows for the SBOM). Release
+  notes: Python 3.8 and 3.9 dropped, new checks (B704 `markupsafe.Markup`, B615 Hugging Face downloads, B614
+  `torch.load`, hard-coded passwords in dicts) and fixes; `bandit -ll` on every Python script of the kit still
+  reports nothing at medium severity or above.
+
 ### Fixed
 
 - `ws-tools` listed az, k9s, checkov and other installed tools as MISSING on a busy machine: they took 20–30 s to print their version, past an 8 s limit. The limit is now 20 s (`WS_TOOLS_TIMEOUT`), a tool that does not answer in time shows as SLOW and counts as installed, and `ws-tools install` no longer reinstalls it (R52).

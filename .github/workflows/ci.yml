@@ -73,7 +73,7 @@ jobs:
       # The same release and sha256 as files/home/.local/lib/ws-tools.lock (tests/supply-tools.sh keeps them equal).
       GITLEAKS_VERSION: 8.30.1
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-      BANDIT_VERSION: 1.7.10   # for the SBOM; installed from .github/requirements/bandit (tests/supply-tools.sh: equal)
+      BANDIT_VERSION: 1.9.4    # for the SBOM; installed from .github/requirements/bandit (tests/supply-tools.sh: equal)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
