@@ -128,26 +128,35 @@ pwsh_version() {
 export -f pwsh_path win_cmd pwsh_version   # version_of runs the version command in a new bash
 
 field() { cut -d'|' -f"$2" <<<"$1"; }
-# version_of <command> — first line of its output; fails if the command fails. Reads the whole
+# version_of <command> — first line of its output; fails (1) if the command fails. Reads the whole
 # output before trimming it: with pipefail, cutting the pipe (grep -m1) gave false MISSING.
+# Returns 2 when the command ran but did not answer within WS_TOOLS_TIMEOUT seconds (default 20): az, k9s or
+# checkov take 20-30 s on a busy machine, and an 8 s limit listed them as MISSING although they were installed.
 version_of() {
-  local out; out="$(timeout 8 bash -c "$1" 2>/dev/null)" || return 1
+  local out rc; out="$(timeout "${WS_TOOLS_TIMEOUT:-20}" bash -c "$1" 2>/dev/null)"; rc=$?
+  (( rc == 124 )) && return 2
+  (( rc == 0 )) || return 1
   out="$(grep -m1 . <<<"$out")"; [[ -n "$out" ]] || return 1
   tr -s ' ' <<<"$out" | cut -c1-48
 }
 
 inventory() {
-  local t n g v how ok=0 miss=0
+  local t n g v how rc ok=0 slow=0 miss=0
   printf '%-19s %-13s %-7s %s\n' TOOL GROUP STATUS "VERSION / HOW TO INSTALL"
   for t in "${TOOLS[@]}"; do
     n="$(field "$t" 1)"; g="$(field "$t" 2)"; how="$(field "$t" 4)"
     if v="$(version_of "$(field "$t" 3)")" && [[ -n "$v" ]]; then
       printf '%-19s %-13s \033[32m%-7s\033[0m %s\n' "$n" "$g" OK "$v"; ok=$((ok + 1))
+    elif rc=$?; (( rc == 2 )); then
+      printf '%-19s %-13s \033[33m%-7s\033[0m %s\n' "$n" "$g" SLOW "installed; no answer in ${WS_TOOLS_TIMEOUT:-20} s (busy machine?)"
+      slow=$((slow + 1))
     else
       printf '%-19s %-13s \033[31m%-7s\033[0m %s\n' "$n" "$g" MISSING "${how#*:}"; miss=$((miss + 1))
     fi
   done
-  printf '\n%d installed, %d missing. Install with: ws-tools install <group|tool>\n' "$ok" "$miss"
+  printf '\n%d installed, %d missing' "$((ok + slow))" "$miss"
+  (( slow == 0 )) || printf ' (%d slow to answer: run ws-tools again, or raise WS_TOOLS_TIMEOUT)' "$slow"
+  printf '. Install with: ws-tools install <group|tool>\n'
 }
 
 # --- installers (fn:) ----------------------------------------------------------
@@ -533,7 +542,7 @@ fn_azd() {
 }
 
 install_tools() {
-  local force=0 want=() t n g how apt=() pipx=() fns=() manual=() rc=0
+  local force=0 want=() t n g v vr how apt=() pipx=() fns=() manual=() rc=0
   for a in "$@"; do
     case "$a" in
       --force) force=1 ;;
@@ -550,7 +559,9 @@ install_tools() {
   for t in "${TOOLS[@]}"; do
     n="$(field "$t" 1)"; g="$(field "$t" 2)"; how="$(field "$t" 4)"
     [[ " ${want[*]} " == *" $n "* || " ${want[*]} " == *" $g "* ]] || continue
-    version_of "$(field "$t" 3)" | grep -q . && continue        # already installed
+    v="$(version_of "$(field "$t" 3)")"; vr=$?
+    (( vr == 2 )) && continue                                    # installed, only slow to answer
+    (( vr == 0 )) && [[ -n "$v" ]] && continue                   # already installed
     case "$how" in
       apt:*)    apt+=("${how#apt:}") ;;
       pipx:*)   pipx+=("${how#pipx:}") ;;
