@@ -17,6 +17,8 @@
 # (--pin-override: ws-profile tab, which only you run).
 # Level state (A8): before Claude starts, tmux-level --mark-state records the tab's level, profile, identity and solo
 # expiry under this process's pid (~/.local/state/ws-level), for the hooks and the MCP filter.
+# Telemetry attributes (R27, ADR 0042): the tab's repository, worktree, branch, profile, level, agent identity and
+# pane go to Claude Code as OTEL_RESOURCE_ATTRIBUTES, in a per-Claude copy of the --settings file.
 # Usage: claude-resume [--new] [--pin-override] [claude arguments...]
 new=0 pin_ok=0 args=()
 for a in "$@"; do
@@ -41,6 +43,16 @@ fi
 # pid before Claude starts, where a repository's «env» block cannot change them (tmux-level --mark-state). This
 # process becomes Claude (exec) or waits for it. It never stops the start.
 command -v tmux-level >/dev/null && tmux-level --mark-state "$lvl" </dev/null >/dev/null 2>&1
+# Telemetry attributes (R27, ADR 0042): this tab's repository (origin remote, normalised, no credentials), worktree,
+# branch at start, profile, level, agent identity and pane, as OTEL_RESOURCE_ATTRIBUTES (ws-repo.sh). Claude Code
+# puts them on every metric, event and span it sends to the local collector, beside session.id and its own vcs.*
+# keys. They go in the environment and, below, in a copy of the --settings file for this one Claude, which outranks
+# a repository's own value. Never stops the start.
+if [[ -r "$HOME/.local/lib/ws-repo.sh" ]]; then
+  # shellcheck source=../lib/ws-repo.sh
+  . "$HOME/.local/lib/ws-repo.sh"
+  wsr_otel_attrs "$PWD" "$lvl" && [[ -n "$REPLY" ]] && export OTEL_RESOURCE_ATTRIBUTES="$REPLY"
+fi
 if command -v tmux-level >/dev/null; then
   args=("$@")
   for (( i = 0; i < ${#args[@]} - 1; i++ )); do
@@ -49,6 +61,7 @@ if command -v tmux-level >/dev/null; then
     g="$(tmux-level --fenced "${args[i+1]}" 2>/dev/null)" \
       || { echo "✖ claude-resume: could not build this profile's settings (tmux-level --fenced): Claude not started" >&2; exit 1; }
     [[ -s "$g" ]] && args[i+1]="$g"
+    g="$(tmux-level --session-settings "${args[i+1]}" "$$" </dev/null 2>/dev/null)" && [[ -s "$g" ]] && args[i+1]="$g"
     break
   done
   set -- "${args[@]}"
