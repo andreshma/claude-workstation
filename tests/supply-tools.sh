@@ -276,6 +276,33 @@ check "sqlcmd on 22.04 with that repository already listed: nothing added (no Si
   [ \"\$(ls '$SQL')\" = microsoft-prod.list ] && ! test -e '$T/sq-curl.log' && grep -qx 'install -y sqlcmd' '$T/apt.log'"
 check "sqlcmd with a Microsoft key of another fingerprint: refused, no repository, apt never installs" \
   bash -c "$(declare -f sq); T='$T' B='$B' FPR='$FPR'; ! sq 24.04 noble other && [ -z \"\$(ls '$SQL')\" ] && ! grep -q 'install' '$T/apt.log' 2>/dev/null"
+# pwsh.exe (R51): PowerShell 7 on Windows found outside the WSL PATH, in a fake C: drive. The fake pwsh logs its arguments
+# and answers the version with a CR, as Windows does; fake cmd.exe and where.exe sit in its System32.
+mkpwsh() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/pwsh.args"\n[ -e "%s/pwsh-broken" ] && exit 1\nprintf "%s\\r\\n"\n' "$T" "$T" "$2" > "$1"; chmod 755 "$1"; }
+WC="$T/winc"
+pw() {   # pw [VAR=value...] — the version command of the pwsh.exe row of TOOLS, with only the system folders on the PATH
+  env -u WIN_USER PATH="$T/wfb:/usr/bin:/bin" WS_TOOLS_WIN_C="$WC" "$@" bash -c "source '$B/ws-tools'; v=\$(printf '%s\n' \"\${TOOLS[@]}\" | awk -F'|' '\$1 == \"pwsh.exe\" { print \$3 }'); version_of \"\$v\""
+}
+mkdir -p "$T/wfb"; printf '#!/bin/sh\n[ "$1" = -u ] && printf "%s/wind/%%s\\n" "$(printf "%%s" "$2" | sed "s/^[A-Za-z]://; s#\\\\\\\\#/#g")"\n' "$T" > "$T/wfb/wslpath"; chmod 755 "$T/wfb/wslpath"
+check "pwsh.exe: none on the PATH and none in the Windows locations is MISSING" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; ! pw"
+mkpwsh "$WC/Program Files/PowerShell/7/pwsh.exe" 7.5.4
+check "pwsh.exe in C:\\Program Files\\PowerShell\\7, off the WSL PATH, is found with its version (no CR)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.5.4 ]"
+check "  asked for \$PSVersionTable verbatim (bash -c no longer expands it into a syntax error)" \
+  grep -qx -- '-NoLogo -NoProfile -Command $PSVersionTable.PSVersion.ToString()' "$T/pwsh.args"
+check "  the inventory reports it OK with the version" bash -c "env -u WIN_USER PATH='$T/wfb:/usr/bin:/bin' WS_TOOLS_WIN_C='$WC' bash '$B/ws-tools' | grep -qE '^pwsh\.exe +dev +.*OK.* 7\.5\.4\$'"
+rm -rf "$WC/Program Files"
+mkpwsh "$WC/Users/alice/AppData/Local/Microsoft/WindowsApps/pwsh.exe" 7.5.3
+check "the Store or winget alias in WindowsApps of \$WIN_USER is found" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw WIN_USER=alice)\" = 7.5.3 ]"
+mkdir -p "$WC/Windows/System32"; printf '#!/bin/sh\nprintf "alice\\r\\n"\n' > "$WC/Windows/System32/cmd.exe"; chmod 755 "$WC/Windows/System32/cmd.exe"
+check "  and of the user Windows reports through interop (cmd.exe from System32)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.5.3 ]"
+rm -rf "$WC/Users"
+mkpwsh "$T/wind/Tools/PowerShell/pwsh.exe" 7.4.6
+printf '#!/bin/sh\n[ "$1" = pwsh ] && printf "D:\\\\Tools\\\\PowerShell\\\\pwsh.exe\\r\\n"\n' > "$WC/Windows/System32/where.exe"; chmod 755 "$WC/Windows/System32/where.exe"
+check "anywhere else, where.exe pwsh through interop finds it (its path through wslpath)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.4.6 ]"
+touch "$T/pwsh-broken"
+check "  a pwsh.exe that does not answer is still reported installed, without a version" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 'installed (version not readable)' ]"
+rm -f "$T/pwsh-broken" "$WC/Windows/System32/where.exe"; mkpwsh "$T/wpath/pwsh.exe" 7.6.0
+check "a pwsh.exe on the WSL PATH comes first" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw PATH='$T/wpath:/usr/bin:/bin')\" = 7.6.0 ]"
 check "azd is installed from its pinned release (no install script)" \
   bash -c "env PATH='$T/sb:$PATH' TMPDIR='$T/tmp' WS_TOOLS_LOCK='$T/tools5.lock' bash -c \"source '$B/ws-tools'; fn_azd\" && '$HOME/.local/bin/azd' | grep -q 1.38.0"
 

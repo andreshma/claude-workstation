@@ -68,6 +68,14 @@ All notable changes to this project are documented here. The format is based on
   static binary with no dependencies), so no other jammy package reaches the system. A repository that is already
   listed is kept, instead of trusting only a `microsoft-prod.list` whose release may carry no sqlcmd.
 
+- `ws-tools` reported `pwsh.exe` MISSING with PowerShell 7 installed on Windows (R51). The version command
+  `pwsh.exe … -Command $PSVersionTable.PSVersion.ToString()` ran through `bash -c`, which expanded `$PSVersionTable`
+  to nothing and stopped at the parentheses with a syntax error, so it never ran even with `pwsh.exe` on the PATH.
+  The row now calls `pwsh_version`, which passes the PowerShell expression verbatim, strips the CR from the answer
+  and looks beyond the WSL PATH (`appendWindowsPath=false`): `C:\Program Files\PowerShell\7\pwsh.exe`, the Store and
+  winget alias in `%LOCALAPPDATA%\Microsoft\WindowsApps` of your Windows user, then `where.exe pwsh` through
+  interop. A `pwsh.exe` that does not answer is reported installed, without a version.
+
 - The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
   gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
   itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local

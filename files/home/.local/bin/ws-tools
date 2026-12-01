@@ -87,8 +87,45 @@ TOOLS=(
   "mysql|sql|mysql --version|apt:mariadb-client"
   "sqlcmd|sql|sqlcmd --version|fn:sqlcmd"
   "dotnet|dev|dotnet --version|apt:dotnet-sdk-8.0"
-  "pwsh.exe|dev|pwsh.exe -NoLogo -NoProfile -Command \$PSVersionTable.PSVersion.ToString()|manual:PowerShell 7 on Windows (optional; the popup uses 5.1)"
+  "pwsh.exe|dev|pwsh_version|manual:PowerShell 7 on Windows (optional; the popup uses 5.1)"
 )
+
+#######################################
+# pwsh_path — where PowerShell 7 for Windows is, as a WSL path. The Windows folders may not be on the WSL PATH
+# (appendWindowsPath=false, or a login shell that rebuilt PATH), so after the PATH it looks where its installers put it:
+# C:\Program Files\PowerShell\7 (MSI, winget), the Store and winget alias in %LOCALAPPDATA%\Microsoft\WindowsApps of
+# your Windows user ($WIN_USER, or %USERNAME% through interop), then `where.exe pwsh` through interop.
+# WS_TOOLS_WIN_C stands in for /mnt/c (tests). Outputs: the path. Returns: 1 if none is found.
+#######################################
+pwsh_path() {
+  local c="${WS_TOOLS_WIN_C:-/mnt/c}" p wu
+  p="$(command -v pwsh.exe 2>/dev/null)" && { printf '%s' "$p"; return 0; }
+  p="$c/Program Files/PowerShell/7/pwsh.exe"; [[ -f "$p" ]] && { printf '%s' "$p"; return 0; }
+  wu="${WIN_USER:-$(win_cmd cmd.exe /c 'echo %USERNAME%')}"
+  p="$c/Users/$wu/AppData/Local/Microsoft/WindowsApps/pwsh.exe"   # an app execution alias (a reparse point)
+  [[ -n "$wu" && ( -e "$p" || -L "$p" ) ]] && { printf '%s' "$p"; return 0; }
+  p="$(win_cmd where.exe pwsh | grep -m1 -i 'pwsh\.exe$')" && p="$(wslpath -u "$p" 2>/dev/null)" && [[ -n "$p" ]] \
+    && { printf '%s' "$p"; return 0; }
+  return 1
+}
+# win_cmd <command> <arg>... — a Windows command through interop, from the PATH or else from C:\Windows\System32, run
+# from C: (no UNC warning). Outputs: its output without CR. Returns: 1 if there is no such command.
+win_cmd() {
+  local c="${WS_TOOLS_WIN_C:-/mnt/c}" x
+  x="$(command -v "$1" 2>/dev/null)" || x="$c/Windows/System32/$1"
+  [[ -x "$x" ]] || return 1; shift
+  (cd "$c" 2>/dev/null || :; "$x" "$@" 2>/dev/null) | tr -d '\r'
+}
+# pwsh_version — the version PowerShell 7 for Windows reports (pwsh_path), or a note when it is there but does not
+# answer through interop. Returns: 1 if it is not installed.
+pwsh_version() {
+  local p v
+  p="$(pwsh_path)" || return 1
+  # shellcheck disable=SC2016  # PowerShell's variable, for pwsh to expand
+  v="$("$p" -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' 2>/dev/null | tr -d '\r' | grep -m1 .)"
+  printf '%s\n' "${v:-installed (version not readable)}"
+}
+export -f pwsh_path win_cmd pwsh_version   # version_of runs the version command in a new bash
 
 field() { cut -d'|' -f"$2" <<<"$1"; }
 # version_of <command> — first line of its output; fails if the command fails. Reads the whole
