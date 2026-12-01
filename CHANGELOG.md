@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-11-30
+
+This release ships phase 1 of the 360 plan: Telegram hardening, a verified supply chain for every tool the kit
+installs, isolation per tab at use time, the recents view, read-only explorer and architect agents, auto-allow inside
+the sandbox, keyed audit anchors and Dependabot PRs that arrive green. Read the upgrade notes.
+
+### Upgrade notes
+
+After updating, in this order:
+
+1. `bash install.sh --mcp-refresh`, then `sudo bash install.sh --managed` (the managed drop-in pins Claude Code to the
+   stable channel with a minimum version, ADR 0039).
+2. `ws-tools install sandbox-seccomp gitleaks`; the Python tools now live in hash-pinned venvs:
+   `ws-tools install checkov pre-commit ruff uv markitdown`.
+3. `tmux source-file ~/.tmux.conf`, then `tmux-claude-restart --all`.
+
+What changes for you:
+
+- **Recents**: `Alt+r`, or `Ctrl+b R` where NVIDIA Overlay takes Alt+R; `Alt+d` cycles 24 h, 7 days and 30 days.
+- **Auto-allow inside the sandbox** at normal and full, with explicit asks for pushes, merges, cloud writes and
+  deletes (ADR 0038). explorer and architect are read-only.
+- **Telegram**: a PIN lockout, a reply window, and client tabs get only minimal notices (ADR 0040).
+- **Per-tab isolation** is checked when a tool is used: git identity, AWS and SSH per profile (ADR 0037).
+- `ws-tools` shows a slow tool as SLOW, not MISSING; sqlcmd installs on Ubuntu 24.04.
+
+
 ### Added
 
 - Extra settings for every level, for a plugin's sandbox profile: `tmux-level` merges every `*.json` in
