@@ -82,6 +82,12 @@ All notable changes to this project are documented here. The format is based on
   by default, so `Alt+r` never reached tmux on machines that run it. `R` was free in the prefix table. `tmux-help`
   and USAGE show it next to `Alt+r`.
 
+- The git gate's pre-push no longer blocks a branch update for upstream commits merged into it. In a repository under
+  the temp dir, pushing a PR branch after `git merge develop` checked every commit of develop for the co-author
+  trailer and Conventional Commits, including other authors' commits already on `origin/develop`. An update now checks
+  only the commits no remote-tracking ref has yet, as a new branch already did; a commit of the push with the
+  co-author trailer still blocks it.
+
 - The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
   gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
   itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local

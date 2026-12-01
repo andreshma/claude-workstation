@@ -265,7 +265,9 @@ commit_msg() {
 }
 
 # push_msgs <range…> — in a repository under the temp dir (where commit-msg may have skipped the format check),
-# every pushed commit must follow Conventional Commits and carry no Co-authored-by.
+# every pushed commit must follow Conventional Commits and carry no Co-authored-by. Callers pass --not --remotes:
+# a commit some remote-tracking ref already has was published by someone else (an upstream merged into the branch)
+# or passed this check on an earlier push, so it is not judged again.
 push_msgs() {
   local c why
   in_temp || return 0
@@ -384,7 +386,7 @@ pre_push() {
       push_msgs "$c" --not --remotes; scan+=("$c --not --remotes")
     else
       [[ "$rc" == "$c" ]] && continue
-      range="$rc..$c"; push_msgs "$range"; scan+=("$range")
+      range="$rc..$c"; push_msgs "$range" --not --remotes; scan+=("$range")
     fi
     mapfile -t -O "${#changed[@]}" changed < <(git diff --name-only "$range" 2>/dev/null)
   done
