@@ -228,6 +228,81 @@ check "  a key with another fingerprint is refused, nothing is added" \
     ! test -e '$T/aptroot/etc/apt/sources.list.d/other.list'"
 cat "$T/vendor.asc" "$T/other.asc" > "$T/both.asc"
 check "  a key file that carries a second key is refused" bash -c "$(declare -f ws); T='$T' B='$B'; ! ws \"key_ok $T/both.asc $FPR\""
+# sqlcmd (R50): fakes for lsb_release, dpkg and the key download (the "vendor" key above stands in for Microsoft's), each
+# run in a fresh folder standing in for /. Microsoft publishes sqlcmd only in ubuntu/20.04 and 22.04 prod.
+mkdir -p "$T/sq"
+printf '#!/bin/sh\ncase "$1" in -rs) cat "%s/sq-ver";; -cs) cat "%s/sq-code";; esac\n' "$T" "$T" > "$T/sq/lsb_release"
+printf '#!/bin/sh\necho amd64\n' > "$T/sq/dpkg"
+printf '#!/bin/sh\nfor a; do u="$a"; done; echo "$u" >> "%s/sq-curl.log"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && o="$2"; shift; done\ncp "%s/sq-key.asc" "$o"\n' "$T" "$T" > "$T/sq/curl"
+chmod 755 "$T/sq/lsb_release" "$T/sq/dpkg" "$T/sq/curl"
+sq() {   # sq <release> <codename> [key] — fn_sqlcmd in a fresh $T/sqroot
+  rm -rf "$T/sqroot" "$T/apt.log" "$T/sq-curl.log"; mkdir -p "$T/sqroot/usr/share/keyrings" "$T/sqroot/etc/apt/sources.list.d" "$T/sqroot/etc/apt/preferences.d"
+  printf '%s\n' "$1" > "$T/sq-ver"; printf '%s\n' "$2" > "$T/sq-code"; cp "$T/${3:-vendor}.asc" "$T/sq-key.asc"
+  [ -z "${SQ_LIST:-}" ] || printf '%s\n' "$SQ_LIST" > "$T/sqroot/etc/apt/sources.list.d/microsoft-prod.list"
+  env PATH="$T/sq:$T/sb:$PATH" TMPDIR="$T/tmp" WS_TOOLS_APT_ROOT="$T/sqroot" bash -c "source '$B/ws-tools'; MS_KEY_FPR=$FPR; fn_sqlcmd" > "$T/out" 2>&1
+}
+SQL="$T/sqroot/etc/apt/sources.list.d"
+check "sqlcmd on 24.04 (noble): Microsoft's 22.04 prod repository, the exact source line" bash -c "$(declare -f sq); T='$T' B='$B' FPR='$FPR'; sq 24.04 noble &&
+  [ \"\$(cat '$SQL/microsoft-prod-jammy.list')\" = 'deb [arch=amd64 signed-by=$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main' ]"
+check "  the key comes from packages.microsoft.com and is pinned (keyring made)" bash -c "
+  grep -qx 'https://packages.microsoft.com/keys/microsoft.asc' '$T/sq-curl.log' && test -s '$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg'"
+check "  apt installs the package sqlcmd after the update" bash -c "grep -qx 'update -qq' '$T/apt.log' && grep -qx 'install -y sqlcmd' '$T/apt.log'"
+check "  an apt pin takes only sqlcmd from that repository" bash -c "
+  printf 'Package: sqlcmd\nPin: release o=microsoft-ubuntu-jammy-prod jammy\nPin-Priority: 500\n\nPackage: *\nPin: release o=microsoft-ubuntu-jammy-prod jammy\nPin-Priority: -1\n' |
+    cmp -s - '$T/sqroot/etc/apt/preferences.d/microsoft-prod-jammy.pref'"
+# The pin, read by apt itself: fake indexes of the jammy and noble repositories (the Origin lines Microsoft's Release
+# files carry), and another jammy repository the pin must leave alone.
+AX="$T/aptx"; mkdir -p "$AX/lists/partial" "$AX/etc/preferences.d" "$AX/cache/archives/partial"
+cp "$T/sqroot/etc/apt/preferences.d/microsoft-prod-jammy.pref" "$AX/etc/preferences.d/"
+idx() { printf 'Origin: %s\nLabel: %s\nSuite: %s\nCodename: %s\nArchitectures: amd64 all\nComponents: main\n' "$2" "$2" "$3" "$3" > "$AX/lists/${1}_dists_${3}_Release"
+        local p; for p in "${@:4}"; do printf 'Package: %s\nVersion: 9.0\nArchitecture: all\nFilename: pool/%s.deb\nSize: 1\nDescription: x\n\n' "$p" "$p"; done > "$AX/lists/${1}_dists_${3}_main_binary-all_Packages"; }
+idx packages.microsoft.com_ubuntu_22.04_prod 'microsoft-ubuntu-jammy-prod jammy' jammy sqlcmd powershell
+idx packages.microsoft.com_ubuntu_24.04_prod 'microsoft-ubuntu-noble-prod noble' noble msodbcsql18
+idx other.example 'Other jammy' jammy otherpkg
+printf 'deb https://packages.microsoft.com/ubuntu/22.04/prod jammy main\ndeb https://packages.microsoft.com/ubuntu/24.04/prod noble main\ndeb https://other.example jammy main\n' > "$AX/etc/sources.list"
+policy() { apt-cache -o Dir::State::Lists="$AX/lists" -o Dir::Etc="$AX/etc" -o Dir::Cache="$AX/cache" -o Dir::State::status=/dev/null \
+             -o Debug::NoLocking=1 -o APT::Architecture=amd64 policy "$1" 2>/dev/null | awk '/Candidate:/ { print $2 }'; }
+check "  apt reads it: sqlcmd from jammy, no other jammy package of Microsoft's, the rest untouched" bash -c "$(declare -f policy); AX='$AX'
+  [ \"\$(policy sqlcmd)\" = 9.0 ] && [ \"\$(policy powershell)\" = '(none)' ] && [ \"\$(policy msodbcsql18)\" = 9.0 ] && [ \"\$(policy otherpkg)\" = 9.0 ]"
+check "sqlcmd on 24.04 with the noble repository already added (packages-microsoft-prod.deb): jammy is added too, noble kept" \
+  bash -c "$(declare -f sq); T='$T' B='$B' FPR='$FPR'; SQ_LIST='deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main' sq 24.04 noble &&
+  grep -q 'ubuntu/22.04/prod jammy main' '$SQL/microsoft-prod-jammy.list' && grep -qx 'deb \[arch=amd64\] https://packages.microsoft.com/ubuntu/24.04/prod noble main' '$SQL/microsoft-prod.list' &&
+  grep -qx 'install -y sqlcmd' '$T/apt.log'"
+check "sqlcmd on 22.04 (jammy): its own prod repository, no pin" bash -c "$(declare -f sq); T='$T' B='$B' FPR='$FPR'; sq 22.04 jammy &&
+  [ \"\$(cat '$SQL/microsoft-prod.list')\" = 'deb [arch=amd64 signed-by=$T/sqroot/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main' ] &&
+  ! test -e '$T/sqroot/etc/apt/preferences.d/microsoft-prod.pref' && grep -qx 'install -y sqlcmd' '$T/apt.log'"
+check "sqlcmd on 22.04 with that repository already listed: nothing added (no Signed-By conflict), sqlcmd installed" \
+  bash -c "$(declare -f sq); T='$T' B='$B' FPR='$FPR'; SQ_LIST='deb [arch=amd64,arm64,armhf signed-by=/usr/share/keyrings/microsoft-prod.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main' sq 22.04 jammy &&
+  [ \"\$(ls '$SQL')\" = microsoft-prod.list ] && ! test -e '$T/sq-curl.log' && grep -qx 'install -y sqlcmd' '$T/apt.log'"
+check "sqlcmd with a Microsoft key of another fingerprint: refused, no repository, apt never installs" \
+  bash -c "$(declare -f sq); T='$T' B='$B' FPR='$FPR'; ! sq 24.04 noble other && [ -z \"\$(ls '$SQL')\" ] && ! grep -q 'install' '$T/apt.log' 2>/dev/null"
+# pwsh.exe (R51): PowerShell 7 on Windows found outside the WSL PATH, in a fake C: drive. The fake pwsh logs its arguments
+# and answers the version with a CR, as Windows does; fake cmd.exe and where.exe sit in its System32.
+mkpwsh() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/pwsh.args"\n[ -e "%s/pwsh-broken" ] && exit 1\nprintf "%s\\r\\n"\n' "$T" "$T" "$2" > "$1"; chmod 755 "$1"; }
+WC="$T/winc"
+pw() {   # pw [VAR=value...] — the version command of the pwsh.exe row of TOOLS, with only the system folders on the PATH
+  env -u WIN_USER PATH="$T/wfb:/usr/bin:/bin" WS_TOOLS_WIN_C="$WC" "$@" bash -c "source '$B/ws-tools'; v=\$(printf '%s\n' \"\${TOOLS[@]}\" | awk -F'|' '\$1 == \"pwsh.exe\" { print \$3 }'); version_of \"\$v\""
+}
+mkdir -p "$T/wfb"; printf '#!/bin/sh\n[ "$1" = -u ] && printf "%s/wind/%%s\\n" "$(printf "%%s" "$2" | sed "s/^[A-Za-z]://; s#\\\\\\\\#/#g")"\n' "$T" > "$T/wfb/wslpath"; chmod 755 "$T/wfb/wslpath"
+check "pwsh.exe: none on the PATH and none in the Windows locations is MISSING" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; ! pw"
+mkpwsh "$WC/Program Files/PowerShell/7/pwsh.exe" 7.5.4
+check "pwsh.exe in C:\\Program Files\\PowerShell\\7, off the WSL PATH, is found with its version (no CR)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.5.4 ]"
+check "  asked for \$PSVersionTable verbatim (bash -c no longer expands it into a syntax error)" \
+  grep -qx -- '-NoLogo -NoProfile -Command $PSVersionTable.PSVersion.ToString()' "$T/pwsh.args"
+check "  the inventory reports it OK with the version" bash -c "env -u WIN_USER PATH='$T/wfb:/usr/bin:/bin' WS_TOOLS_WIN_C='$WC' bash '$B/ws-tools' | grep -qE '^pwsh\.exe +dev +.*OK.* 7\.5\.4\$'"
+rm -rf "$WC/Program Files"
+mkpwsh "$WC/Users/alice/AppData/Local/Microsoft/WindowsApps/pwsh.exe" 7.5.3
+check "the Store or winget alias in WindowsApps of \$WIN_USER is found" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw WIN_USER=alice)\" = 7.5.3 ]"
+mkdir -p "$WC/Windows/System32"; printf '#!/bin/sh\nprintf "alice\\r\\n"\n' > "$WC/Windows/System32/cmd.exe"; chmod 755 "$WC/Windows/System32/cmd.exe"
+check "  and of the user Windows reports through interop (cmd.exe from System32)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.5.3 ]"
+rm -rf "$WC/Users"
+mkpwsh "$T/wind/Tools/PowerShell/pwsh.exe" 7.4.6
+printf '#!/bin/sh\n[ "$1" = pwsh ] && printf "D:\\\\Tools\\\\PowerShell\\\\pwsh.exe\\r\\n"\n' > "$WC/Windows/System32/where.exe"; chmod 755 "$WC/Windows/System32/where.exe"
+check "anywhere else, where.exe pwsh through interop finds it (its path through wslpath)" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 7.4.6 ]"
+touch "$T/pwsh-broken"
+check "  a pwsh.exe that does not answer is still reported installed, without a version" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw)\" = 'installed (version not readable)' ]"
+rm -f "$T/pwsh-broken" "$WC/Windows/System32/where.exe"; mkpwsh "$T/wpath/pwsh.exe" 7.6.0
+check "a pwsh.exe on the WSL PATH comes first" bash -c "$(declare -f pw); T='$T' B='$B' WC='$WC'; [ \"\$(pw PATH='$T/wpath:/usr/bin:/bin')\" = 7.6.0 ]"
 check "azd is installed from its pinned release (no install script)" \
   bash -c "env PATH='$T/sb:$PATH' TMPDIR='$T/tmp' WS_TOOLS_LOCK='$T/tools5.lock' bash -c \"source '$B/ws-tools'; fn_azd\" && '$HOME/.local/bin/azd' | grep -q 1.38.0"
 

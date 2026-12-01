@@ -1438,11 +1438,12 @@ test_menus_consistency() {
   [[ -z "$fz" ]] && ok "all the scripts the menus call are installed" || fail "missing scripts:$fz"
   # 5. One finder: the four pickers are views of tmux-find, each key opens its view and the main menu has one entry.
   local v bind nokey=""
-  for v in "f:tmux-find" "M-s:tmux-find" "a:tmux-find --view active" "F:tmux-find --view favorites" "j:tmux-find --view recent"; do
+  for v in "f:tmux-find" "M-s:tmux-find" "a:tmux-find --view active" "F:tmux-find --view favorites" "j:tmux-find --view recent" \
+           "M-r:tmux-find --within 24h" "R:tmux-find --within 24h"; do
     bind="$(grep -hE "^bind (-n )?${v%%:*} " "$TH/.tmux.conf" "$c"/ux.tmux "$c"/extras.tmux 2>/dev/null)"
     [[ "$bind" == *"tmux-popup-run ~/.local/bin/${v#*:}\"" ]] || nokey+=" ${v%%:*}"
   done
-  [[ -z "$nokey" ]] && ok "Ctrl+b f, Alt+s, Ctrl+b a, Ctrl+b F and Ctrl+b j open the finder on their view" || fail "keys that do not open the finder:$nokey"
+  [[ -z "$nokey" ]] && ok "Ctrl+b f, Alt+s, Ctrl+b a, Ctrl+b F, Ctrl+b j, Alt+r and Ctrl+b R open the finder on their view" || fail "keys that do not open the finder:$nokey"
   [[ "$(grep -c 'tmux-find' "$c/menu.tmux")" == 1 ]] && ! grep -rqs --exclude='*.bak.*' 'tmux-pick' "$c" "$TH/.tmux.conf" \
     && ! grep -qE 'bin/tmux-(active|favorites|recent)[^-]' "$c/menu.tmux" \
     && ok "the main menu has one finder entry and nothing calls tmux-pick" || fail "menu.tmux: $(grep -c 'tmux-find' "$c/menu.tmux") finder entries, or an old picker is still called"

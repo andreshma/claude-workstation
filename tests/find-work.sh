@@ -199,9 +199,14 @@ check "title: a recorded client that is not attached is never targeted (it would
   test -z "$(title_calls 3.8 /dev/pts/9 /dev/pts/3 ' Recent work · 7 d ')"
 check "Alt+r opens the work view of the last 24 h (.tmux.conf)" \
   grep -qE "^bind -n M-r .*display-popup .*-T ' Recent work ' .*tmux-find --within 24h\"$" "$ROOT/files/home/.tmux.conf"
-check "the finder keys record their client for the title (Ctrl+b f, Alt+s, Alt+r)" \
-  test "$(grep -cE "^bind (-n M-[sr]|f) set -gF @ws_find_client '#\{client_name\}'" "$ROOT/files/home/.tmux.conf")" == 3
-check "tmux-help shows Alt+r and Alt+d" bash -c 'grep -q "Alt+r" "$1" && grep -q "Alt+d" "$1"' _ "$B/tmux-help"
+check "Ctrl+b R runs exactly what Alt+r runs (NVIDIA Overlay grabs Alt+R)" bash -c '
+  m="$(sed -n "s/^bind -n M-r //p" "$1")"; r="$(sed -n "s/^bind R //p" "$1")"; [[ -n "$m" && "$r" == "$m" ]]' _ "$ROOT/files/home/.tmux.conf"
+check "  and R is bound nowhere else in the kit's tmux configuration" \
+  test "$(cat "$ROOT/files/home/.tmux.conf" "$ROOT"/files/home/.config/tmux-claude/*.tmux | grep -cE '^bind(-key)?( -r)? +R ')" == 1
+check "the finder keys record their client for the title (Ctrl+b f, Alt+s, Alt+r, Ctrl+b R)" \
+  test "$(grep -cE "^bind (-n M-[sr]|f|R) set -gF @ws_find_client '#\{client_name\}'" "$ROOT/files/home/.tmux.conf")" == 4
+check "tmux-help shows Alt+r, Ctrl+b R and Alt+d" bash -c 'grep -q "Alt+r" "$1" && grep -q "{Y}R\${R} too, for when NVIDIA Overlay" "$1" && grep -q "Alt+d" "$1"' _ "$B/tmux-help"
+check "USAGE lists Ctrl+b R with the NVIDIA Overlay conflict" grep -qE '^\| `R` \| Finder: recent work.*NVIDIA Overlay' "$ROOT/docs/USAGE.md"
 
 echo "== 2. fixed widths"
 # The colour codes delimit the columns: icon+sp | label | sp | name | sp+branch+sp | state | sp | ci+sp+age;
@@ -307,6 +312,13 @@ if "${TM[@]}" -f /dev/null new-session -d -s dev -c "$W/kit" "sleep 300" 2>/dev/
   w1="$(tmux display -p -t dev:1 '#{window_id}')"
   tmux set -w -t "$w1" @cphase permission
   tmux set -w -t "$w1" @clevel full
+  # Ctrl+b R: the recent-work lines of .tmux.conf, loaded into the private server, land in the prefix table and run
+  # what Alt+r runs in the root table.
+  grep -E '^bind (-n M-r|R) ' "$ROOT/files/home/.tmux.conf" > "$T/recent.conf"
+  tmux source-file "$T/recent.conf"
+  keycmd() { tmux list-keys -T "$1" "$2" | sed -E 's/^bind-key +(-r +)?-T +[^ ]+ +[^ ]+ +//'; }
+  check "live: prefix R is bound and opens tmux-find --within 24h, the same command as Alt+r" bash -c "$(declare -f keycmd)
+    r=\"\$(keycmd prefix R)\"; [[ \"\$r\" == *'tmux-find --within 24h'* && \"\$r\" == \"\$(keycmd root M-r)\" ]]"
   unset WS_FIND_SRC_WTABS
   # The level icon comes from the bar's format (R38): the kit's own @ws_lvl_ico, read from .tmux.conf.
   ico_fmt="$(sed -n "s/^set -g @ws_lvl_ico '\(.*\)'\$/\1/p" "$ROOT/files/home/.tmux.conf")"

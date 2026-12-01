@@ -58,6 +58,28 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `ws-tools install sqlcmd` (R50) failed on Ubuntu 24.04 with `E: Unable to locate package sqlcmd`: Microsoft
+  publishes the Go `sqlcmd` package only in its `ubuntu/20.04` and `ubuntu/22.04` prod repositories
+  ([sqlcmd download and install](https://learn.microsoft.com/sql/tools/sqlcmd/sqlcmd-download-install), Linux, apt);
+  `ubuntu/24.04/prod noble` has none. On 20.04 and 22.04 the release's own repository is used as before. On any
+  other release `ws-tools` adds `https://packages.microsoft.com/ubuntu/22.04/prod jammy main` as
+  `microsoft-prod-jammy.list`, with the same pinned Microsoft key, and an apt pin in
+  `/etc/apt/preferences.d/microsoft-prod-jammy.pref` that takes only `sqlcmd` from it (an `Architecture: all`
+  static binary with no dependencies), so no other jammy package reaches the system. A repository that is already
+  listed is kept, instead of trusting only a `microsoft-prod.list` whose release may carry no sqlcmd.
+
+- `ws-tools` reported `pwsh.exe` MISSING with PowerShell 7 installed on Windows (R51). The version command
+  `pwsh.exe … -Command $PSVersionTable.PSVersion.ToString()` ran through `bash -c`, which expanded `$PSVersionTable`
+  to nothing and stopped at the parentheses with a syntax error, so it never ran even with `pwsh.exe` on the PATH.
+  The row now calls `pwsh_version`, which passes the PowerShell expression verbatim, strips the CR from the answer
+  and looks beyond the WSL PATH (`appendWindowsPath=false`): `C:\Program Files\PowerShell\7\pwsh.exe`, the Store and
+  winget alias in `%LOCALAPPDATA%\Microsoft\WindowsApps` of your Windows user, then `where.exe pwsh` through
+  interop. A `pwsh.exe` that does not answer is reported installed, without a version.
+
+- Recent work also opens with `Ctrl+b R`, the same command as `Alt+r`: NVIDIA Overlay grabs `Alt+R` across Windows
+  by default, so `Alt+r` never reached tmux on machines that run it. `R` was free in the prefix table. `tmux-help`
+  and USAGE show it next to `Alt+r`.
+
 - The git gate's pre-push no longer blocks a branch update for upstream commits merged into it. In a repository under
   the temp dir, pushing a PR branch after `git merge develop` checked every commit of develop for the co-author
   trailer and Conventional Commits, including other authors' commits already on `origin/develop`. An update now checks
