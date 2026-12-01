@@ -81,6 +81,22 @@ git -C "$P" push origin feat 2>"$T/err" >/dev/null
 check "  and the commit is named" grep -q 'every pushed message is checked' "$T/err"
 git -C "$P" commit -q --amend -m "fix: real message" 2>/dev/null
 check "after rewording, the push passes" git -C "$P" push -q origin feat
+# An upstream whose history has a Co-authored-by and a non-conventional subject, merged into the pushed branch (the
+# usual "merge develop into my PR branch"): those commits are already on a remote-tracking ref, so they are not judged.
+U="$T/up"; git clone -q -b feat "$P" "$U"; git -C "$U" config core.hooksPath /dev/null
+echo up >> "$U/up.txt"; git -C "$U" add up.txt
+git -C "$U" commit -q -m "$(printf 'Fix thing upstream (#1)\n\nCo-authored-by: x <x@example.invalid>')"
+git -C "$P" remote add upstream "$U"; git -C "$P" fetch -q upstream
+git -C "$P" switch -q feat; echo mine >> "$P/mine.txt"; git -C "$P" add mine.txt; git -C "$P" commit -q -m "fix: mine first"
+git -C "$P" merge -q --no-edit upstream/feat 2>/dev/null
+check "  (setup: the upstream commit is now in feat, behind a merge)" \
+  bash -c "git -C '$P' merge-base --is-ancestor upstream/feat feat && git -C '$P' rev-parse -q --verify 'feat^2' >/dev/null"
+check "a merged upstream commit with Co-authored-by does not block the push" git -C "$P" push -q origin feat
+echo own >> "$P/own.txt"; git -C "$P" add own.txt
+git -C "$P" -c core.hooksPath=/dev/null commit -q -m "$(printf 'fix: mine\n\nCo-authored-by: x <x@example.invalid>')"
+check "  but a commit of this push with Co-authored-by still does" not git -C "$P" push -q origin feat
+git -C "$P" push origin feat 2>"$T/err" >/dev/null
+check "  and only that commit is named" bash -c "grep -q \"\$(git -C '$P' rev-parse --short=9 HEAD) has Co-authored-by\" '$T/err' && [[ \$(grep -c 'has Co-authored-by' '$T/err') == 1 ]]"
 
 echo "4) the Agent-Session trailer (WS-AI-026)"
 A="$T/agentrepo"; git init -q "$A"; git -C "$A" remote add origin "$T/bare.git"
