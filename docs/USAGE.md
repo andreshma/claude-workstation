@@ -286,7 +286,7 @@ when a tab or pane is created, closed or renamed, and each restored tab resumes 
 | Add a folder as a pane of the current tab | `tp <folder>` |
 | Open with a pane layout (Claude + tests + git) | Menu → "Open a folder with a template (Claude + tests + git)". Templates: `node-api`, `dotnet`, `python`, `terraform`, `qa` |
 | Get back to a project you work on | `Ctrl+b f` or `Alt+s` (the finder on its work view): one row per project with its state, branch, CI and age. Enter goes to its tab or opens it and continues its conversation; `Alt+Enter` lists its actions (tests, lazygit, PR checks, another profile…) |
-| See only what you worked on lately | `Alt+r`: the work view of the last 24 hours, outside the menu. `Alt+d` in the finder widens it to 7 days, then 30, then back to 24 hours; Enter goes back to the project or resumes it |
+| See only what you worked on lately | `Alt+r` (or `Ctrl+b R`, if NVIDIA Overlay takes `Alt+R`): the work view of the last 24 hours, outside the menu. `Alt+d` in the finder widens it to 7 days, then 30, then back to 24 hours; Enter goes back to the project or resumes it |
 | Open a favorite folder | `Ctrl+b F` (the finder on its favorites view). Enter goes to the tab or opens the folder with Claude in its group; `Ctrl+X` removes it from the list |
 | Resume a recent conversation of any project | `Ctrl+b j` (the finder on its recent view). Enter goes to its tab, or opens one in its group and resumes that conversation |
 | Bring many recent conversations that have no tab, in one go | Menu → "Tabs and session" → "Bring many conversations at once…" (`tmux-bring`) |
@@ -317,7 +317,7 @@ Favorites belong to the folder, not to the tab: `Ctrl+b *` adds or removes the c
 | `Alt+←` / `Alt+→` | Previous / next tab |
 | `Alt+0` | Last used tab |
 | `Alt+s` | Finder: work (projects), tabs, active, favorites, recent |
-| `Alt+r` | Finder: recent work, the projects you touched in the last 24 h (`Alt+d`: 7 d, 30 d) |
+| `Alt+r` | Finder: recent work, the projects you touched in the last 24 h (`Alt+d`: 7 d, 30 d). Also `Ctrl+b R` |
 | `Alt+Shift+←` / `Alt+Shift+→` | Move the tab left / right |
 | `Alt+↑` / `Alt+↓` | Previous / next group |
 | Click on `≡ menu` in the bar | Open the menu |
@@ -335,6 +335,7 @@ Favorites belong to the folder, not to the tab: `Ctrl+b *` adds or removes the c
 | `f` | Finder: every open tab, with the ones that wait for you first (see [8](#8-finding-the-tab-that-needs-you)) |
 | `a` | Finder on the active view: tabs that are active now, across groups |
 | `j` | Finder on the recent view: recent Claude conversations of all projects, open or not |
+| `R` | Finder: recent work, 24 h, the same as `Alt+r`. NVIDIA Overlay grabs `Alt+R` across Windows by default, so `Alt+r` may never reach tmux |
 | `D` | Tab dashboard |
 | `A` | Live subagents (`v` shows a subagent's transcript) |
 | `i` | Summary of the tab: where it is, what it is doing, where it stopped |
