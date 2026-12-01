@@ -19,6 +19,7 @@ not()   { ! "$@"; }
 B="$ROOT/files/home/.local/bin"
 
 export HOME="$T/home" WS_BACKUP_DEST="$T/dest" WS_BACKUP_LOCK="$T/lock" WS_BACKUP_WINHOME="$T/win" WS_BACKUP_MIN_GB=0
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME   # CI runners set them: the test HOME must be the only config root
 mkdir -p "$HOME/.claude/projects/-repo" "$HOME/.local/share/tmux/resurrect" "$HOME/.config/ws-backup" "$T/win" "$T/fb"
 printf '{"type":"user"}\n' > "$HOME/.claude/projects/-repo/c1.jsonl"
 printf 'window\t0\n' > "$HOME/.local/share/tmux/resurrect/last"
