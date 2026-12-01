@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# tests/tomd.sh — ws-tomd and read-convert.sh (ADR 0042, review 360 T-02, T-03, T-10, G-3), in a temporary HOME with
+# tests/tomd.sh — ws-tomd and read-convert.sh (ADR 0045, review 360 T-02, T-03, T-10, G-3), in a temporary HOME with
 # small synthetic fixtures made here (no real document, no real secret):
 #   1) the engine chosen for each type (--plan): pandoc for docx/odt/epub/html, MarkItDown for xlsx/pptx/msg/csv, the
 #      email module for eml, and for PDFs by sniffing (a text layer → MarkItDown, tables or a scan → Docling)

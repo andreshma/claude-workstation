@@ -2,7 +2,7 @@
 #
 # read-convert.sh — PreToolUse hook (Read): if Claude is about to read a PDF, Office, OpenDocument, EPUB, .rtf, .csv,
 # e-mail (.eml, .msg) or saved web page, converts it first with ws-tomd (the best engine per type, inside ws-mcp-jail
-# without network, ADR 0042) and hands over the .md (updatedInput), saying which engine made it, how many values that
+# without network, ADR 0045) and hands over the .md (updatedInput), saying which engine made it, how many values that
 # look like secrets were masked and how many images were extracted. If it cannot be converted, blocks the read of
 # the binary and explains why. Enforces the rule: convert to Markdown before processing.
 # An .html/.htm file inside the session's working directory is source code, not a document: it is read as it is.

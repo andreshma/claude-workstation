@@ -756,8 +756,41 @@ or in a new tab; none is typed into a Claude pane, none deletes anything and non
 The routing rules in `rules.conf` match prompts typed in English. With `ws-lang es` the Spanish expressions of
 `rules.es.conf` are matched as well (see [Language](#15-language)).
 
-Documents: when Claude reads a PDF, Office file, `.csv`, `.rtf`, `.odt` or `.epub`, a hook converts it to Markdown
-first (`ws-tomd`), in a sandbox without network.
+Documents: when Claude reads a PDF, an Office or OpenDocument file, an `.epub`, `.rtf`, `.csv`, an e-mail (`.eml`,
+`.msg`) or a saved web page (`.html` outside the project you opened), a hook converts it to Markdown first
+(`ws-tomd`, ADR 0045). The engine depends on the type:
+
+| Type | Engines, in order |
+|---|---|
+| docx | pandoc, MarkItDown, Docling |
+| odt, epub, rtf | pandoc, MarkItDown |
+| html | pandoc, MarkItDown, Docling |
+| xlsx, xls, pptx, msg | MarkItDown, Docling |
+| eml | Python's `email` module, Docling |
+| PDF with a text layer | MarkItDown, pdftotext, Docling |
+| PDF with tables, or a scan | Docling, MarkItDown, pdftotext |
+
+How the conversion runs:
+
+- Every engine runs in `ws-mcp-jail` without network.
+- Values that look like secrets are masked before Claude sees the text.
+- A missing engine hands over to the next one. Claude is told which engine made the Markdown.
+- Without a working bubblewrap nothing is converted (`ws-mcp-jail --probe` says why).
+
+```bash
+ws-tools install pandoc markitdown   # the usual engines (pdftotext comes with poppler-utils)
+ws-tools install docling             # optional, about 3 GB: PDFs with tables and scans (OCR); fetches its models once
+ws-tomd --plan report.pdf            # which engine would run, and what is missing
+ws-tomd --engine docling report.pdf  # force one engine
+```
+
+| Variable | Default | Limits |
+|---|---|---|
+| `WS_TOMD_MAX_MB` | 100 | Input size |
+| `WS_TOMD_TIMEOUT` | 150 | Seconds for the whole conversion |
+| `WS_TOMD_ENGINE_TIMEOUT` | 100 | Seconds for one engine |
+| `WS_TOMD_MAX_OUT_MB` | 8 | Markdown size |
+| `WS_TOMD_CACHE_MB` | 2048 | The cache in `~/.cache/ws-tomd` (entries unused for 30 days are removed) |
 
 Restart all tabs:
 

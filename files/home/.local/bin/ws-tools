@@ -385,7 +385,7 @@ fn_pre_commit() { py_pinned pre-commit pre-commit; }
 fn_markitdown() { py_pinned markitdown markitdown; }
 fn_uv()         { py_pinned uv uv uvx; }
 #######################################
-# Docling (ADR 0042): ws-tomd's engine for PDFs with tables or scans. Optional and large (about 3 GB of wheels: PyTorch
+# Docling (ADR 0045): ws-tomd's engine for PDFs with tables or scans. Optional and large (about 3 GB of wheels: PyTorch
 # and its CUDA libraries come from PyPI, the one index every ws-py tool uses), so only `ws-tools install docling` (or
 # the optional group) installs it. ws-tomd runs it in a jail without network, so its models are fetched here, once:
 # layout, TableFormer and RapidOCR, from Hugging Face, into ~/.local/share/ws-kit/docling-models, made read-only, with

@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- Documents become Markdown with the best engine for each type (ADR 0045): pandoc for docx, odt, epub, rtf and html;
+  MarkItDown for xlsx, pptx, msg, csv and PDFs with a text layer; Python's `email` module for `.eml`; Docling for PDFs
+  with tables or scans, sniffed with `pdftotext`. A missing or failing engine hands over to the next, and the
+  Markdown, `meta.json` and the note to Claude say which engine was used. `ws-tomd --plan` shows the chain;
+  `--engine` forces one.
+- `read-convert.sh` also converts `.eml`, `.msg` and saved web pages (`.html` outside the project).
+- Docling 2.151.1 as an optional hash-pinned tool: `ws-tools install docling` (about 3 GB). Its models are fetched once,
+  made read-only and checked against their sha256 before each run. Dependabot watches it and `dependabot-sync` keeps
+  its `ws-tools.lock` row in step. The AI-BOM lists it and its models.
+
+### Security
+
+- Every conversion engine runs in `ws-mcp-jail --name tomd --no-net` (review 360 T-02, G-3):
+  - an empty HOME and a read-only copy of the input;
+  - only a work folder writable, entered fresh;
+  - a scrubbed environment and the model hubs offline.
+
+  Without a working jail nothing is converted. Before, the converter could read all of HOME and ran without a jail
+  when bubblewrap was missing.
+- The converted text passes the secret screen before Claude or the cache sees it (T-03). Markdown escapes that hid
+  tokens from the patterns are undone first.
+- Limits on input size, time per engine and in total, written file size and output size. The conversion cache is
+  private (0700), keyed on content, engines and revision, and expires after 30 days or beyond 2 GB (T-10).
+
 ## [4.2.0] - 2026-11-30
 
 This release ships phase 1 of the 360 plan: Telegram hardening, a verified supply chain for every tool the kit

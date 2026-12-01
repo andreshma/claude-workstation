@@ -246,7 +246,7 @@ failure mode: `guard.sh` fails closed (and `onFailure: block` makes a missing or
 | `ws-traces.sh` | Thirteen (all but ConfigChange) | One JSON line per event with counts, timings and names. |
 | `ws-routing.sh`, `intent-route.sh` | UserPromptSubmit | Model routing with confirmation; a context note suggesting a subagent. |
 | `lint-on-edit.sh` | PostToolUse (Edit, Write, MultiEdit) | Runs `ws-gate file` on the edited file and returns findings as context. Never blocks. |
-| `read-convert.sh` | PreToolUse (Read) | Converts PDF and Office files to Markdown with `ws-tomd` before Claude reads them. |
+| `read-convert.sh` | PreToolUse (Read) | Converts PDF, Office, OpenDocument, EPUB, e-mail and saved web pages to Markdown with `ws-tomd` before Claude reads them: the best engine per type, in `ws-mcp-jail` without network, secrets masked (ADR 0045). |
 | `win-notify.sh` | UserPromptSubmit, Notification, Stop | Windows notification, and Telegram if configured, when a tab you are not looking at needs you or finishes a long turn. |
 | `win-hook.sh` | SessionStart, Stop, PreCompact, SessionEnd, UserPromptSubmit (behind `memory-filter.sh`) | Runs a Windows-side hook executable (the author's memory and retrieval tools), translating paths. |
 | `ws-cache` (as a hook wrapper) | SessionStart | Returns the last result of a slow hook at once and refreshes it in the background. |

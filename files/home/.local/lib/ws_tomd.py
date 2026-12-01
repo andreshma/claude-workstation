@@ -1,4 +1,4 @@
-"""ws_tomd — the parts of ws-tomd that are easier in Python (ADR 0042).
+"""ws_tomd — the parts of ws-tomd that are easier in Python (ADR 0045).
 
 Inside the jail (ws-mcp-jail --no-net, called by ws-tomd):
   run ENGINE EXE IN OUT ASSETS   runs one engine on IN and writes Markdown (or, for «sniff», plain text) to OUT, from

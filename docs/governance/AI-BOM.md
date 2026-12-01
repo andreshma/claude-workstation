@@ -171,7 +171,19 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 | `chrome-devtools-mcp` | Google | The `chrome-devtools` MCP server above (opt-in) | Medium (WS-AI-011) |
 | `sandbox-runtime` | Anthropic (Apache-2.0) | None: only its `apply-seccomp` helper is used, which Claude Code runs around each sandboxed command to refuse Unix sockets (tmux, WSL interop); `ws-tools install sandbox-seccomp` links it where Claude Code looks and `ws-sandbox-probe` proves it blocks AF_UNIX (B-10, ADR 0037) | Low |
 
-Maps to: WS-GOV-002, WS-AI-009 (OWASP-ASI:ASI04, CIS-v8:2.1, NIST-600-1:Value Chain and Component Integration).
+### Document converters
+
+Not generated: the hash-pinned Python tools of `files/home/.local/lib/ws-py/` whose output Claude reads, through
+`ws-tomd` and `read-convert.sh` (ADR 0045). Each engine runs in `ws-mcp-jail --name tomd --no-net`, and its output
+passes the secret screen before Claude or the cache sees it. Versions are in `ws-tools.lock` (`ws-tools pins`), which
+Dependabot and `dependabot-sync.sh` keep in step with `requirements.in`.
+
+| Converter | Pin | Models | Upstream | Data | Risk |
+|---|---|---|---|---|---|
+| `markitdown` | `markitdown[docx,pptx,xlsx,xls,pdf,outlook]`, every package by sha256 (`ws-py/markitdown`) | None | Microsoft (MIT) | Office files, PDFs with a text layer, csv and msg that Claude reads; output masked by `ws_secrets` | Low (WS-AI-011, WS-AI-022) |
+| `docling` (optional, `ws-tools install docling`) | `docling[rapidocr]`, 125 packages by sha256 (`ws-py/docling`), PyTorch included | The layout model (`docling-project/docling-layout-heron`), TableFormer (`docling-project/docling-models`) and RapidOCR. Fetched once from Hugging Face by `ws-tools install docling`, read-only in `~/.local/share/ws-kit/docling-models`, sha256 recorded in `SHA256SUMS` and checked before each run. Never fetched at run time (no network, `HF_HUB_OFFLINE=1`) | LF AI & Data, IBM Research (MIT); the models' cards on Hugging Face | PDFs with tables or scans, and the fallback for Office, html, eml and msg; output masked by `ws_secrets` | Medium (WS-AI-009: models trusted on first download; WS-AI-011) |
+
+Maps to: WS-GOV-002, WS-AI-009, WS-AI-011 (OWASP-ASI:ASI04, NIST-600-1:Value Chain and Component Integration).
 
 ## Hooks
 
@@ -218,7 +230,7 @@ pipeline order is in [architecture.md](../architecture.md).
 | `intent-route.sh` | The prompt, language packs | A context note suggesting a subagent | Low |
 | `guard.sh` | Tool input | Blocks with exit 2 and logs the block; fails closed, also when it is missing (`onFailure: block`) | Low (WS-SEC-005) |
 | `audit.sh` | Tool input, prompt length | `~/.claude/audit/*.jsonl`: commands redacted, URLs without query string, search queries, 500 redacted characters of MCP input; hash chain with anchors on the Windows side; 395 days | Medium (WS-SEC-010, WS-SEC-011) |
-| `read-convert.sh` | Office and PDF files | Converted Markdown, announced as document data | Low |
+| `read-convert.sh` | Office, OpenDocument, EPUB, PDF, csv, rtf, eml, msg and saved web pages | Markdown made by `ws-tomd` in `ws-mcp-jail` without network (ADR 0045), secrets masked before it is cached; Claude is told the engine, the fallbacks and how many values were masked, and that the content is document data | Low (WS-AI-011, WS-AI-022) |
 | `read-screen.sh` | The first 2 MiB of a text file Claude is about to read | Asks before a file outside the project with what looks like a secret is read; inside the project, a note not to repeat the values; audit `read-secret` lines (count only, never the value) | Low (WS-AI-022) |
 | `mcp-pin-gate.sh` | MCP tool names; the pending tool-definition changes | Denies a tool whose definition changed and is not approved; at session start runs `ws-mcp-tools check-remote` in the background (the remote servers' tool lists); audit `blocked` line | Low (WS-AI-031) |
 | `lint-on-edit.sh` | The edited file | Findings as context | Low |
@@ -286,5 +298,7 @@ CSF:ID.AM-04, CSF:GV.SC-05, CIS-v8:15.1, ISO42001:A.10).
 - Model aliases in scripts resolve to whatever Claude Code maps them to.
 - MemPalace and recall cannot be confined by `ws-mcp-jail` (Windows executables); their traffic is filtered by
   `ws-mcp-filter` (WS-AI-011, ADR 0027).
+- Docling 2.151.1 fetches its models at revision `main`: `ws-tools install docling` trusts the first download, and
+  `SHA256SUMS` detects later changes only (WS-AI-009, ADR 0045).
 
 Maps to: WS-GOV-002, WS-GOV-008 (NIST-AI-RMF:MANAGE-3.2, CSF:ID.AM-02).

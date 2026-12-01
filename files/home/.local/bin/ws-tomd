@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ws-tomd [--engine NAME] [--plan] <file> — converts a document to Markdown with the best engine for its type (ADR 0042)
+# ws-tomd [--engine NAME] [--plan] <file> — converts a document to Markdown with the best engine for its type (ADR 0045)
 # and prints the path of the .md. Every engine runs inside ws-mcp-jail --no-net (an empty HOME, the input read-only,
 # only a temporary output folder writable, no network, every capability dropped); without a working jail nothing is
 # converted (fail closed). The converted text then goes through the kit's secret screen (ws_secrets: what looks like
