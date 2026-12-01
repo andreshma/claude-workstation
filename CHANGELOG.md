@@ -23,6 +23,13 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- The dashboard (`Ctrl+b D`) opens at once with repositories on `/mnt/c`, where one `git status` takes up to 10 s. A
+  branch and change count older than 60 s are shown and refreshed by a detached background job (30 s timeout, one per
+  folder), so the next opening has them; it no longer waits up to 2 s and shows «…» for every slow repository each
+  minute. A folder seen for the first time still gets the 2 s query and is filled in by the job if that is not enough.
+  Each folder is queried once even when several tabs share it. `Ctrl+R` queries every folder again and keeps the
+  cached value where that times out, instead of emptying the cache.
+
 - Claude can read MemPalace's three operational logs again (ADR 0035): `backups\backup.log`, `hook_state\hook.log`
   and `server\*\hub.log` under `%UserProfile%\.mempalace`. They are listed in the new
   `~/.local/lib/ws-credential-exceptions.txt`, which `guard.sh` reads and `sandbox.filesystem.allowRead` mirrors, so

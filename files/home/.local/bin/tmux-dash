@@ -4,34 +4,80 @@
 # branch, uncommitted changes and label (Ctrl+b E); the state carries its time, what it is doing and how long the turn has run. Ctrl+b D. Mirror/monitor 2 (linked) sessions are not repeated.
 #   ↑/↓ or type to filter · Enter goes to that tab · Ctrl+R refreshes · Esc closes
 #
-# Fast with many tabs: git is queried in parallel, with a 2 s timeout per folder and without locks
-# (on /mnt/c each `git status` can take seconds); the result is cached for 60 s. Whatever times out shows «…».
-# Internal use: tmux-dash --rows (fzf uses it to refresh with Ctrl+R).
+# Opens at once with many tabs: on /mnt/c a `git status` takes up to 10 s per repository, so the branch and change
+# count come from a per-folder cache. A value older than 60 s is still shown and refreshed by a detached background
+# job (30 s timeout, one per folder at a time), so the next opening has it. A folder seen for the first time is
+# queried in parallel with a 2 s timeout; if that is not enough it shows «…» once and the background job fills it.
+# Ctrl+R tries every folder again with the 2 s timeout and keeps the cached value where that times out. No locks are
+# taken in the repositories (GIT_OPTIONAL_LOCKS=0).
+# Internal use: tmux-dash --rows [--fresh] (fzf uses it to refresh with Ctrl+R) · --git-info <dir> [--fresh] · --refresh <dir>.
 set -uo pipefail
 TAB=$'\t'
 CACHE="${XDG_RUNTIME_DIR:-/tmp}/tmux-dash-$(id -u)"; mkdir -p "$CACHE" 2>/dev/null && chmod 700 "$CACHE"
+TTL=60     # seconds a cached value counts as current; an older one is shown and refreshed in the background
+SLOW=30    # timeout of a background refresh, per git command
+FRESH=""   # --fresh (Ctrl+R): query again now, with the short timeout
 
 key() { printf '%s' "$1" | md5sum | cut -c1-12; }
-git_info() {   # folder → "branch<TAB>changes" (cached 60 s)
-  local d="$1" c b n; c="$CACHE/$(key "$d")"
-  if [[ -f "$c" ]] && (( $(date +%s) - $(stat -c %Y "$c") < 60 )); then cat "$c"; return; fi
-  b="$(GIT_OPTIONAL_LOCKS=0 timeout 2 git -C "$d" branch --show-current 2>/dev/null)" || b=""
-  if [[ -z "$b" ]] && ! GIT_OPTIONAL_LOCKS=0 timeout 1 git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
-    printf -- '-\t-' > "$c"; cat "$c"; return
+age() { echo $(( $(date +%s) - $(stat -c %Y "$1" 2>/dev/null || echo 0) )); }
+# git_probe <dir> <timeout> — "branch<TAB>changes"; a folder that is no repository gives "-<TAB>-". When the status
+# times out it prints "branch<TAB>…" and fails.
+git_probe() {
+  local d="$1" t="$2" b n
+  b="$(GIT_OPTIONAL_LOCKS=0 timeout "$t" git -C "$d" branch --show-current 2>/dev/null)" || b=""
+  if [[ -z "$b" ]] && ! GIT_OPTIONAL_LOCKS=0 timeout "$t" git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
+    printf -- '-\t-'; return 0
   fi
-  n="$(GIT_OPTIONAL_LOCKS=0 timeout 2 git -C "$d" status --porcelain --untracked-files=normal 2>/dev/null | wc -l)" || n="…"
-  printf '%s\t%s' "${b:-?}" "$n" > "$c"; cat "$c"
+  n="$(GIT_OPTIONAL_LOCKS=0 timeout "$t" git -C "$d" status --porcelain --untracked-files=normal 2>/dev/null | wc -l)" \
+    || { printf '%s\t…' "${b:-?}"; return 1; }
+  printf '%s\t%s' "${b:-?}" "$n"
 }
+# store <cache file> <value> [stale] — atomic write; "stale" back-dates it so the next read refreshes it.
+store() {
+  local t; t="$(mktemp "$1.XXXXXX" 2>/dev/null)" || return 0
+  printf '%s' "$2" > "$t" && mv -f "$t" "$1"
+  [[ "${3:-}" == stale ]] && touch -d @0 "$1" 2>/dev/null
+  return 0
+}
+# refresh_bg <dir> <cache file> — one detached refresh per folder (a lock directory; a lock left by a killed job
+# expires after 2×SLOW). setsid: closing the popup does not kill it.
+refresh_bg() {
+  local d="$1" c="$2"
+  if [[ -d "$c.lock" ]]; then (( $(age "$c.lock") < SLOW * 2 )) && return 0; rmdir "$c.lock" 2>/dev/null; fi
+  mkdir "$c.lock" 2>/dev/null || return 0
+  setsid -f "$0" --refresh "$d" </dev/null >/dev/null 2>&1 || rmdir "$c.lock" 2>/dev/null
+}
+# git_info <folder> — "branch<TAB>changes" for the dashboard, never waiting more than the short timeout.
+git_info() {
+  local d="$1" c v; c="$CACHE/$(key "$d")"
+  if [[ -f "$c" && -z "$FRESH" ]]; then
+    cat "$c"; (( $(age "$c") < TTL )) || refresh_bg "$d" "$c"; return 0
+  fi
+  if v="$(git_probe "$d" 2)"; then store "$c" "$v"; printf '%s' "$v"; return 0; fi
+  # Timed out: the cached value if there is one, else the branch with «…» (kept stale so it is not trusted).
+  if [[ -f "$c" ]]; then cat "$c"; else store "$c" "$v" stale; printf '%s' "$v"; fi
+  refresh_bg "$d" "$c"
+}
+
+case "${1:-}" in
+  --refresh)   # the background job: long timeout; on another timeout the cached value stays as it was
+    c="$CACHE/$(key "$2")"; v="$(git_probe "$2" "$SLOW")" && store "$c" "$v"; rmdir "$c.lock" 2>/dev/null; exit 0 ;;
+  --git-info)  [[ "${3:-}" == --fresh ]] && FRESH=1; git_info "$2"; exit 0 ;;
+esac
 
 #######################################
 # One row per tab: "<target><TAB><visible text>"; target = session:window-id (hidden in fzf).
 #######################################
 rows() {
-  local f=() l s idx name cs mo ctx cost dir id gi branch changes label grp det turn
+  local f=() l s idx name cs mo ctx cost dir id gi branch changes label grp det turn; local -A seen=()
   [[ -x "$HOME/.local/bin/tmux-status" ]] && "$HOME/.local/bin/tmux-status" --all
   mapfile -t f < <(tmux list-windows -a -F "#{session_name}${TAB}#{window_index}${TAB}#{window_name}${TAB}#{?#{@cs},#{@cs},-}${TAB}#{?#{@cmodel},#{@cmodel},-}${TAB}#{?#{@cctx},#{@cctx}%,-}${TAB}#{?#{@ccost},\$#{@ccost},-}${TAB}#{pane_current_path}${TAB}#{window_id}${TAB}#{?#{@label},#{@label},-}${TAB}#{?session_grouped,#{session_group},#{session_name}}${TAB}#{?#{@cdet},#{@cdet},-}${TAB}#{?#{@cturn_txt},#{@cturn_txt},-}" 2>/dev/null)
-  for l in "${f[@]}"; do IFS="$TAB" read -r _ _ _ _ _ _ _ dir _ <<<"$l"; git_info "$dir" >/dev/null & done
-  wait
+  # Each folder once, in parallel (several tabs often share one); the print loop below then reads the cache.
+  for l in "${f[@]}"; do
+    IFS="$TAB" read -r _ _ _ _ _ _ _ dir _ <<<"$l"
+    [[ -n "${seen[$dir]:-}" ]] && continue; seen[$dir]=1; git_info "$dir" >/dev/null &
+  done
+  wait; FRESH=""
   for l in "${f[@]}"; do
     IFS="$TAB" read -r s idx name cs mo ctx cost dir id label grp det turn <<<"$l"
     [[ "$s" == "$grp" ]] || continue   # linked session (monitor 2): already listed with its group
@@ -41,13 +87,13 @@ rows() {
   done
 }
 
-[[ "${1:-}" == --rows ]] && { rows; exit 0; }
+[[ "${1:-}" == --rows ]] && { [[ "${2:-}" == --fresh ]] && FRESH=1; rows; exit 0; }
 
 if ! command -v fzf >/dev/null; then rows | cut -f2-; read -rsn1; exit 0; fi
 header="$(printf '%-9s %-18s %-22s %-26s %-6s %-12s %-5s %-8s %-18s %-4s %s' GROUP TAB STATE 'DOING' TURN MODEL CTX COST BRANCH CHG LABEL)"
 sel="$(rows | fzf --ansi --delimiter="$TAB" --with-nth=2 --no-sort --reverse --cycle \
         --header="$header"$'\n'"Enter goes to the tab · Ctrl+R refreshes · Esc closes · type to filter" \
-        --bind "ctrl-r:reload(rm -f '$CACHE'/*; '$0' --rows)" --prompt 'tab> ')" || exit 0
+        --bind "ctrl-r:reload('$0' --rows --fresh)" --prompt 'tab> ')" || exit 0
 target="${sel%%"$TAB"*}"
 tmux switch-client -t "=${target%%:*}" 2>/dev/null
 tmux select-window -t "${target#*:}" 2>/dev/null
