@@ -217,6 +217,7 @@ apt_repo() {
     GNUPGHOME=\"\$d\" gpg --batch --dearmor --yes -o $(printf %q "$kr") < $(printf %q "$1.key")
     $pref
     printf '%s\n' $(printf %q "${4//KEYRING/$kr}") > $(printf %q "$list")
+    chmod 644 $(printf %q "$kr") $(printf %q "$list") ${5:+$(printf %q "$r/etc/apt/preferences.d/$1.pref")}
     apt-get update -qq" "$d/$1.key"; rc=$?
   rm -rf "$d"; return "$rc"
 }

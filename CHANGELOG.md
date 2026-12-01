@@ -58,6 +58,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `ws-tools` leaves the keyring, source list and apt pin of a vendor repository readable (0644): they were written under `umask 077`, so apt's `_apt` user could not read the keyring and `apt-get update` failed with `NO_PUBKEY` (seen with sqlcmd's 22.04 repository).
 - `ws-tools install sqlcmd` (R50) failed on Ubuntu 24.04 with `E: Unable to locate package sqlcmd`: Microsoft
   publishes the Go `sqlcmd` package only in its `ubuntu/20.04` and `ubuntu/22.04` prod repositories
   ([sqlcmd download and install](https://learn.microsoft.com/sql/tools/sqlcmd/sqlcmd-download-install), Linux, apt);

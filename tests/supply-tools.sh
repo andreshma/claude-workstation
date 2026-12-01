@@ -246,6 +246,10 @@ check "sqlcmd on 24.04 (noble): Microsoft's 22.04 prod repository, the exact sou
   [ \"\$(cat '$SQL/microsoft-prod-jammy.list')\" = 'deb [arch=amd64 signed-by=$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg] https://packages.microsoft.com/ubuntu/22.04/prod jammy main' ]"
 check "  the key comes from packages.microsoft.com and is pinned (keyring made)" bash -c "
   grep -qx 'https://packages.microsoft.com/keys/microsoft.asc' '$T/sq-curl.log' && test -s '$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg'"
+# as_root runs under umask 077, and apt reads keyrings as the _apt user: a 0600 keyring is "NO_PUBKEY" at update time.
+check "  the keyring, the list and the pin are world-readable (0644), as apt's _apt user needs" bash -c "
+  for f in '$T/sqroot/usr/share/keyrings/microsoft-prod-jammy.gpg' '$SQL/microsoft-prod-jammy.list' '$T/sqroot/etc/apt/preferences.d/microsoft-prod-jammy.pref'; do
+    [ \"\$(stat -c %a \"\$f\")\" = 644 ] || exit 1; done"
 check "  apt installs the package sqlcmd after the update" bash -c "grep -qx 'update -qq' '$T/apt.log' && grep -qx 'install -y sqlcmd' '$T/apt.log'"
 check "  an apt pin takes only sqlcmd from that repository" bash -c "
   printf 'Package: sqlcmd\nPin: release o=microsoft-ubuntu-jammy-prod jammy\nPin-Priority: 500\n\nPackage: *\nPin: release o=microsoft-ubuntu-jammy-prod jammy\nPin-Priority: -1\n' |
