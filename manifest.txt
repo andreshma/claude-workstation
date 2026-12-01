@@ -61,6 +61,7 @@
 .local/bin/ws-profile
 .local/lib/ws-profile.sh
 .local/lib/ws-level-state.sh
+.local/lib/ws-repo.sh
 .config/tmux-claude/accounts.sh
 .local/bin/tmux-recover
 .local/bin/tmux-popup-run
