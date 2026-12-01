@@ -76,6 +76,10 @@ All notable changes to this project are documented here. The format is based on
   winget alias in `%LOCALAPPDATA%\Microsoft\WindowsApps` of your Windows user, then `where.exe pwsh` through
   interop. A `pwsh.exe` that does not answer is reported installed, without a version.
 
+- Recent work also opens with `Ctrl+b R`, the same command as `Alt+r`: NVIDIA Overlay grabs `Alt+R` across Windows
+  by default, so `Alt+r` never reached tmux on machines that run it. `R` was free in the prefix table. `tmux-help`
+  and USAGE show it next to `Alt+r`.
+
 - The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
   gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
   itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local
