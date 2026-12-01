@@ -75,9 +75,10 @@ EOF
 chmod 755 "$T/fake/engine"
 FAKEBIN="$T/fakebin"; mkdir -p "$FAKEBIN"
 fake_venv() { mkdir -p "$V/$1/bin"; ln -sf "$T/fake/engine" "$V/$1/bin/$1"; }
-fake_models() { mkdir -p "$HOME/.local/share/ws-kit/docling-models"; echo "0  layout/model.safetensors" > "$HOME/.local/share/ws-kit/docling-models/SHA256SUMS"; }
+MODELS="$HOME/.local/share/ws-kit/docling-models"
+fake_models() { mkdir -p "$MODELS/layout"; echo weights > "$MODELS/layout/model.safetensors"; (cd "$MODELS" && sha256sum layout/model.safetensors > SHA256SUMS); }
 fake_all() { ln -sf "$T/fake/engine" "$FAKEBIN/pandoc"; fake_venv markitdown; fake_venv docling; fake_models; }
-unfake() { rm -rf "${FAKEBIN:?}"/* "$V" "$HOME/.local/share/ws-kit/docling-models" "$CACHE"; : > "$FAKE_LOG"; : > "$JAIL_LOG"; }
+unfake() { rm -rf "${FAKEBIN:?}"/* "$V" "$MODELS" "$CACHE"; : > "$FAKE_LOG"; : > "$JAIL_LOG"; }
 plan() { "$TOMD" --plan "$@" 2>&1; }
 first() { plan "$1" | sed 's/.*→ //' | cut -d' ' -f1; }
 meta() { jq -r "$1" "$(dirname "$2")/meta.json"; }
@@ -273,6 +274,9 @@ check "everything missing or failing fails with each engine's reason" bash -c "
 fake_venv docling; fake_models
 md="$("$TOMD" --engine docling "$T/fix/f.docx" 2>/dev/null)"
 check "--engine forces one engine" test "$(meta .engine "$md")" = docling
+echo tampered >> "$MODELS/layout/model.safetensors"
+check "Docling models that no longer match SHA256SUMS are not used" bash -c "
+  ! '$TOMD' --engine docling '$T/fix/f.xlsx' >/dev/null 2>'$T/err' && grep -q 'its models do not match SHA256SUMS' '$T/err'"
 check "an unknown --engine is refused" not "$TOMD" --engine word "$T/fix/f.docx"
 unfake
 

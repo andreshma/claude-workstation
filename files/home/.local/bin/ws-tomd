@@ -165,6 +165,10 @@ for e in "${chain[@]}"; do
     esac
     continue
   fi
+  # Docling's models: every file still the one ws-tools install docling recorded (SHA256SUMS).
+  if [[ "$e" == docling ]] && ! (cd "$DOCLING_MODELS" && sha256sum --quiet --strict -c SHA256SUMS >/dev/null 2>&1); then
+    tried+=("docling: its models do not match SHA256SUMS (ws-tools install docling)"); continue
+  fi
   t="$(left)"; (( t >= 2 )) || { tried+=("$e: skipped, the ${BUDGET}s budget is spent (WS_TOMD_TIMEOUT)"); continue; }
   rm -f "$work/out/raw.md"; : > "$work/log"
   jail "$t" "$e" "$exe" "$in" "$work/out/raw.md"; rc=$?
