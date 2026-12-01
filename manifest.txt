@@ -184,6 +184,7 @@
 .local/lib/ws-tools.lock
 .local/lib/ws-keys/
 .local/lib/ws-py/checkov/
+.local/lib/ws-py/docling/
 .local/lib/ws-py/markitdown/
 .local/lib/ws-py/pre-commit/
 .local/lib/ws-py/ruff/
