@@ -412,8 +412,8 @@ controls:
   - bash tests/supply-chain.sh
   - bash tests/supply-tools.sh
   - 'live: ws-pinned verify'
-  gap: 'azure stays on 4.0.0-beta.9: on 2026-11-26 npm''s newest is 4.0.0-beta.10 (2026-11-23, inside the 7-day cool-down)
-    and there is still no stable 4.x; mempalace and recall are pinned by trust on first use, so a binary that was already
+  gap: 'azure is on 4.0.0-beta.10, the newest past the 7-day cool-down on 2026-11-30 (4.0.0-beta.11 of 2026-11-27 is
+    inside it), and there is still no stable 4.x; mempalace and recall are pinned by trust on first use, so a binary that was already
     malicious at first registration is accepted (their tool definitions are now pinned too).'
   risk: 'high: likelihood medium (npm and MCP packages are an active attack target); impact high (MCP servers run outside
     the sandbox with the user''s Azure credentials).'

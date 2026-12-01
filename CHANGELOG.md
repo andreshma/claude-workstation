@@ -56,6 +56,11 @@ All notable changes to this project are documented here. The format is based on
   daily summary and the "Claude stopped" alert keep that tab's text on the PC too. Work and personal tabs are
   unchanged.
 
+- The Azure MCP server moves to `@azure/mcp` 4.0.0-beta.10 (Dependabot #30): the newest release past the 7-day
+  cool-down, still no stable 4.x. Release notes: a read-only `monitor healthmodels inspect` tool, MySQL connections
+  verify the server certificate, no breaking change. The lock, the AI-BOM and the WS-AI-009 gap follow. After
+  updating: `ws-pinned install azure-mcp`.
+
 ### Fixed
 
 - `ws-tools` listed az, k9s, checkov and other installed tools as MISSING on a busy machine: they took 20–30 s to print their version, past an 8 s limit. The limit is now 20 s (`WS_TOOLS_TIMEOUT`), a tool that does not answer in time shows as SLOW and counts as installed, and `ws-tools install` no longer reinstalls it (R52).

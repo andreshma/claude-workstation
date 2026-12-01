@@ -126,7 +126,7 @@ only the owner's `ws-settings azure-mcp write` lets it change Azure.
 | `mempalace` | stdio | `@WINHOME@/.local/bin/mempalace-mcp.exe` | sha256 pinned on first registration (`~/.local/share/ws-kit/mcp-trust.tsv`) | No | not confined (Windows executable reached through WSL interop); ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 15 |
 | `recall` | stdio | `@WINHOME@/source/repos/recall/.venv/Scripts/python.exe -I -m recall mcp` | sha256 pinned on first registration (`~/.local/share/ws-kit/mcp-trust.tsv`) | No | not confined (Windows Python (.venv/Scripts/python.exe) reached through WSL interop); ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 0 |
 | `microsoft-learn` | http | `https://learn.microsoft.com/api/mcp` | URL only (server side) | No | remote (runs at the provider) | Claude Code reconnects it | 0 |
-| `azure` | stdio | `@HOME@/.local/share/ws-kit/npm/azure-mcp/node_modules/.bin/azmcp server start --read-only` | `@azure/mcp@4.0.0-beta.9`, npm sha512 in the lock (prerelease) | No | ws-mcp-jail, network through the egress allow list, own Azure config; ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 31 |
+| `azure` | stdio | `@HOME@/.local/share/ws-kit/npm/azure-mcp/node_modules/.bin/azmcp server start --read-only` | `@azure/mcp@4.0.0-beta.10`, npm sha512 in the lock (prerelease) | No | ws-mcp-jail, network through the egress allow list, own Azure config; ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 31 |
 | `ms-release-comms` | http | `https://www.microsoft.com/releasecommunications/mcp` | URL only (server side) | No | remote (runs at the provider) | Claude Code reconnects it | 0 |
 | `chrome-devtools` | stdio | `@HOME@/.local/share/ws-kit/npm/chrome-devtools-mcp/node_modules/.bin/chrome-devtools-mcp --isolated --no-usage-statistics --no-performance-crux --redact-network-headers` | `chrome-devtools-mcp@1.14.0`, npm sha512 in the lock | Yes | ws-mcp-jail, network; ws-mcp-filter (tools per level, pinned definitions) | ws-mcp-keepalive | 0 |
 <!-- ai-bom:end mcp -->
@@ -159,7 +159,7 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 | Package folder | Package and version | Lock | Used as |
 |---|---|---|---|
 | `agent-browser` | `agent-browser@0.44.0` | `files/home/.local/lib/ws-npm/agent-browser/package-lock.json` | CLI tool |
-| `azure-mcp` | `@azure/mcp@4.0.0-beta.9` | `files/home/.local/lib/ws-npm/azure-mcp/package-lock.json` | MCP server `azure` |
+| `azure-mcp` | `@azure/mcp@4.0.0-beta.10` | `files/home/.local/lib/ws-npm/azure-mcp/package-lock.json` | MCP server `azure` |
 | `chrome-devtools-mcp` | `chrome-devtools-mcp@1.14.0` | `files/home/.local/lib/ws-npm/chrome-devtools-mcp/package-lock.json` | MCP server `chrome-devtools` |
 | `sandbox-runtime` | `@anthropic-ai/sandbox-runtime@0.0.83` | `files/home/.local/lib/ws-npm/sandbox-runtime/package-lock.json` | CLI tool |
 <!-- ai-bom:end tools -->

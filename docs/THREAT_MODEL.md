@@ -583,7 +583,7 @@ conversations, the audit log and captured pane contents.
 
 Residual:
 
-- The Azure MCP server is pinned to a prerelease (`4.0.0-beta.9`): no stable 4.x exists yet; the lock records why.
+- The Azure MCP server is pinned to a prerelease (`4.0.0-beta.10`): no stable 4.x exists yet; the lock records why.
 - MCP servers run outside Claude Code's sandbox. The Linux ones (azure, chrome-devtools) run in `ws-mcp-jail`, with
   only their state dir writable and no credential store or other profile in view, but with the network; MemPalace and
   recall are Windows executables that bubblewrap cannot confine (opted out with the reason, reported by `ws-audit`).
