@@ -58,6 +58,16 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `ws-tools install sqlcmd` (R50) failed on Ubuntu 24.04 with `E: Unable to locate package sqlcmd`: Microsoft
+  publishes the Go `sqlcmd` package only in its `ubuntu/20.04` and `ubuntu/22.04` prod repositories
+  ([sqlcmd download and install](https://learn.microsoft.com/sql/tools/sqlcmd/sqlcmd-download-install), Linux, apt);
+  `ubuntu/24.04/prod noble` has none. On 20.04 and 22.04 the release's own repository is used as before. On any
+  other release `ws-tools` adds `https://packages.microsoft.com/ubuntu/22.04/prod jammy main` as
+  `microsoft-prod-jammy.list`, with the same pinned Microsoft key, and an apt pin in
+  `/etc/apt/preferences.d/microsoft-prod-jammy.pref` that takes only `sqlcmd` from it (an `Architecture: all`
+  static binary with no dependencies), so no other jammy package reaches the system. A repository that is already
+  listed is kept, instead of trusting only a `microsoft-prod.list` whose release may carry no sqlcmd.
+
 - The untrusted-content label is added once per network command: the nine PostToolUse `if` rules (curl, wget, gh api,
   gh issue/pr/run/release view, gh pr diff, gh search) are one Bash entry, and the hook picks the network commands
   itself. A compound command such as `curl … && gh api …` got one copy of the label per rule it matched. Local

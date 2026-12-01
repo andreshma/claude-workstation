@@ -163,19 +163,22 @@ as_root() {
     cd "$d"; eval "$s"' as_root "$(declare -f sha_ok key_ok sig_ok); $script" "$@"
 }
 #######################################
-# apt_repo <name> <key url> <fingerprint> <deb line with KEYRING> — a vendor apt repository whose signing key is
-# pinned by fingerprint (the way fn_k6 pins its key): the key is downloaded, copied as root, checked against the
-# fingerprint there and only then made a keyring. A key with another fingerprint stops the install (fail closed).
+# apt_repo <name> <key url> <fingerprint> <deb line with KEYRING> [apt preferences] — a vendor apt repository whose
+# signing key is pinned by fingerprint (the way fn_k6 pins its key): the key is downloaded, copied as root, checked
+# against the fingerprint there and only then made a keyring. A key with another fingerprint stops the install (fail
+# closed). The optional preferences go to /etc/apt/preferences.d/<name>.pref, written before the source.
 #######################################
 apt_repo() {
-  local r="${WS_TOOLS_APT_ROOT:-}" d rc   # tests: a folder standing in for / (the keyring and list paths)
+  local r="${WS_TOOLS_APT_ROOT:-}" d rc pref=""   # tests: a folder standing in for / (the keyring and list paths)
   local kr="$r/usr/share/keyrings/$1.gpg" list="$r/etc/apt/sources.list.d/$1.list"
   [[ -f "$list" ]] && return 0
+  [[ -z "${5:-}" ]] || pref="printf '%s\n' $(printf %q "$5") > $(printf %q "$r/etc/apt/preferences.d/$1.pref")"
   d="$(mktemp -d)" || return 1
   curl -fsSL -o "$d/$1.key" "$2" || { echo "  could not download the $1 signing key"; rm -rf "$d"; return 1; }
   key_ok "$d/$1.key" "$3" || { echo "  ✖ $1: the signing key at $2 is not the pinned $3; not adding the repository"; rm -rf "$d"; return 1; }
   as_root "key_ok $(printf %q "$1.key") $(printf %q "$3") || { echo '  ✖ $1: the key changed after it was checked' >&2; exit 1; }
     GNUPGHOME=\"\$d\" gpg --batch --dearmor --yes -o $(printf %q "$kr") < $(printf %q "$1.key")
+    $pref
     printf '%s\n' $(printf %q "${4//KEYRING/$kr}") > $(printf %q "$list")
     apt-get update -qq" "$d/$1.key"; rc=$?
   rm -rf "$d"; return "$rc"
@@ -434,12 +437,30 @@ fn_fnm() {
   "$dir/fnm" install --lts && "$dir/fnm" default lts-latest && echo "  Open a new terminal to use the Node LTS."
 }
 fn_pnpm() { npm install -g pnpm || echo "  If it fails on permissions, install the fnm Node first (ws-tools install node-lts)."; }
-# sqlcmd from Microsoft's prod repository, added with the pinned key (what packages-microsoft-prod.deb sets up, without
-# running a downloaded .deb as root). A repository that deb already added is kept.
+# sqlcmd (Go; the apt package is sqlcmd) from Microsoft's prod repository, added with the pinned key (what
+# packages-microsoft-prod.deb sets up, without running a downloaded .deb as root). Microsoft publishes it only in the
+# ubuntu/20.04 and ubuntu/22.04 repositories (learn.microsoft.com/sql/tools/sqlcmd/sqlcmd-download-install, Linux, apt):
+# ubuntu/24.04/prod (noble) has no sqlcmd. On any other release the 22.04 repository is added (its sqlcmd is
+# Architecture: all, a static Go binary with no Depends) with an apt pin that takes only sqlcmd from it, so no other
+# package of that jammy repository reaches this release. A source that already names the repository is kept.
+SQLCMD_PIN='Package: sqlcmd
+Pin: release o=microsoft-ubuntu-jammy-prod jammy
+Pin-Priority: 500
+
+Package: *
+Pin: release o=microsoft-ubuntu-jammy-prod jammy
+Pin-Priority: -1'
 fn_sqlcmd() {
-  if [[ ! -f /etc/apt/sources.list.d/microsoft-prod.list ]]; then
-    apt_repo microsoft-prod https://packages.microsoft.com/keys/microsoft.asc "$MS_KEY_FPR" \
-      "deb [arch=$(dpkg --print-architecture) signed-by=KEYRING] https://packages.microsoft.com/ubuntu/$(lsb_release -rs)/prod $(lsb_release -cs) main" \
+  local r="${WS_TOOLS_APT_ROOT:-}" v c n=microsoft-prod pin=""
+  v="$(lsb_release -rs)" c="$(lsb_release -cs)"
+  case "$v" in
+    20.04|22.04) ;;
+    *) v=22.04 c=jammy n=microsoft-prod-jammy pin="$SQLCMD_PIN" ;;
+  esac
+  if ! cat "$r"/etc/apt/sources.list "$r"/etc/apt/sources.list.d/*.list "$r"/etc/apt/sources.list.d/*.sources 2>/dev/null \
+      | grep -v '^[[:space:]]*#' | grep -qF "packages.microsoft.com/ubuntu/$v/prod"; then
+    apt_repo "$n" https://packages.microsoft.com/keys/microsoft.asc "$MS_KEY_FPR" \
+      "deb [arch=$(dpkg --print-architecture) signed-by=KEYRING] https://packages.microsoft.com/ubuntu/$v/prod $c main" "$pin" \
       || return 1
   fi
   sudo apt-get install -y sqlcmd
