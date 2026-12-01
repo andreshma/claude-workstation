@@ -9,7 +9,7 @@ abstract: >-
   agents in git worktrees.
 authors:
   - alias: andreshma
-version: 4.1.0
+version: 4.2.0
 date-released: 2026-11-30
 license: Apache-2.0
 repository-code: "https://github.com/andreshma/claude-workstation"
