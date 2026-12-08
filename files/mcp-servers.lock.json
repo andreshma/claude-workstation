@@ -18,8 +18,8 @@
       "source": "npm",
       "npm": "azure-mcp",
       "package": "@azure/mcp",
-      "version": "4.0.0-beta.10",
-      "integrity": "sha512-jZBFigo4+u/V6Z1lxftZLGJsntt62c0ol7wB1No+0qr5Ujo/5I6Zf08FlRBnVhiUhdSiOQbfnKnsx1eQ+4mYpA==",
+      "version": "4.0.0-beta.11",
+      "integrity": "sha512-Mvx/36aeSEfHzzWOxI4jlUvX+zSFr7aLOITp/P8FXunOf/6JWZwWJltPa4RL+dmUKulaCHBhbnDwtL0WYqrXqg==",
       "prerelease": true,
       "prereleaseReason": "No stable 4.x yet (checked 2026-11-30: npm has 4.0.0-beta.1 to beta.11; the only stable, 3.0.0 of 2026-10-12, is an older line than the 4.0 betas the ask rules in settings.json were written against, and moving back would drop the 4.0 fixes). Pinned at the newest beta past the 7-day cool-down. Move to the first stable 4.x when it ships (bash .github/scripts/bump-pinned.sh azure-mcp <version>)."
     },
