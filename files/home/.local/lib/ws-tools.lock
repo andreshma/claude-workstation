@@ -28,6 +28,6 @@ gitleaks       v8.30.1   github:gitleaks/gitleaks          gitleaks_8.30.1_linux
 checkov        3.4.7     pypi:checkov                      ws-py/checkov/requirements.txt        -                                                                 none
 pre-commit     4.7.0     pypi:pre-commit                   ws-py/pre-commit/requirements.txt     -                                                                 none
 markitdown     0.1.9     pypi:markitdown                   ws-py/markitdown/requirements.txt     -                                                                 none
-uv             0.13.9    pypi:uv                           ws-py/uv/requirements.txt             -                                                                 none
+uv             0.13.10   pypi:uv                           ws-py/uv/requirements.txt             -                                                                 none
 ruff           0.17.6    pypi:ruff                         ws-py/ruff/requirements.txt           -                                                                 none
 slsa-verifier  v2.7.1    github:slsa-framework/slsa-verifier slsa-verifier-linux-amd64             946dbec729094195e88ef78e1734324a27869f03e2c6bd2f61cbc06bd5350339  none
