@@ -42,8 +42,8 @@
       "source": "npm",
       "npm": "agent-browser",
       "package": "agent-browser",
-      "version": "0.44.0",
-      "integrity": "sha512-OIrY/BlPwdg8XB9rzEbBuDva0S/lQmQBCW735y+B80kDvZ8CDQsuYV8i6hmUr70qIZeTyjd74aymlUzHKbvO4Q==",
+      "version": "0.45.0",
+      "integrity": "sha512-lzdtbRwTthLy/2FyxYBWpiI7rg6CGojoVjym1UP59hWwdTYDGSO13XwzQiEvYaInvDstHmNC5UBW7rXp6vMXMA==",
       "installedBy": "ws-tools install agent-browser"
     }
   }
