@@ -158,7 +158,7 @@ npm packages the kit pins and installs with `ws-pinned` (`ws-tools install agent
 <!-- ai-bom:begin tools -->
 | Package folder | Package and version | Lock | Used as |
 |---|---|---|---|
-| `agent-browser` | `agent-browser@0.44.0` | `files/home/.local/lib/ws-npm/agent-browser/package-lock.json` | CLI tool |
+| `agent-browser` | `agent-browser@0.45.0` | `files/home/.local/lib/ws-npm/agent-browser/package-lock.json` | CLI tool |
 | `azure-mcp` | `@azure/mcp@4.0.0-beta.10` | `files/home/.local/lib/ws-npm/azure-mcp/package-lock.json` | MCP server `azure` |
 | `chrome-devtools-mcp` | `chrome-devtools-mcp@1.14.0` | `files/home/.local/lib/ws-npm/chrome-devtools-mcp/package-lock.json` | MCP server `chrome-devtools` |
 | `sandbox-runtime` | `@anthropic-ai/sandbox-runtime@0.0.83` | `files/home/.local/lib/ws-npm/sandbox-runtime/package-lock.json` | CLI tool |
