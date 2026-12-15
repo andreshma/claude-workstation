@@ -31,8 +31,8 @@
       "source": "npm",
       "npm": "chrome-devtools-mcp",
       "package": "chrome-devtools-mcp",
-      "version": "1.14.0",
-      "integrity": "sha512-sO7GYmqnvmjQ0l9jiuvw2DyPxi3nBATFbxvNU8ArapYOUXE79z6fbigKuDbJ8/jsi/4OA3OvHlGq83mHLwemGA==",
+      "version": "1.15.0",
+      "integrity": "sha512-aTzn91oqq4e/uHE8NJvXF21yGS4svisILdBisKJ1jx1BZEuxRbuZTokCAYe2cD7KimB3MY/PTJH4gkIPMu67Pw==",
       "optIn": true,
       "optInReason": "Needs a Chrome reachable from WSL (Google Chrome installed in WSL, or a Windows Chrome with a separate profile and a remote-debugging port, which needs mirrored networking)."
     }
